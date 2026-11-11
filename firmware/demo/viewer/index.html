@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pressure Matrix Viewer</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f13;
+    --panel: #151820;
+    --line: #262b36;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --cell-empty: #1b1f28;
+    --live: #3ccf91;
+    --warn: #f2b84b;
+    --off: #5b6275;
+    --sim: #a78bfa;
+    --accent: #fca50a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header, footer {
+    display: flex;
+    align-items: center;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    background: var(--panel);
+    border-color: var(--line);
+    border-style: solid;
+    border-width: 0;
+  }
+  header { border-bottom-width: 1px; }
+  footer { border-top-width: 1px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
+  h1 .dims { color: var(--muted); font-weight: 400; margin-left: 6px; font-family: var(--mono); font-size: 13px; }
+  .spacer { flex: 1; }
+
+  .status { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .status[data-state="live"] .dot { background: var(--live); box-shadow: 0 0 8px var(--live); }
+  .status[data-state="sim"] .dot { background: var(--sim); box-shadow: 0 0 8px var(--sim); }
+  .status[data-state="waiting"] .dot,
+  .status[data-state="stale"] .dot,
+  .status[data-state="lost"] .dot,
+  .status[data-state="connecting"] .dot { background: var(--warn); }
+  .status .fps { font-family: var(--mono); color: var(--text); }
+
+  button {
+    font: inherit;
+    color: var(--text);
+    background: #222734;
+    border: 1px solid #323848;
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #2a3040; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #ffb733; }
+
+  .hint {
+    width: 100%;
+    margin: 0;
+    color: var(--warn);
+    font-size: 13px;
+  }
+  .hint:empty { display: none; }
+
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 28px 16px;
+  }
+
+  .matrix {
+    --cell: 96px;
+    display: grid;
+    gap: 10px;
+    grid-template-columns: auto repeat(var(--cols, 6), var(--cell));
+    grid-template-rows: auto;          /* column labels */
+    grid-auto-rows: var(--cell);       /* matrix rows */
+    align-items: center;
+  }
+  .matrix .corner { grid-row: 1; }
+  .matrix .col-label, .matrix .row-label {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+  .matrix .col-label { align-self: end; padding-bottom: 2px; }
+  .matrix .row-label { padding-right: 6px; text-align: right; }
+
+  .cell {
+    width: var(--cell);
+    height: var(--cell);
+    border-radius: calc(var(--cell) * 0.12);
+    background: var(--cell-empty);
+    outline: 1px solid var(--line);
+    outline-offset: -1px;
+    display: grid;
+    place-items: center;
+    font-family: var(--mono);
+    font-size: clamp(10px, calc(var(--cell) * 0.17), 16px);
+    color: rgba(230, 232, 238, 0.85);
+    font-variant-numeric: tabular-nums;
+    transition: box-shadow 60ms linear;
+  }
+  .cell.hot { color: #14161c; outline-color: transparent; }
+  .matrix.no-values .cell span { visibility: hidden; }
+
+  .legend { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .legend .bar { width: min(320px, 60vw); height: 10px; border-radius: 5px; outline: 1px solid var(--line); }
+
+  .readout { font-family: var(--mono); font-size: 13px; color: var(--muted); min-height: 1.45em; text-align: center; }
+  .readout b { color: var(--text); font-weight: 500; }
+
+  .control { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+  .control input[type="range"] { width: 180px; accent-color: var(--accent); }
+  .control output { font-family: var(--mono); color: var(--text); min-width: 4ch; }
+  .control input[type="checkbox"] { accent-color: var(--accent); }
+
+  @media (max-width: 560px) {
+    header, footer { padding: 12px 16px; }
+    .control input[type="range"] { width: 120px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pressure matrix<span class="dims" id="dims"></span></h1>
+  <span class="status" id="status" data-state="idle"><span class="dot"></span><span id="status-text">Not connected</span><span class="fps" id="fps"></span></span>
+  <span class="spacer"></span>
+  <button class="primary" id="connect">Connect board</button>
+  <p class="hint" id="hint"></p>
+</header>
+
+<main>
+  <div class="matrix" id="matrix" aria-label="Pressure matrix"></div>
+  <div class="legend"><span>0</span><span class="bar" id="legend-bar"></span><span id="legend-max">4095</span></div>
+  <div class="readout" id="readout"></div>
+</main>
+
+<footer>
+  <label class="control">Full scale
+    <input type="range" id="fullscale" min="64" max="4095" step="1" value="4095">
+    <output id="fullscale-out">4095</output>
+  </label>
+  <button id="tare" title="Subtract the current readings from every future frame">Tare</button>
+  <button id="clear-tare" disabled>Clear tare</button>
+  <label class="control"><input type="checkbox" id="show-values" checked> Show values</label>
+</footer>
+
+<script>
+'use strict';
+
+// ---- Frame format (one line per frame, row-major, 12-bit ADC counts) ------
+//   F,<rows>,<cols>,<r0c0>,<r0c1>,...
+// Any other line (boot messages, logs) is ignored.
+
+const ESPRESSIF_USB_VID = 0x303a;   // native USB on every ESP32-S3
+const STALE_AFTER_MS = 1500;
+
+// Dark surface -> violet -> red -> orange -> pale yellow (inferno-like).
+const RAMP = [
+  [0.00, 27, 31, 40],
+  [0.08, 40, 16, 72],
+  [0.25, 87, 16, 110],
+  [0.42, 140, 35, 105],
+  [0.58, 199, 63, 75],
+  [0.72, 239, 108, 35],
+  [0.86, 252, 165, 10],
+  [1.00, 252, 246, 176],
+];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  matrix: $('matrix'), dims: $('dims'), status: $('status'), statusText: $('status-text'),
+  fps: $('fps'), connect: $('connect'), hint: $('hint'), readout: $('readout'),
+  fullscale: $('fullscale'), fullscaleOut: $('fullscale-out'), legendBar: $('legend-bar'),
+  legendMax: $('legend-max'), tare: $('tare'), clearTare: $('clear-tare'), showValues: $('show-values'),
+};
+
+const view = {
+  rows: 0, cols: 0, cells: [], latest: null, tare: null, dirty: false,
+  fullScale: 4095, showValues: true,
+  frameTimes: [], lastFrameAt: 0,
+};
+
+const link = { port: null, reader: null, wanted: false, mode: 'idle' };
+const simMode = new URLSearchParams(location.search).has('sim');
+
+// ---- Settings (per-browser convenience only) ------------------------------
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('pressure-viewer') || '{}');
+    if (Number.isFinite(s.fullScale)) view.fullScale = Math.min(4095, Math.max(64, s.fullScale));
+    if (typeof s.showValues === 'boolean') view.showValues = s.showValues;
+  } catch { /* storage unavailable */ }
+}
+function saveSettings() {
+  try {
+    localStorage.setItem('pressure-viewer', JSON.stringify({ fullScale: view.fullScale, showValues: view.showValues }));
+  } catch { /* storage unavailable */ }
+}
+
+// ---- Color ----------------------------------------------------------------
+function ramp(t) {
+  for (let i = 1; i < RAMP.length; i++) {
+    const [t1, r1, g1, b1] = RAMP[i];
+    if (t <= t1) {
+      const [t0, r0, g0, b0] = RAMP[i - 1];
+      const k = (t - t0) / (t1 - t0);
+      return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k].map(Math.round);
+    }
+  }
+  return RAMP[RAMP.length - 1].slice(1);
+}
+function paintLegend() {
+  const stops = RAMP.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${t * 100}%`).join(',');
+  els.legendBar.style.background = `linear-gradient(to right, ${stops})`;
+}
+
+// ---- Grid -----------------------------------------------------------------
+const rowLabel = (r, rows) => (rows <= 8 ? 'Q' + 'ABCDEFGH'[r] : 'R' + (r + 1));
+const colLabel = (c, cols) => (cols <= 16 ? 'I' + c : 'C' + (c + 1));
+
+function buildGrid(rows, cols) {
+  view.rows = rows;
+  view.cols = cols;
+  view.tare = null;
+  els.clearTare.disabled = true;
+  els.dims.textContent = `${rows} × ${cols}`;
+  els.matrix.style.setProperty('--cols', cols);
+  els.matrix.replaceChildren();
+
+  const corner = document.createElement('span');
+  corner.className = 'corner';
+  els.matrix.append(corner);
+  for (let c = 0; c < cols; c++) {
+    const l = document.createElement('span');
+    l.className = 'col-label';
+    l.textContent = colLabel(c, cols);
+    els.matrix.append(l);
+  }
+  view.cells = [];
+  for (let r = 0; r < rows; r++) {
+    const l = document.createElement('span');
+    l.className = 'row-label';
+    l.textContent = rowLabel(r, rows);
+    els.matrix.append(l);
+    for (let c = 0; c < cols; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.title = `${rowLabel(r, rows)} × ${colLabel(c, cols)}`;
+      cell.append(document.createElement('span'));
+      els.matrix.append(cell);
+      view.cells.push(cell);
+    }
+  }
+  sizeGrid();
+}
+
+function sizeGrid() {
+  if (!view.cols) return;
+  const gap = 10;
+  const labelW = 44;
+  const chrome = document.querySelector('header').offsetHeight + document.querySelector('footer').offsetHeight + 150;
+  const byWidth = (window.innerWidth - 32 - labelW - gap * view.cols) / view.cols;
+  const byHeight = (window.innerHeight - chrome - gap * view.rows) / view.rows;
+  const cell = Math.max(8, Math.min(120, byWidth, byHeight));
+  els.matrix.style.setProperty('--cell', `${Math.floor(cell)}px`);
+  els.matrix.classList.toggle('no-values', !view.showValues || cell < 34);
+  view.dirty = true;
+}
+
+// ---- Frames ---------------------------------------------------------------
+function handleLine(line) {
+  if (!line.startsWith('F,')) return;
+  const parts = line.split(',');
+  const rows = Number(parts[1]);
+  const cols = Number(parts[2]);
+  if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 128 || cols > 128) return;
+  if (parts.length !== 3 + rows * cols) return;
+  const values = new Float32Array(rows * cols);
+  for (let i = 0; i < values.length; i++) {
+    const s = parts[3 + i];
+    if (!/^\d+$/.test(s)) return;   // torn or corrupted line
+    values[i] = Number(s);
+  }
+  onFrame(rows, cols, values);
+}
+
+function onFrame(rows, cols, values) {
+  if (rows !== view.rows || cols !== view.cols) buildGrid(rows, cols);
+  view.latest = values;
+  view.dirty = true;
+  const now = performance.now();
+  view.lastFrameAt = now;
+  view.frameTimes.push(now);
+}
+
+function paint() {
+  const vals = view.latest;
+  if (!vals) return;
+  const fs = view.fullScale;
+  let peak = -1, peakAt = 0;
+  for (let i = 0; i < vals.length; i++) {
+    const v = Math.max(0, vals[i] - (view.tare ? view.tare[i] : 0));
+    const t = Math.min(1, v / fs);
+    const [r, g, b] = ramp(t);
+    const cell = view.cells[i];
+    cell.style.backgroundColor = `rgb(${r},${g},${b})`;
+    cell.style.boxShadow = t > 0.02
+      ? `0 0 ${Math.round(6 + t * 30)}px ${Math.round(t * 5)}px rgba(${r},${g},${b},${(0.2 + t * 0.5).toFixed(2)})`
+      : 'none';
+    cell.classList.toggle('hot', t > 0.66);
+    cell.firstChild.textContent = Math.round(v);
+    if (v > peak) { peak = v; peakAt = i; }
+  }
+  const r = Math.floor(peakAt / view.cols), c = peakAt % view.cols;
+  const pct = Math.round(Math.min(1, peak / fs) * 100);
+  els.readout.innerHTML = `Peak <b>${rowLabel(r, view.rows)} × ${colLabel(c, view.cols)}</b> · <b>${Math.round(peak)}</b> counts · ${pct}% of full scale`;
+}
+
+// ---- Status ---------------------------------------------------------------
+const STATUS_TEXT = {
+  idle: 'Not connected',
+  connecting: 'Connecting…',
+  waiting: 'Connected · waiting for frames',
+  live: 'Live',
+  stale: 'Connected · no frames',
+  lost: 'Board disconnected · reconnects when it reappears',
+  sim: 'Simulated data',
+};
+
+function updateStatus() {
+  const now = performance.now();
+  while (view.frameTimes.length && now - view.frameTimes[0] > 1000) view.frameTimes.shift();
+
+  let state = link.mode;
+  if (state === 'connected') {
+    if (!view.lastFrameAt) state = 'waiting';
+    else state = now - view.lastFrameAt > STALE_AFTER_MS ? 'stale' : 'live';
+  }
+  if (els.status.dataset.state !== state) {
+    els.status.dataset.state = state;
+    els.statusText.textContent = STATUS_TEXT[state];
+    if (state === 'stale' || state === 'waiting') {
+      setHint(state === 'stale' ? 'No frames for a moment. Is the demo firmware running? Try the board’s RST button.' : '');
+    }
+    if (state === 'live') setHint('');
+  }
+  els.fps.textContent = (state === 'live' || state === 'sim') ? `${view.frameTimes.length} fps` : '';
+  els.connect.textContent = link.wanted ? 'Disconnect' : 'Connect board';
+}
+
+function setHint(text) { els.hint.textContent = text; }
+
+function tick() {
+  if (view.dirty) { paint(); view.dirty = false; }
+  updateStatus();
+  requestAnimationFrame(tick);
+}
+
+// ---- Web Serial -----------------------------------------------------------
+async function connect() {
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF_USB_VID }] });
+    link.wanted = true;
+    await openPort(port);
+  } catch (e) {
+    if (e.name !== 'NotFoundError') setHint(`Could not connect: ${e.message}`);
+  }
+}
+
+async function openPort(port) {
+  link.mode = 'connecting';
+  setHint('');
+  try {
+    await port.open({ baudRate: 115200 });   // baud is ignored by native USB
+  } catch (e) {
+    link.mode = 'idle';
+    link.wanted = false;
+    setHint('Could not open the port. Close any other serial monitor (e.g. pio device monitor) and try again.');
+    return;
+  }
+  link.port = port;
+  link.mode = 'connected';
+  view.lastFrameAt = 0;
+  readLoop(port);
+}
+
+async function readLoop(port) {
+  const decoder = new TextDecoderStream();
+  const piped = port.readable.pipeTo(decoder.writable).catch(() => {});
+  const reader = decoder.readable.getReader();
+  link.reader = reader;
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        handleLine(buf.slice(0, nl).trim());
+        buf = buf.slice(nl + 1);
+      }
+      if (buf.length > 65536) buf = '';
+    }
+  } catch {
+    // Device reset or unplugged.
+  } finally {
+    reader.releaseLock();
+    await piped;
+    try { await port.close(); } catch { /* already gone */ }
+    if (link.port === port) link.port = null;
+    link.reader = null;
+    link.mode = link.wanted ? 'lost' : 'idle';
+  }
+}
+
+async function disconnect() {
+  link.wanted = false;
+  if (link.reader) await link.reader.cancel().catch(() => {});
+  link.mode = 'idle';
+}
+
+function initSerial() {
+  if (!('serial' in navigator)) {
+    els.connect.disabled = true;
+    setHint('This browser has no Web Serial. Open this page in Chrome or Edge (desktop).');
+    return;
+  }
+  els.connect.addEventListener('click', () => (link.wanted ? disconnect() : connect()));
+  // A reset or replug re-enumerates the USB device; pick it back up automatically.
+  navigator.serial.addEventListener('connect', (e) => {
+    if (link.wanted && !link.port) openPort(e.target);
+  });
+  // Reopen a previously-approved board on page load.
+  navigator.serial.getPorts().then((ports) => {
+    const esp = ports.filter((p) => p.getInfo().usbVendorId === ESPRESSIF_USB_VID);
+    if (esp.length === 1 && !link.port) {
+      link.wanted = true;
+      openPort(esp[0]);
+    }
+  });
+}
+
+// ---- Simulation (?sim): a blob wandering over a 3x6 grid ------------------
+function startSim() {
+  link.mode = 'sim';
+  els.connect.disabled = true;
+  const rows = 3, cols = 6, t0 = performance.now();
+  setInterval(() => {
+    const t = (performance.now() - t0) / 1000;
+    const cx = (Math.sin(t * 0.7) * 0.5 + 0.5) * (cols - 1);
+    const cy = (Math.sin(t * 1.1 + 1) * 0.5 + 0.5) * (rows - 1);
+    const press = 0.6 + 0.4 * Math.sin(t * 2.3);
+    const vals = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const d2 = (c - cx) ** 2 + (r - cy) ** 2;
+        vals.push(Math.round(Math.min(4095, 6000 * press * Math.exp(-d2 / 1.4) + Math.random() * 25)));
+      }
+    }
+    handleLine(`F,${rows},${cols},${vals.join(',')}`);
+  }, 1000 / 60);
+}
+
+// ---- Controls -------------------------------------------------------------
+function applyFullScale(v) {
+  view.fullScale = v;
+  els.fullscale.value = v;
+  els.fullscaleOut.textContent = v;
+  els.legendMax.textContent = v;
+  view.dirty = true;
+}
+
+els.fullscale.addEventListener('input', () => { applyFullScale(Number(els.fullscale.value)); saveSettings(); });
+els.tare.addEventListener('click', () => {
+  if (!view.latest) return;
+  view.tare = Float32Array.from(view.latest);
+  els.clearTare.disabled = false;
+  view.dirty = true;
+});
+els.clearTare.addEventListener('click', () => { view.tare = null; els.clearTare.disabled = true; view.dirty = true; });
+els.showValues.addEventListener('change', () => { view.showValues = els.showValues.checked; saveSettings(); sizeGrid(); });
+window.addEventListener('resize', sizeGrid);
+
+// ---- Start ----------------------------------------------------------------
+loadSettings();
+applyFullScale(view.fullScale);
+els.showValues.checked = view.showValues;
+paintLegend();
+buildGrid(3, 6);   // placeholder until the first frame says otherwise
+if (simMode) startSim(); else initSerial();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

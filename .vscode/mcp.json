@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kicad-mcp": {
+      "command": "node",
+      "args": ["~/KiCAD-MCP-Server/dist/index.js"],
+      "env": {
+        "KICAD_PATH": "/Applications/KiCad/KiCad.app/Contents/MacOS"
+      }
+    }
+  }
+}

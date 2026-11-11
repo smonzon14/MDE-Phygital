@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# KiCad: lock files, caches, local history (its own git repo), auto backups
+*.lck
+fp-info-cache
+*-backups/
+.history/
+
+# KiCad MCP automatic board snapshots
+.mcp-backups/
+
+# Claude Code per-user settings
+.claude/settings.local.json
+
+# PlatformIO build output (also covered by firmware/.gitignore)
+.pio/
+compile_commands.json

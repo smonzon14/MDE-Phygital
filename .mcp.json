@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "kicad-mcp": {
+      "command": "node",
+      "args": ["/Users/smonzon/KiCAD-MCP-Server/dist/index.js"],
+      "env": {
+        "KICAD_PATH": "/Applications/KiCad/KiCad.app/Contents/MacOS",
+        "FREEROUTING_JAR": "/Users/smonzon/.kicad-mcp/freerouting.jar"
+      }
+    }
+  }
+}
