@@ -1,0 +1,3232 @@
+{
+ "J1": {
+  "lib_id": "Connector:USB_C_Receptacle_USB2.0_16P",
+  "value": "USB-C",
+  "footprint": "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
+  "description": "USB-C receptacle, USB 2.0: power and programming",
+  "mpn": "USB4105-GF-A",
+  "dk": "2073-USB4105-GF-ACT-ND",
+  "in_bom": true,
+  "pins": {
+   "A1": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "A4": {
+    "name": "VBUS",
+    "net": "VBUS"
+   },
+   "A5": {
+    "name": "CC1",
+    "net": "USB_CC1"
+   },
+   "A6": {
+    "name": "D+",
+    "net": "USB_DP"
+   },
+   "A7": {
+    "name": "D-",
+    "net": "USB_DN"
+   },
+   "A8": {
+    "name": "SBU1",
+    "net": null
+   },
+   "A9": {
+    "name": "VBUS",
+    "net": "VBUS"
+   },
+   "A12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "B1": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "B4": {
+    "name": "VBUS",
+    "net": "VBUS"
+   },
+   "B5": {
+    "name": "CC2",
+    "net": "USB_CC2"
+   },
+   "B6": {
+    "name": "D+",
+    "net": "USB_DP"
+   },
+   "B7": {
+    "name": "D-",
+    "net": "USB_DN"
+   },
+   "B8": {
+    "name": "SBU2",
+    "net": null
+   },
+   "B9": {
+    "name": "VBUS",
+    "net": "VBUS"
+   },
+   "B12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "SH": {
+    "name": "SHIELD",
+    "net": "GND"
+   }
+  }
+ },
+ "R1": {
+  "lib_id": "Device:R",
+  "value": "5.1k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "CC1 pull-down: identifies a 5 V sink",
+  "mpn": "ERJ-3EKF5101V",
+  "dk": "P5.10KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "USB_CC1"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "R2": {
+  "lib_id": "Device:R",
+  "value": "5.1k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "CC2 pull-down",
+  "mpn": "ERJ-3EKF5101V",
+  "dk": "P5.10KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "USB_CC2"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "F1": {
+  "lib_id": "Device:Polyfuse",
+  "value": "500mA",
+  "footprint": "Fuse:Fuse_1206_3216Metric",
+  "description": "Resettable USB fuse, 0.5 A hold",
+  "mpn": "MF-NSMF050-2",
+  "dk": "MF-NSMF050-2CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "VBUS"
+   },
+   "2": {
+    "name": "",
+    "net": "+5V"
+   }
+  }
+ },
+ "U2": {
+  "lib_id": "Power_Protection:USBLC6-2P6",
+  "value": "USBLC6-2SC6Y",
+  "footprint": "Package_TO_SOT_SMD:SOT-23-6",
+  "description": "USB data-line ESD protection (SOT-23-6 USBLC6-2SC6Y; same pinout as the P6 symbol)",
+  "mpn": "USBLC6-2SC6Y",
+  "dk": "497-11882-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "I/O1",
+    "net": "USB_DP"
+   },
+   "2": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "3": {
+    "name": "I/O2",
+    "net": "USB_DN"
+   },
+   "4": {
+    "name": "I/O2",
+    "net": "USB_DN"
+   },
+   "5": {
+    "name": "VBUS",
+    "net": "VBUS"
+   },
+   "6": {
+    "name": "I/O1",
+    "net": "USB_DP"
+   }
+  }
+ },
+ "U3": {
+  "lib_id": "Regulator_Linear:XC6220B331MR",
+  "value": "XC6220B331MR-G",
+  "footprint": "Package_TO_SOT_SMD:SOT-23-5",
+  "description": "3.3 V 1 A LDO: the single 3.3 V rail for everything",
+  "mpn": "XC6220B331MR-G",
+  "dk": "893-1133-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "VIN",
+    "net": "+5V"
+   },
+   "2": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "3": {
+    "name": "CE",
+    "net": "+5V"
+   },
+   "4": {
+    "name": "NC",
+    "net": null
+   },
+   "5": {
+    "name": "VOUT",
+    "net": "+3V3"
+   }
+  }
+ },
+ "C1": {
+  "lib_id": "Device:C",
+  "value": "10u",
+  "footprint": "Capacitor_SMD:C_0805_2012Metric",
+  "description": "LDO input",
+  "mpn": "CC0805KRX5R7BB106",
+  "dk": "311-3502-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+5V"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C2": {
+  "lib_id": "Device:C",
+  "value": "10u",
+  "footprint": "Capacitor_SMD:C_0805_2012Metric",
+  "description": "LDO output",
+  "mpn": "CC0805KRX5R7BB106",
+  "dk": "311-3502-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C3": {
+  "lib_id": "Device:C",
+  "value": "47u",
+  "footprint": "Capacitor_SMD:C_1206_3216Metric",
+  "description": "3.3 V bulk for Wi-Fi TX bursts (next to the module)",
+  "mpn": "GRM31CR60J476ME19L",
+  "dk": "490-3907-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "NT1": {
+  "lib_id": "Device:NetTie_2",
+  "value": "NetTie",
+  "footprint": "NetTie:NetTie-2_SMD_Pad0.5mm",
+  "description": "Star point at the LDO output: +3V3 (module, SD, RTC) / +3.3VA (595s, muxes)",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "U1": {
+  "lib_id": "RF_Module:ESP32-S3-WROOM-1",
+  "value": "ESP32-S3-WROOM-1-N16R2",
+  "footprint": "RF_Module:ESP32-S3-WROOM-1",
+  "description": "ESP32-S3 module, 16 MB flash, 2 MB quad PSRAM, PCB antenna",
+  "mpn": "ESP32-S3-WROOM-1-N16R2",
+  "dk": "5407-ESP32-S3-WROOM-1-N16R2CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "2": {
+    "name": "3V3",
+    "net": "+3V3"
+   },
+   "3": {
+    "name": "EN",
+    "net": "EN"
+   },
+   "4": {
+    "name": "IO4",
+    "net": "ADC_A"
+   },
+   "5": {
+    "name": "IO5",
+    "net": "ADC_B"
+   },
+   "6": {
+    "name": "IO6",
+    "net": "ADC_C"
+   },
+   "7": {
+    "name": "IO7",
+    "net": "ADC_D"
+   },
+   "8": {
+    "name": "IO15",
+    "net": "MUX_S0"
+   },
+   "9": {
+    "name": "IO16",
+    "net": "MUX_S1"
+   },
+   "10": {
+    "name": "IO17",
+    "net": "MUX_S2"
+   },
+   "11": {
+    "name": "IO18",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "IO8",
+    "net": "ROW_SER"
+   },
+   "13": {
+    "name": "USB_D-",
+    "net": "USB_DN"
+   },
+   "14": {
+    "name": "USB_D+",
+    "net": "USB_DP"
+   },
+   "15": {
+    "name": "IO3",
+    "net": null
+   },
+   "16": {
+    "name": "IO46",
+    "net": null
+   },
+   "17": {
+    "name": "IO9",
+    "net": "ROW_SRCLK"
+   },
+   "18": {
+    "name": "IO10",
+    "net": "ROW_RCLK"
+   },
+   "19": {
+    "name": "IO11",
+    "net": "ROW_OE_N"
+   },
+   "20": {
+    "name": "IO12",
+    "net": "I2C_SCL"
+   },
+   "21": {
+    "name": "IO13",
+    "net": "I2C_SDA"
+   },
+   "22": {
+    "name": "IO14",
+    "net": "RTC_INT"
+   },
+   "23": {
+    "name": "IO21",
+    "net": null
+   },
+   "24": {
+    "name": "IO47",
+    "net": null
+   },
+   "25": {
+    "name": "IO48",
+    "net": "LED"
+   },
+   "26": {
+    "name": "IO45",
+    "net": null
+   },
+   "27": {
+    "name": "IO0",
+    "net": "BOOT"
+   },
+   "28": {
+    "name": "IO35",
+    "net": null
+   },
+   "29": {
+    "name": "IO36",
+    "net": null
+   },
+   "30": {
+    "name": "IO37",
+    "net": null
+   },
+   "31": {
+    "name": "IO38",
+    "net": "SD_CMD"
+   },
+   "32": {
+    "name": "IO39",
+    "net": "SD_CLK"
+   },
+   "33": {
+    "name": "IO40",
+    "net": "SD_D0"
+   },
+   "34": {
+    "name": "IO41",
+    "net": "SD_D1"
+   },
+   "35": {
+    "name": "IO42",
+    "net": "SD_D2"
+   },
+   "36": {
+    "name": "RXD0",
+    "net": "UART_RX"
+   },
+   "37": {
+    "name": "TXD0",
+    "net": "UART_TX"
+   },
+   "38": {
+    "name": "IO2",
+    "net": "SD_D3"
+   },
+   "39": {
+    "name": "IO1",
+    "net": "SD_CD"
+   },
+   "40": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "41": {
+    "name": "GND",
+    "net": "GND"
+   }
+  }
+ },
+ "C4": {
+  "lib_id": "Device:C",
+  "value": "10u",
+  "footprint": "Capacitor_SMD:C_0805_2012Metric",
+  "description": "Module 3V3 pin",
+  "mpn": "CC0805KRX5R7BB106",
+  "dk": "311-3502-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C5": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "Module 3V3 pin",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "R3": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "EN pull-up (with C6: power-on reset delay)",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "EN"
+   }
+  }
+ },
+ "C6": {
+  "lib_id": "Device:C",
+  "value": "1u",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "EN delay",
+  "mpn": "C1608X5R1E105K080AC",
+  "dk": "445-5146-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "EN"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "SW1": {
+  "lib_id": "Switch:SW_Push",
+  "value": "RESET",
+  "footprint": "Button_Switch_SMD:SW_SPST_TL3342",
+  "description": "Reset (EN to GND)",
+  "mpn": "TL3342F160QG",
+  "dk": "EG2531CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "EN"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "SW2": {
+  "lib_id": "Switch:SW_Push",
+  "value": "BOOT",
+  "footprint": "Button_Switch_SMD:SW_SPST_TL3342",
+  "description": "Boot (IO0 to GND); hold while pressing RESET for the ROM loader",
+  "mpn": "TL3342F160QG",
+  "dk": "EG2531CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "BOOT"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R4": {
+  "lib_id": "Device:R",
+  "value": "1k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "Status LED current limit (~1 mA)",
+  "mpn": "ERJ-3EKF1001V",
+  "dk": "P1.00KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "LED"
+   },
+   "2": {
+    "name": "",
+    "net": "LED_A"
+   }
+  }
+ },
+ "D1": {
+  "lib_id": "Device:LED",
+  "value": "green",
+  "footprint": "LED_SMD:LED_0603_1608Metric",
+  "description": "Status LED; blinks while logging offline",
+  "mpn": "LTST-C191KGKT",
+  "dk": "160-1446-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "K",
+    "net": "GND"
+   },
+   "2": {
+    "name": "A",
+    "net": "LED_A"
+   }
+  }
+ },
+ "TP1": {
+  "lib_id": "Connector:TestPoint",
+  "value": "UART_TX",
+  "footprint": "TestPoint:TestPoint_Pad_D1.5mm",
+  "description": "Test pad: UART_TX",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "UART_TX"
+   }
+  }
+ },
+ "TP2": {
+  "lib_id": "Connector:TestPoint",
+  "value": "UART_RX",
+  "footprint": "TestPoint:TestPoint_Pad_D1.5mm",
+  "description": "Test pad: UART_RX",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "UART_RX"
+   }
+  }
+ },
+ "TP3": {
+  "lib_id": "Connector:TestPoint",
+  "value": "GND",
+  "footprint": "TestPoint:TestPoint_Pad_D1.5mm",
+  "description": "Test pad: GND",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "GND"
+   }
+  }
+ },
+ "TP4": {
+  "lib_id": "Connector:TestPoint",
+  "value": "+3V3",
+  "footprint": "TestPoint:TestPoint_Pad_D1.5mm",
+  "description": "Test pad: +3V3",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   }
+  }
+ },
+ "R5": {
+  "lib_id": "Device:R",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "I2C pull-up (bus works with the BME280 unplugged)",
+  "mpn": "ERJ-3EKF4701V",
+  "dk": "P4.70KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "I2C_SCL"
+   }
+  }
+ },
+ "R6": {
+  "lib_id": "Device:R",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "I2C pull-up",
+  "mpn": "ERJ-3EKF4701V",
+  "dk": "P4.70KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "I2C_SDA"
+   }
+  }
+ },
+ "U11": {
+  "lib_id": "pcb_18x64:RV-3032-C7",
+  "value": "RV-3032-C7",
+  "footprint": "Package_SON:MicroCrystal_C7_SON-8_1.5x3.2mm_P0.9mm",
+  "description": "RTC, I2C 0x51, temperature compensated, automatic backup switchover",
+  "mpn": "RV-3032-C7-32.768KHZ-2.5PPM-TA-QC",
+  "dk": "2195-RV-3032-C7-32.768KHZ-2.5PPM-TA-QCCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "VBACKUP",
+    "net": "VBAT"
+   },
+   "2": {
+    "name": "SDA",
+    "net": "I2C_SDA"
+   },
+   "3": {
+    "name": "~{INT}",
+    "net": "RTC_INT"
+   },
+   "4": {
+    "name": "EVI",
+    "net": "RTC_EVI"
+   },
+   "5": {
+    "name": "VSS",
+    "net": "GND"
+   },
+   "6": {
+    "name": "VDD",
+    "net": "+3V3"
+   },
+   "7": {
+    "name": "CLKOUT",
+    "net": null
+   },
+   "8": {
+    "name": "SCL",
+    "net": "I2C_SCL"
+   }
+  }
+ },
+ "R14": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "EVI must not float (App. Manual 8.1)",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "RTC_EVI"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C9": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "RTC VDD",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C10": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "RTC VBACKUP (App. Manual 8.2)",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "VBAT"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "BT1": {
+  "lib_id": "Device:Battery_Cell",
+  "value": "CR1220",
+  "footprint": "Battery:BatteryHolder_Keystone_3000_1x12mm",
+  "description": "RTC backup cell in a Keystone 3000 holder (cell: Panasonic CR1220, P033-ND)",
+  "mpn": "3000",
+  "dk": "36-3000-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "+",
+    "net": "VBAT"
+   },
+   "2": {
+    "name": "-",
+    "net": "GND"
+   }
+  }
+ },
+ "J5": {
+  "lib_id": "Connector_Generic:Conn_01x04",
+  "value": "BME280",
+  "footprint": "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical",
+  "description": "Socket for the user's BME280 breakout (VIN GND SCL SDA)",
+  "mpn": "PPPC041LFBN-RC",
+  "dk": "S7037-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "Pin_1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "Pin_2",
+    "net": "GND"
+   },
+   "3": {
+    "name": "Pin_3",
+    "net": "I2C_SCL"
+   },
+   "4": {
+    "name": "Pin_4",
+    "net": "I2C_SDA"
+   }
+  }
+ },
+ "J2": {
+  "lib_id": "Connector:Micro_SD_Card_Det2",
+  "value": "microSD",
+  "footprint": "Connector_Card:microSD_HC_Hirose_DM3AT-SF-PEJM5",
+  "description": "microSD socket, 4-bit SDMMC; DET_B to GND when a card is in",
+  "mpn": "DM3AT-SF-PEJM5",
+  "dk": "HR1964CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "DAT2",
+    "net": "SD_D2"
+   },
+   "2": {
+    "name": "DAT3/CD",
+    "net": "SD_D3"
+   },
+   "3": {
+    "name": "CMD",
+    "net": "SD_CMD"
+   },
+   "4": {
+    "name": "VDD",
+    "net": "+3V3"
+   },
+   "5": {
+    "name": "CLK",
+    "net": "SD_CLK"
+   },
+   "6": {
+    "name": "VSS",
+    "net": "GND"
+   },
+   "7": {
+    "name": "DAT0",
+    "net": "SD_D0"
+   },
+   "8": {
+    "name": "DAT1",
+    "net": "SD_D1"
+   },
+   "9": {
+    "name": "DET_B",
+    "net": "SD_CD"
+   },
+   "10": {
+    "name": "DET_A",
+    "net": "GND"
+   },
+   "SH": {
+    "name": "SHIELD",
+    "net": "GND"
+   }
+  }
+ },
+ "R8": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_CMD pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_CMD"
+   }
+  }
+ },
+ "R9": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_D0 pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_D0"
+   }
+  }
+ },
+ "R10": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_D1 pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_D1"
+   }
+  }
+ },
+ "R11": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_D2 pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_D2"
+   }
+  }
+ },
+ "R12": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_D3 pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_D3"
+   }
+  }
+ },
+ "R13": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "SD_CD pull-up",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "SD_CD"
+   }
+  }
+ },
+ "C7": {
+  "lib_id": "Device:C",
+  "value": "10u",
+  "footprint": "Capacitor_SMD:C_0805_2012Metric",
+  "description": "microSD VDD",
+  "mpn": "CC0805KRX5R7BB106",
+  "dk": "311-3502-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C8": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "microSD VDD",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U4": {
+  "lib_id": "74xx:74HC595",
+  "value": "SN74HC595DR",
+  "footprint": "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm",
+  "description": "Row driver: 8-bit shift register, one row high at a time",
+  "mpn": "SN74HC595DR",
+  "dk": "296-14857-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "QB",
+    "net": "DRV2"
+   },
+   "2": {
+    "name": "QC",
+    "net": "DRV3"
+   },
+   "3": {
+    "name": "QD",
+    "net": "DRV4"
+   },
+   "4": {
+    "name": "QE",
+    "net": "DRV5"
+   },
+   "5": {
+    "name": "QF",
+    "net": "DRV6"
+   },
+   "6": {
+    "name": "QG",
+    "net": "DRV7"
+   },
+   "7": {
+    "name": "QH",
+    "net": "DRV8"
+   },
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "9": {
+    "name": "QH'",
+    "net": "SR_CHAIN1"
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3.3VA"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "ROW_SER"
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV1"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C11": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U4 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U5": {
+  "lib_id": "74xx:74HC595",
+  "value": "SN74HC595DR",
+  "footprint": "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm",
+  "description": "Row driver: 8-bit shift register, one row high at a time",
+  "mpn": "SN74HC595DR",
+  "dk": "296-14857-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "QB",
+    "net": "DRV10"
+   },
+   "2": {
+    "name": "QC",
+    "net": "DRV11"
+   },
+   "3": {
+    "name": "QD",
+    "net": "DRV12"
+   },
+   "4": {
+    "name": "QE",
+    "net": "DRV13"
+   },
+   "5": {
+    "name": "QF",
+    "net": "DRV14"
+   },
+   "6": {
+    "name": "QG",
+    "net": "DRV15"
+   },
+   "7": {
+    "name": "QH",
+    "net": "DRV16"
+   },
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "9": {
+    "name": "QH'",
+    "net": "SR_CHAIN2"
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3.3VA"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "SR_CHAIN1"
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV9"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C12": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U5 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U6": {
+  "lib_id": "74xx:74HC595",
+  "value": "SN74HC595DR",
+  "footprint": "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm",
+  "description": "Row driver: 8-bit shift register, one row high at a time",
+  "mpn": "SN74HC595DR",
+  "dk": "296-14857-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "QB",
+    "net": "DRV18"
+   },
+   "2": {
+    "name": "QC",
+    "net": null
+   },
+   "3": {
+    "name": "QD",
+    "net": null
+   },
+   "4": {
+    "name": "QE",
+    "net": null
+   },
+   "5": {
+    "name": "QF",
+    "net": null
+   },
+   "6": {
+    "name": "QG",
+    "net": null
+   },
+   "7": {
+    "name": "QH",
+    "net": null
+   },
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "9": {
+    "name": "QH'",
+    "net": null
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3.3VA"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "SR_CHAIN2"
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV17"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C13": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U6 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "R7": {
+  "lib_id": "Device:R",
+  "value": "10k",
+  "footprint": "Resistor_SMD:R_0603_1608Metric",
+  "description": "Pulls ~OE high so rows stay off while the ESP32 boots",
+  "mpn": "ERJ-3EKF1002V",
+  "dk": "P10.0KHCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "ROW_OE_N"
+   },
+   "2": {
+    "name": "",
+    "net": "+3V3"
+   }
+  }
+ },
+ "C18": {
+  "lib_id": "Device:C",
+  "value": "1u",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "Row-driver block",
+  "mpn": "C1608X5R1E105K080AC",
+  "dk": "445-5146-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C20": {
+  "lib_id": "Device:C_Polarized",
+  "value": "47u",
+  "footprint": "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm",
+  "description": "User-supplied 47 uF at the row-driver end (not in the BOM)",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "RN1": {
+  "lib_id": "Device:R_Pack04",
+  "value": "220",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Row series resistors, 4x 220R",
+  "mpn": "YC164-JR-07220RL",
+  "dk": "YC164J-220CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "DRV1"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "DRV2"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "DRV3"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "DRV4"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "ROW4"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "ROW3"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "ROW2"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "ROW1"
+   }
+  }
+ },
+ "RN2": {
+  "lib_id": "Device:R_Pack04",
+  "value": "220",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Row series resistors, 4x 220R",
+  "mpn": "YC164-JR-07220RL",
+  "dk": "YC164J-220CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "DRV5"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "DRV6"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "DRV7"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "DRV8"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "ROW8"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "ROW7"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "ROW6"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "ROW5"
+   }
+  }
+ },
+ "RN3": {
+  "lib_id": "Device:R_Pack04",
+  "value": "220",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Row series resistors, 4x 220R",
+  "mpn": "YC164-JR-07220RL",
+  "dk": "YC164J-220CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "DRV9"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "DRV10"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "DRV11"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "DRV12"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "ROW12"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "ROW11"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "ROW10"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "ROW9"
+   }
+  }
+ },
+ "RN4": {
+  "lib_id": "Device:R_Pack04",
+  "value": "220",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Row series resistors, 4x 220R",
+  "mpn": "YC164-JR-07220RL",
+  "dk": "YC164J-220CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "DRV13"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "DRV14"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "DRV15"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "DRV16"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "ROW16"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "ROW15"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "ROW14"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "ROW13"
+   }
+  }
+ },
+ "RN5": {
+  "lib_id": "Device:R_Pack04",
+  "value": "220",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Row series resistors, 4x 220R",
+  "mpn": "YC164-JR-07220RL",
+  "dk": "YC164J-220CT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "DRV17"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "DRV18"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": null
+   },
+   "4": {
+    "name": "R4.1",
+    "net": null
+   },
+   "5": {
+    "name": "R4.2",
+    "net": null
+   },
+   "6": {
+    "name": "R3.2",
+    "net": null
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "ROW18"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "ROW17"
+   }
+  }
+ },
+ "J4": {
+  "lib_id": "Connector_Generic:Conn_02x09_Odd_Even",
+  "value": "MAT_ROWS",
+  "footprint": "Connector_PinSocket_2.54mm:PinSocket_2x09_P2.54mm_Vertical",
+  "description": "Mat rows 1-18 (pin n = row n)",
+  "mpn": "PPPC092LFBN-RC",
+  "dk": "S7112-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "Pin_1",
+    "net": "ROW1"
+   },
+   "2": {
+    "name": "Pin_2",
+    "net": "ROW2"
+   },
+   "3": {
+    "name": "Pin_3",
+    "net": "ROW3"
+   },
+   "4": {
+    "name": "Pin_4",
+    "net": "ROW4"
+   },
+   "5": {
+    "name": "Pin_5",
+    "net": "ROW5"
+   },
+   "6": {
+    "name": "Pin_6",
+    "net": "ROW6"
+   },
+   "7": {
+    "name": "Pin_7",
+    "net": "ROW7"
+   },
+   "8": {
+    "name": "Pin_8",
+    "net": "ROW8"
+   },
+   "9": {
+    "name": "Pin_9",
+    "net": "ROW9"
+   },
+   "10": {
+    "name": "Pin_10",
+    "net": "ROW10"
+   },
+   "11": {
+    "name": "Pin_11",
+    "net": "ROW11"
+   },
+   "12": {
+    "name": "Pin_12",
+    "net": "ROW12"
+   },
+   "13": {
+    "name": "Pin_13",
+    "net": "ROW13"
+   },
+   "14": {
+    "name": "Pin_14",
+    "net": "ROW14"
+   },
+   "15": {
+    "name": "Pin_15",
+    "net": "ROW15"
+   },
+   "16": {
+    "name": "Pin_16",
+    "net": "ROW16"
+   },
+   "17": {
+    "name": "Pin_17",
+    "net": "ROW17"
+   },
+   "18": {
+    "name": "Pin_18",
+    "net": "ROW18"
+   }
+  }
+ },
+ "U7": {
+  "lib_id": "74xx:CD74HC4067SM",
+  "value": "CD74HC4067SM96",
+  "footprint": "Package_SO:SSOP-24_5.3x8.2mm_P0.65mm",
+  "description": "Column mux A: COL1-16 to ADC_A",
+  "mpn": "CD74HC4067SM96",
+  "dk": "296-9226-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "COM",
+    "net": "ADC_A"
+   },
+   "2": {
+    "name": "I7",
+    "net": "COL8"
+   },
+   "3": {
+    "name": "I6",
+    "net": "COL7"
+   },
+   "4": {
+    "name": "I5",
+    "net": "COL6"
+   },
+   "5": {
+    "name": "I4",
+    "net": "COL5"
+   },
+   "6": {
+    "name": "I3",
+    "net": "COL4"
+   },
+   "7": {
+    "name": "I2",
+    "net": "COL3"
+   },
+   "8": {
+    "name": "I1",
+    "net": "COL2"
+   },
+   "9": {
+    "name": "I0",
+    "net": "COL1"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "15": {
+    "name": "~{E}",
+    "net": "GND"
+   },
+   "16": {
+    "name": "I15",
+    "net": "COL16"
+   },
+   "17": {
+    "name": "I14",
+    "net": "COL15"
+   },
+   "18": {
+    "name": "I13",
+    "net": "COL14"
+   },
+   "19": {
+    "name": "I12",
+    "net": "COL13"
+   },
+   "20": {
+    "name": "I11",
+    "net": "COL12"
+   },
+   "21": {
+    "name": "I10",
+    "net": "COL11"
+   },
+   "22": {
+    "name": "I9",
+    "net": "COL10"
+   },
+   "23": {
+    "name": "I8",
+    "net": "COL9"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C14": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U7 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U8": {
+  "lib_id": "74xx:CD74HC4067SM",
+  "value": "CD74HC4067SM96",
+  "footprint": "Package_SO:SSOP-24_5.3x8.2mm_P0.65mm",
+  "description": "Column mux B: COL17-32 to ADC_B",
+  "mpn": "CD74HC4067SM96",
+  "dk": "296-9226-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "COM",
+    "net": "ADC_B"
+   },
+   "2": {
+    "name": "I7",
+    "net": "COL24"
+   },
+   "3": {
+    "name": "I6",
+    "net": "COL23"
+   },
+   "4": {
+    "name": "I5",
+    "net": "COL22"
+   },
+   "5": {
+    "name": "I4",
+    "net": "COL21"
+   },
+   "6": {
+    "name": "I3",
+    "net": "COL20"
+   },
+   "7": {
+    "name": "I2",
+    "net": "COL19"
+   },
+   "8": {
+    "name": "I1",
+    "net": "COL18"
+   },
+   "9": {
+    "name": "I0",
+    "net": "COL17"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "15": {
+    "name": "~{E}",
+    "net": "GND"
+   },
+   "16": {
+    "name": "I15",
+    "net": "COL32"
+   },
+   "17": {
+    "name": "I14",
+    "net": "COL31"
+   },
+   "18": {
+    "name": "I13",
+    "net": "COL30"
+   },
+   "19": {
+    "name": "I12",
+    "net": "COL29"
+   },
+   "20": {
+    "name": "I11",
+    "net": "COL28"
+   },
+   "21": {
+    "name": "I10",
+    "net": "COL27"
+   },
+   "22": {
+    "name": "I9",
+    "net": "COL26"
+   },
+   "23": {
+    "name": "I8",
+    "net": "COL25"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C15": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U8 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U9": {
+  "lib_id": "74xx:CD74HC4067SM",
+  "value": "CD74HC4067SM96",
+  "footprint": "Package_SO:SSOP-24_5.3x8.2mm_P0.65mm",
+  "description": "Column mux C: COL33-48 to ADC_C",
+  "mpn": "CD74HC4067SM96",
+  "dk": "296-9226-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "COM",
+    "net": "ADC_C"
+   },
+   "2": {
+    "name": "I7",
+    "net": "COL40"
+   },
+   "3": {
+    "name": "I6",
+    "net": "COL39"
+   },
+   "4": {
+    "name": "I5",
+    "net": "COL38"
+   },
+   "5": {
+    "name": "I4",
+    "net": "COL37"
+   },
+   "6": {
+    "name": "I3",
+    "net": "COL36"
+   },
+   "7": {
+    "name": "I2",
+    "net": "COL35"
+   },
+   "8": {
+    "name": "I1",
+    "net": "COL34"
+   },
+   "9": {
+    "name": "I0",
+    "net": "COL33"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "15": {
+    "name": "~{E}",
+    "net": "GND"
+   },
+   "16": {
+    "name": "I15",
+    "net": "COL48"
+   },
+   "17": {
+    "name": "I14",
+    "net": "COL47"
+   },
+   "18": {
+    "name": "I13",
+    "net": "COL46"
+   },
+   "19": {
+    "name": "I12",
+    "net": "COL45"
+   },
+   "20": {
+    "name": "I11",
+    "net": "COL44"
+   },
+   "21": {
+    "name": "I10",
+    "net": "COL43"
+   },
+   "22": {
+    "name": "I9",
+    "net": "COL42"
+   },
+   "23": {
+    "name": "I8",
+    "net": "COL41"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C16": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U9 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "U10": {
+  "lib_id": "74xx:CD74HC4067SM",
+  "value": "CD74HC4067SM96",
+  "footprint": "Package_SO:SSOP-24_5.3x8.2mm_P0.65mm",
+  "description": "Column mux D: COL49-64 to ADC_D",
+  "mpn": "CD74HC4067SM96",
+  "dk": "296-9226-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "COM",
+    "net": "ADC_D"
+   },
+   "2": {
+    "name": "I7",
+    "net": "COL56"
+   },
+   "3": {
+    "name": "I6",
+    "net": "COL55"
+   },
+   "4": {
+    "name": "I5",
+    "net": "COL54"
+   },
+   "5": {
+    "name": "I4",
+    "net": "COL53"
+   },
+   "6": {
+    "name": "I3",
+    "net": "COL52"
+   },
+   "7": {
+    "name": "I2",
+    "net": "COL51"
+   },
+   "8": {
+    "name": "I1",
+    "net": "COL50"
+   },
+   "9": {
+    "name": "I0",
+    "net": "COL49"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "15": {
+    "name": "~{E}",
+    "net": "GND"
+   },
+   "16": {
+    "name": "I15",
+    "net": "COL64"
+   },
+   "17": {
+    "name": "I14",
+    "net": "COL63"
+   },
+   "18": {
+    "name": "I13",
+    "net": "COL62"
+   },
+   "19": {
+    "name": "I12",
+    "net": "COL61"
+   },
+   "20": {
+    "name": "I11",
+    "net": "COL60"
+   },
+   "21": {
+    "name": "I10",
+    "net": "COL59"
+   },
+   "22": {
+    "name": "I9",
+    "net": "COL58"
+   },
+   "23": {
+    "name": "I8",
+    "net": "COL57"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3.3VA"
+   }
+  }
+ },
+ "C17": {
+  "lib_id": "Device:C",
+  "value": "100n",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "U10 VCC",
+  "mpn": "C0603C104K5RACTU",
+  "dk": "399-C0603C104K5RACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C19": {
+  "lib_id": "Device:C",
+  "value": "1u",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "Column-mux block",
+  "mpn": "C1608X5R1E105K080AC",
+  "dk": "445-5146-1-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C21": {
+  "lib_id": "Device:C_Polarized",
+  "value": "47u",
+  "footprint": "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm",
+  "description": "User-supplied 47 uF at the mux end (not in the BOM)",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "+3.3VA"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "RN6": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL1"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL2"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL3"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL4"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN7": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL5"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL6"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL7"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL8"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN8": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL9"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL10"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL11"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL12"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN9": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL13"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL14"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL15"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL16"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN10": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL17"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL18"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL19"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL20"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN11": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL21"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL22"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL23"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL24"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN12": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL25"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL26"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL27"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL28"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN13": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL29"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL30"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL31"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL32"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN14": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL33"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL34"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL35"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL36"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN15": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL37"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL38"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL39"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL40"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN16": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL41"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL42"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL43"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL44"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN17": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL45"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL46"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL47"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL48"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN18": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL49"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL50"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL51"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL52"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN19": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL53"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL54"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL55"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL56"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN20": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL57"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL58"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL59"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL60"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "RN21": {
+  "lib_id": "Device:R_Pack04",
+  "value": "4.7k",
+  "footprint": "Resistor_SMD:R_Array_Convex_4x0603",
+  "description": "Column pulldowns, 4x 4.7k 1%",
+  "mpn": "CAT16-4701F4LF",
+  "dk": "CAT16-4701F4LFCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "R1.1",
+    "net": "COL61"
+   },
+   "2": {
+    "name": "R2.1",
+    "net": "COL62"
+   },
+   "3": {
+    "name": "R3.1",
+    "net": "COL63"
+   },
+   "4": {
+    "name": "R4.1",
+    "net": "COL64"
+   },
+   "5": {
+    "name": "R4.2",
+    "net": "GND"
+   },
+   "6": {
+    "name": "R3.2",
+    "net": "GND"
+   },
+   "7": {
+    "name": "R2.2",
+    "net": "GND"
+   },
+   "8": {
+    "name": "R1.2",
+    "net": "GND"
+   }
+  }
+ },
+ "J3": {
+  "lib_id": "Connector_Generic:Conn_02x32_Odd_Even",
+  "value": "MAT_COLS",
+  "footprint": "Connector_PinSocket_2.54mm:PinSocket_2x32_P2.54mm_Vertical",
+  "description": "Mat columns 1-64 (pin n = column n)",
+  "mpn": "PPTC322LFBN-RC",
+  "dk": "S7100-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "Pin_1",
+    "net": "COL1"
+   },
+   "2": {
+    "name": "Pin_2",
+    "net": "COL2"
+   },
+   "3": {
+    "name": "Pin_3",
+    "net": "COL3"
+   },
+   "4": {
+    "name": "Pin_4",
+    "net": "COL4"
+   },
+   "5": {
+    "name": "Pin_5",
+    "net": "COL5"
+   },
+   "6": {
+    "name": "Pin_6",
+    "net": "COL6"
+   },
+   "7": {
+    "name": "Pin_7",
+    "net": "COL7"
+   },
+   "8": {
+    "name": "Pin_8",
+    "net": "COL8"
+   },
+   "9": {
+    "name": "Pin_9",
+    "net": "COL9"
+   },
+   "10": {
+    "name": "Pin_10",
+    "net": "COL10"
+   },
+   "11": {
+    "name": "Pin_11",
+    "net": "COL11"
+   },
+   "12": {
+    "name": "Pin_12",
+    "net": "COL12"
+   },
+   "13": {
+    "name": "Pin_13",
+    "net": "COL13"
+   },
+   "14": {
+    "name": "Pin_14",
+    "net": "COL14"
+   },
+   "15": {
+    "name": "Pin_15",
+    "net": "COL15"
+   },
+   "16": {
+    "name": "Pin_16",
+    "net": "COL16"
+   },
+   "17": {
+    "name": "Pin_17",
+    "net": "COL17"
+   },
+   "18": {
+    "name": "Pin_18",
+    "net": "COL18"
+   },
+   "19": {
+    "name": "Pin_19",
+    "net": "COL19"
+   },
+   "20": {
+    "name": "Pin_20",
+    "net": "COL20"
+   },
+   "21": {
+    "name": "Pin_21",
+    "net": "COL21"
+   },
+   "22": {
+    "name": "Pin_22",
+    "net": "COL22"
+   },
+   "23": {
+    "name": "Pin_23",
+    "net": "COL23"
+   },
+   "24": {
+    "name": "Pin_24",
+    "net": "COL24"
+   },
+   "25": {
+    "name": "Pin_25",
+    "net": "COL25"
+   },
+   "26": {
+    "name": "Pin_26",
+    "net": "COL26"
+   },
+   "27": {
+    "name": "Pin_27",
+    "net": "COL27"
+   },
+   "28": {
+    "name": "Pin_28",
+    "net": "COL28"
+   },
+   "29": {
+    "name": "Pin_29",
+    "net": "COL29"
+   },
+   "30": {
+    "name": "Pin_30",
+    "net": "COL30"
+   },
+   "31": {
+    "name": "Pin_31",
+    "net": "COL31"
+   },
+   "32": {
+    "name": "Pin_32",
+    "net": "COL32"
+   },
+   "33": {
+    "name": "Pin_33",
+    "net": "COL33"
+   },
+   "34": {
+    "name": "Pin_34",
+    "net": "COL34"
+   },
+   "35": {
+    "name": "Pin_35",
+    "net": "COL35"
+   },
+   "36": {
+    "name": "Pin_36",
+    "net": "COL36"
+   },
+   "37": {
+    "name": "Pin_37",
+    "net": "COL37"
+   },
+   "38": {
+    "name": "Pin_38",
+    "net": "COL38"
+   },
+   "39": {
+    "name": "Pin_39",
+    "net": "COL39"
+   },
+   "40": {
+    "name": "Pin_40",
+    "net": "COL40"
+   },
+   "41": {
+    "name": "Pin_41",
+    "net": "COL41"
+   },
+   "42": {
+    "name": "Pin_42",
+    "net": "COL42"
+   },
+   "43": {
+    "name": "Pin_43",
+    "net": "COL43"
+   },
+   "44": {
+    "name": "Pin_44",
+    "net": "COL44"
+   },
+   "45": {
+    "name": "Pin_45",
+    "net": "COL45"
+   },
+   "46": {
+    "name": "Pin_46",
+    "net": "COL46"
+   },
+   "47": {
+    "name": "Pin_47",
+    "net": "COL47"
+   },
+   "48": {
+    "name": "Pin_48",
+    "net": "COL48"
+   },
+   "49": {
+    "name": "Pin_49",
+    "net": "COL49"
+   },
+   "50": {
+    "name": "Pin_50",
+    "net": "COL50"
+   },
+   "51": {
+    "name": "Pin_51",
+    "net": "COL51"
+   },
+   "52": {
+    "name": "Pin_52",
+    "net": "COL52"
+   },
+   "53": {
+    "name": "Pin_53",
+    "net": "COL53"
+   },
+   "54": {
+    "name": "Pin_54",
+    "net": "COL54"
+   },
+   "55": {
+    "name": "Pin_55",
+    "net": "COL55"
+   },
+   "56": {
+    "name": "Pin_56",
+    "net": "COL56"
+   },
+   "57": {
+    "name": "Pin_57",
+    "net": "COL57"
+   },
+   "58": {
+    "name": "Pin_58",
+    "net": "COL58"
+   },
+   "59": {
+    "name": "Pin_59",
+    "net": "COL59"
+   },
+   "60": {
+    "name": "Pin_60",
+    "net": "COL60"
+   },
+   "61": {
+    "name": "Pin_61",
+    "net": "COL61"
+   },
+   "62": {
+    "name": "Pin_62",
+    "net": "COL62"
+   },
+   "63": {
+    "name": "Pin_63",
+    "net": "COL63"
+   },
+   "64": {
+    "name": "Pin_64",
+    "net": "COL64"
+   }
+  }
+ },
+ "H1": {
+  "lib_id": "Mechanical:MountingHole",
+  "value": "M3",
+  "footprint": "MountingHole:MountingHole_3.2mm_M3",
+  "description": "M3 mounting hole",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {}
+ },
+ "H2": {
+  "lib_id": "Mechanical:MountingHole",
+  "value": "M3",
+  "footprint": "MountingHole:MountingHole_3.2mm_M3",
+  "description": "M3 mounting hole",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {}
+ },
+ "H3": {
+  "lib_id": "Mechanical:MountingHole",
+  "value": "M3",
+  "footprint": "MountingHole:MountingHole_3.2mm_M3",
+  "description": "M3 mounting hole",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {}
+ },
+ "H4": {
+  "lib_id": "Mechanical:MountingHole",
+  "value": "M3",
+  "footprint": "MountingHole:MountingHole_3.2mm_M3",
+  "description": "M3 mounting hole",
+  "mpn": "",
+  "dk": "",
+  "in_bom": false,
+  "pins": {}
+ }
+}
