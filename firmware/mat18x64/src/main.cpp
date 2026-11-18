@@ -10,12 +10,13 @@
 // every column. The muxes share their selects, so one channel switch puts four
 // columns (c, c+16, c+32, c+48) on the four ADC pins at once.
 //
-// Serial output (native USB), one line each:
+// Output, on native USB serial and on Bluetooth LE (include/ble_link.h; the BLE
+// side sends the same lines, with frames compressed). One line each:
 //   M,<rows>,<cols>,<sat_mV>,<r0c0>,...,<r17c63>  every frame: column voltages in
 //                                                 mV (eFuse-calibrated), row-major
 //   C,<row_V>,<pulldown_ohms>,<row_ohms>          every second: the circuit values
 //                                                 the viewer's Decouple solve needs
-//   I,scan_ms=..,fps=..,dropped=..,sensor=..      every second: diagnostics
+//   I,scan_ms=..,fps=..,dropped=..,sensor=..,ble=..  every second: diagnostics
 //   T,<deg_C>                                     every 2 s: BME280 temperature
 //   H,<%RH>                                       every 2 s: BME280 relative humidity
 // ../demo/viewer/index.html reads M, C, T and H lines and ignores the rest.
@@ -25,6 +26,7 @@
 #include <esp_adc_cal.h>
 #include <hal/adc_ll.h>
 
+#include "ble_link.h"
 #include "bme280.h"
 #include "board.h"
 
@@ -45,6 +47,7 @@ constexpr uint32_t ENV_INTERVAL_MS = 2000;   // BME280 lines
 
 constexpr uint8_t MUX_SELECT[] = {pins::MUX_S0, pins::MUX_S1, pins::MUX_S2, pins::MUX_S3};
 constexpr uint8_t NUM_MUX = sizeof(matrix::ADC_PINS);
+static_assert(ROWS * COLS <= blelink::MAX_CELLS, "frame too big for the BLE buffer");
 
 uint16_t frame[ROWS][COLS];  // millivolts
 uint16_t adcCeilingMv;       // what a saturated (4095) reading converts to
@@ -142,6 +145,13 @@ bool sendLine(const char* text, size_t n) {
   return true;
 }
 
+// Status and sensor lines go to both links.
+void sendText(const char* text, int n) {
+  if (n <= 0) return;
+  sendLine(text, n);
+  blelink::sendLine(text, n);
+}
+
 bool sendFrame() {
   char* p = line;
   *p++ = 'M';
@@ -163,15 +173,19 @@ bool sendFrame() {
 
 void sendStatus(uint32_t now) {
   const float seconds = (now - lastStatusAt) / 1000.0f;
-  char buf[96];
+  char buf[160];
   int n = snprintf(buf, sizeof(buf), "C,%.2f,%lu,%lu\n", circuit::ROW_DRIVE_V,
                    static_cast<unsigned long>(circuit::PULLDOWN_OHMS),
                    static_cast<unsigned long>(circuit::ROW_OHMS));
-  sendLine(buf, n);
-  n = snprintf(buf, sizeof(buf), "I,scan_ms=%.1f,fps=%.1f,dropped=%lu,sensor=%s@0x%02x\n",
+  sendText(buf, n);
+  const blelink::Stats ble = blelink::takeStats();
+  n = snprintf(buf, sizeof(buf),
+               "I,scan_ms=%.1f,fps=%.1f,dropped=%lu,sensor=%s@0x%02x,"
+               "ble=%s,ble_fps=%.1f,ble_dropped=%lu,ble_kBps=%.1f,mtu=%u\n",
                lastScanUs / 1000.0f, framesSent / seconds, static_cast<unsigned long>(framesDropped),
-               bme.chip(), bme.address());
-  sendLine(buf, n);
+               bme.chip(), bme.address(), ble.active ? "on" : "adv", ble.frames / seconds,
+               static_cast<unsigned long>(ble.dropped), ble.bytes / seconds / 1000.0f, unsigned(ble.mtu));
+  sendText(buf, n);
   framesSent = 0;
   framesDropped = 0;
   lastStatusAt = now;
@@ -186,10 +200,10 @@ void sendEnvironment() {
   if (!bme.read(r)) return;
   char buf[24];
   int n = snprintf(buf, sizeof(buf), "T,%.2f\n", r.centiC / 100.0f);
-  sendLine(buf, n);
+  sendText(buf, n);
   if (r.hasHumidity) {
     n = snprintf(buf, sizeof(buf), "H,%.1f\n", r.humidityQ10 / 1024.0f);
-    sendLine(buf, n);
+    sendText(buf, n);
   }
 }
 
@@ -235,6 +249,7 @@ void setup() {
   Wire.begin(pins::I2C_SDA, pins::I2C_SCL, 100000);
   Wire.setTimeOut(20);  // ms; bounds the stall if the bus is ever stuck
   bme.begin(Wire);
+  blelink::begin();
   lastStatusAt = lastEnvAt = millis();
 }
 
@@ -244,6 +259,7 @@ void loop() {
   scanMatrix();
   lastScanUs = micros() - t0;
   if (sendFrame()) ++framesSent; else ++framesDropped;
+  if (blelink::active()) blelink::sendFrame(&frame[0][0], ROWS, COLS, adcCeilingMv);
 
   const uint32_t now = millis();
   if (now - lastStatusAt >= STATUS_INTERVAL_MS) sendStatus(now);

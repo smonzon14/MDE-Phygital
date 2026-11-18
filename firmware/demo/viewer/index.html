@@ -169,7 +169,8 @@
   <span class="status" id="status" data-state="idle"><span class="dot"></span><span id="status-text">Not connected</span><span class="fps" id="fps"></span></span>
   <span class="env" id="env" title="Room temperature and humidity from the board's BME280" hidden></span>
   <span class="spacer"></span>
-  <button class="primary" id="connect">Connect board</button>
+  <button class="primary" id="connect" title="Web Serial: the board's native USB port">Connect USB</button>
+  <button id="connect-ble" title="Web Bluetooth: firmware that advertises as BedMat-XXXX (mat18x64)">Connect Bluetooth</button>
   <p class="hint" id="hint"></p>
 </header>
 
@@ -207,8 +208,17 @@
 //   T,<deg_C>                             room temperature (BME280), shown in the header
 //   H,<%RH>                               relative humidity (BME280), shown in the header
 // sat_mV is what a saturated ADC reading converts to. Any other line is ignored.
+//
+// Bluetooth LE (mat18x64 firmware, see its include/ble_link.h) carries the same
+// lines, plus frames in a compact binary form. Notifications are chunks
+// [seq][index mod 128 | 0x80 on the last][payload]; a whole message is 'L' + one text line
+// or 'Z' rows cols satLo satHi + cells (0x00-0x7F: run of 1-128 zeros; 0x80|hi lo:
+// one cell in mV).
 
 const ESPRESSIF_USB_VID = 0x303a;   // native USB on every ESP32-S3
+const BLE_SERVICE = '368f51f3-f23b-4a9c-988e-73f4248b1334';
+const BLE_STREAM = '7026fdfb-1429-4648-9998-fca6ddc347ae';
+const BLE_RETRY_MS = 2000;
 const STALE_AFTER_MS = 1500;
 const LEGACY_FULL_MV = 3100;        // approx. 11 dB full scale, for F frames
 
@@ -231,7 +241,7 @@ const RAMP = [
 const $ = (id) => document.getElementById(id);
 const els = {
   matrix: $('matrix'), dims: $('dims'), status: $('status'), statusText: $('status-text'),
-  fps: $('fps'), connect: $('connect'), hint: $('hint'), readout: $('readout'),
+  fps: $('fps'), connect: $('connect'), connectBle: $('connect-ble'), hint: $('hint'), readout: $('readout'),
   fullscale: $('fullscale'), fullscaleOut: $('fullscale-out'), legendBar: $('legend-bar'),
   legendMin: $('legend-min'), legendMax: $('legend-max'), tare: $('tare'), clearTare: $('clear-tare'),
   showValues: $('show-values'), decouple: $('decouple'), params: $('params'),
@@ -259,7 +269,9 @@ const view = {
   frameTimes: [], lastFrameAt: 0,
 };
 
-const link = { port: null, reader: null, wanted: false, mode: 'idle', circuitLine: null };
+// One link at a time. link.via says which one owns link.mode: 'usb' or 'ble'.
+const link = { port: null, reader: null, wanted: false, mode: 'idle', via: null, circuitLine: null };
+const ble = { device: null, wanted: false, retry: 0, seq: -1, parts: [], len: 0 };
 const query = new URLSearchParams(location.search);
 const simMode = query.has('sim');
 
@@ -650,11 +662,17 @@ function updateStatus() {
     if (!view.lastFrameAt) state = 'waiting';
     else state = now - view.lastFrameAt > STALE_AFTER_MS ? 'stale' : 'live';
   }
-  if (els.status.dataset.state !== state) {
+  const viaBle = link.via === 'ble' && state !== 'idle' && state !== 'sim';
+  const key = `${state}|${viaBle}`;
+  if (els.status.dataset.key !== key) {
+    els.status.dataset.key = key;
     els.status.dataset.state = state;
-    els.statusText.textContent = STATUS_TEXT[state];
+    els.statusText.textContent = state === 'lost' && viaBle ? 'Bluetooth link lost · retrying'
+      : STATUS_TEXT[state] + (viaBle ? ' · Bluetooth' : '');
     if (state === 'stale' || state === 'waiting') {
-      setHint(state === 'stale' ? 'No frames for a moment. Is the firmware running? Try the board’s RST button.' : '');
+      setHint(state === 'stale' ? (viaBle
+        ? 'No frames for a moment. Is the board still powered and within range?'
+        : 'No frames for a moment. Is the firmware running? Try the board’s RST button.') : '');
     }
     if (state === 'live') setHint('');
   }
@@ -664,7 +682,8 @@ function updateStatus() {
   els.env.hidden = !tempFresh && !humFresh;
   els.env.textContent = [tempFresh && `${view.tempC.toFixed(1)} °C`, humFresh && `${Math.round(view.humidity)}% RH`]
     .filter(Boolean).join(' · ');
-  els.connect.textContent = link.wanted ? 'Disconnect' : 'Connect board';
+  els.connect.textContent = link.wanted ? 'Disconnect USB' : 'Connect USB';
+  els.connectBle.textContent = ble.wanted ? 'Disconnect Bluetooth' : 'Connect Bluetooth';
 }
 
 function setHint(text) { els.hint.textContent = text; }
@@ -679,6 +698,7 @@ function tick() {
 async function connect() {
   try {
     const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF_USB_VID }] });
+    if (ble.wanted) await disconnectBle();
     link.wanted = true;
     await openPort(port);
   } catch (e) {
@@ -687,6 +707,7 @@ async function connect() {
 }
 
 async function openPort(port) {
+  link.via = 'usb';
   link.mode = 'connecting';
   setHint('');
   try {
@@ -730,20 +751,20 @@ async function readLoop(port) {
     try { await port.close(); } catch { /* already gone */ }
     if (link.port === port) link.port = null;
     link.reader = null;
-    link.mode = link.wanted ? 'lost' : 'idle';
+    if (link.via === 'usb') link.mode = link.wanted ? 'lost' : 'idle';
   }
 }
 
 async function disconnect() {
   link.wanted = false;
   if (link.reader) await link.reader.cancel().catch(() => {});
-  link.mode = 'idle';
+  if (link.via === 'usb') link.mode = 'idle';
 }
 
 function initSerial() {
   if (!('serial' in navigator)) {
     els.connect.disabled = true;
-    setHint('This browser has no Web Serial. Open this page in Chrome or Edge (desktop).');
+    els.connect.title = 'This browser has no Web Serial. Use Chrome or Edge (desktop).';
     return;
   }
   els.connect.addEventListener('click', () => (link.wanted ? disconnect() : connect()));
@@ -761,6 +782,124 @@ function initSerial() {
   });
 }
 
+// ---- Web Bluetooth ----------------------------------------------------------
+// The browser shows its own device picker; after that, a dropped link is retried
+// every BLE_RETRY_MS for as long as this page stays open.
+async function connectBle() {
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [BLE_SERVICE] }, { namePrefix: 'BedMat' }],
+      optionalServices: [BLE_SERVICE],
+    });
+  } catch (e) {
+    if (e.name !== 'NotFoundError') setHint(`Bluetooth: ${e.message}`);
+    return;
+  }
+  if (link.wanted) await disconnect();
+  if (ble.device && ble.device !== device && ble.device.gatt.connected) ble.device.gatt.disconnect();
+  if (ble.device !== device) device.addEventListener('gattserverdisconnected', onBleDisconnected);
+  ble.device = device;
+  ble.wanted = true;
+  openBle();
+}
+
+async function openBle() {
+  clearTimeout(ble.retry);
+  link.via = 'ble';
+  link.mode = 'connecting';
+  setHint('');
+  try {
+    const server = await ble.device.gatt.connect();
+    const service = await server.getPrimaryService(BLE_SERVICE);
+    const stream = await service.getCharacteristic(BLE_STREAM);
+    stream.oncharacteristicvaluechanged = onBlePacket;   // assignment, so reconnects never add a second handler
+    await stream.startNotifications();
+    if (!ble.wanted) { ble.device.gatt.disconnect(); return; }
+    ble.seq = -1;
+    link.mode = 'connected';
+    link.circuitLine = null;   // let the board announce its circuit again
+    view.lastFrameAt = 0;
+  } catch (e) {
+    if (!ble.wanted || link.via !== 'ble') return;
+    link.mode = 'lost';
+    if (e.name === 'NotFoundError') setHint('This board has no Bluetooth stream. Flash the mat18x64 firmware.');
+    ble.retry = setTimeout(retryBle, BLE_RETRY_MS);
+  }
+}
+
+function retryBle() {
+  if (ble.wanted && link.via === 'ble' && !ble.device.gatt.connected) openBle();
+}
+
+function onBleDisconnected() {
+  if (link.via !== 'ble') return;
+  if (!ble.wanted) { link.mode = 'idle'; return; }
+  link.mode = 'lost';
+  clearTimeout(ble.retry);
+  ble.retry = setTimeout(retryBle, BLE_RETRY_MS);
+}
+
+async function disconnectBle() {
+  ble.wanted = false;
+  clearTimeout(ble.retry);
+  if (ble.device?.gatt.connected) ble.device.gatt.disconnect();
+  if (link.via === 'ble') link.mode = 'idle';
+}
+
+// Reassemble one message from its chunks; a gap drops the message.
+function onBlePacket(e) {
+  const d = e.target.value;
+  if (d.byteLength < 2) return;
+  const seq = d.getUint8(0), index = d.getUint8(1) & 0x7f, last = d.getUint8(1) & 0x80;
+  if (seq === ble.seq && index === (ble.parts.length & 0x7f)) {
+    // next chunk of the current message (the index wraps after 128)
+  } else if (index === 0) {
+    ble.seq = seq;
+    ble.parts = [];
+    ble.len = 0;
+  } else {
+    ble.seq = -1;
+    return;
+  }
+  const part = new Uint8Array(d.buffer.slice(d.byteOffset + 2, d.byteOffset + d.byteLength));
+  ble.parts.push(part);
+  ble.len += part.length;
+  if (!last) return;
+  const msg = new Uint8Array(ble.len);
+  let at = 0;
+  for (const p of ble.parts) { msg.set(p, at); at += p.length; }
+  ble.seq = -1;
+  ble.parts = [];
+  if (msg[0] === 0x4c) handleLine(new TextDecoder().decode(msg.subarray(1)).trim());   // 'L'
+  else if (msg[0] === 0x5a) { const f = decodeBleFrame(msg); if (f) onFrame(f); }    // 'Z'
+}
+
+function decodeBleFrame(m) {
+  if (m.length < 5) return null;
+  const rows = m[1], cols = m[2], satMv = m[3] | (m[4] << 8), n = rows * cols;
+  if (rows < 1 || cols < 1 || rows > 128 || cols > 128) return null;
+  const mv = new Float64Array(n);   // zero runs need no writes
+  let i = 0;
+  for (let p = 5; p < m.length && i <= n;) {
+    const b = m[p++];
+    if (b < 0x80) { i += b + 1; continue; }
+    if (p >= m.length || i >= n) return null;
+    mv[i++] = ((b & 0x7f) << 8) | m[p++];
+  }
+  return i === n ? { rows, cols, mv, satMv } : null;
+}
+
+function initBle() {
+  if (!navigator.bluetooth) {
+    els.connectBle.disabled = true;
+    els.connectBle.title = 'This browser has no Web Bluetooth. Use Chrome or Edge (desktop).';
+    if (!('serial' in navigator)) setHint('This browser can’t reach the board. Open this page in Chrome or Edge (desktop).');
+    return;
+  }
+  els.connectBle.addEventListener('click', () => (ble.wanted ? disconnectBle() : connectBle()));
+}
+
 // ---- Simulation (?sim): two fingers on the demo circuit ---------------------
 // Fingers set each cell's conductance; forwardModel() turns that into the column
 // voltages the board would measure (same 10k / 245 Ω circuit, ADC noise and
@@ -768,6 +907,7 @@ function initSerial() {
 function startSim() {
   link.mode = 'sim';
   els.connect.disabled = true;
+  els.connectBle.disabled = true;
   const rows = 3, cols = 5, t0 = performance.now();
   const circuit = { vdd: 3.3, rpd: 10e3, rs: 245 }, satMv = 3191, noiseMv = 3;
   const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -882,7 +1022,7 @@ els.showValues.checked = view.showValues;
 paintLegend();
 buildGrid(3, 5);   // placeholder until the first frame says otherwise
 syncMode();
-if (simMode) startSim(); else initSerial();
+if (simMode) startSim(); else { initSerial(); initBle(); }
 requestAnimationFrame(tick);
 </script>
 </body>

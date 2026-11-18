@@ -82,7 +82,7 @@ pio run -t upload
 Plug the devboard in by its **USB** (native) port. Then:
 
 1. Open `viewer/index.html` in Chrome or Edge on desktop. Safari and Firefox don't support Web Serial.
-2. Click **Connect board** and pick **USB JTAG/serial debug unit**.
+2. Click **Connect USB** and pick **USB JTAG/serial debug unit**. (**Connect Bluetooth** is for the `../mat18x64` firmware; this demo is USB only.)
 3. Bridge a row and a column, and that square lights up.
 
 Only one program can hold the port at a time, so close `pio device monitor` first. After you approve the board once, the viewer reopens it on page reload and reconnects after a reset or replug.

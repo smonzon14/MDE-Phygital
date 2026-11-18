@@ -1,6 +1,6 @@
 # 18 × 64 mat scanner
 
-Firmware for the breadboard build in `../../breadboard_18x64`: 3× SN74HC595N drive the 18 rows through 220 Ω, and 4× CD74HC4067 breakouts read the 64 columns across 4.7 kΩ pulldowns. It streams every frame over USB to the same browser viewer as the demo (`../demo/viewer/index.html`).
+Firmware for the breadboard build in `../../breadboard_18x64`: 3× SN74HC595N drive the 18 rows through 220 Ω, and 4× CD74HC4067 breakouts read the 64 columns across 4.7 kΩ pulldowns. It streams every frame over USB and over Bluetooth LE to the same browser viewer as the demo (`../demo/viewer/index.html`).
 
 ## Run it
 
@@ -9,7 +9,16 @@ cd firmware/mat18x64
 pio run -t upload
 ```
 
-Use the devboard's **USB** (native) port. Then open `../demo/viewer/index.html` in Chrome or Edge, click **Connect board**, and pick **USB JTAG/serial debug unit**. Close `pio device monitor` first; only one program can hold the port.
+Use the devboard's **USB** (native) port. Then open `../demo/viewer/index.html` in Chrome or Edge, click **Connect USB**, and pick **USB JTAG/serial debug unit**. Close `pio device monitor` first; only one program can hold the port.
+
+## Bluetooth
+
+The board also advertises over Bluetooth LE as **BedMat-XXXX** (the last four hex digits of its MAC), so the laptop needs no cable and no Wi-Fi network. Power the board from any USB charger or power bank. In the viewer click **Connect Bluetooth** and pick BedMat-XXXX. The first time, macOS asks whether Chrome may use Bluetooth (System Settings → Privacy & Security → Bluetooth). If the link drops, the viewer reconnects every 2 s while the page stays open; after a reload, click the button again. If the button does nothing on a page opened as a file, serve the folder instead: `python3 -m http.server --directory ../demo/viewer` and open http://localhost:8000.
+
+- One viewer at a time. USB keeps working alongside it, and the viewer uses one link at a time: connecting one disconnects the other.
+- Frames are compressed (`include/ble_link.h`): cells under 20 mV go out as 0, so an empty mat is 14 bytes a frame and a fully pressed one ~2.3 kB. The viewer's noise floor (50 mV by default) hides those cells anyway.
+- If the link is slower than the scan, frames are skipped, never delayed: the viewer's fps drops, and `ble_dropped` on the `I` line counts them. Expect the full scan rate at arm's length; walls and distance lower it.
+- Check the at-rest noise (Empty mat, below) with Bluetooth connected: the radio's current bursts share the 3V3 supply with the mat.
 
 The viewer shows the BME280's temperature and humidity in its header. Next to the devboard the sensor reads a little warm, and so humidity a little low; move it a few cm away for room values. Its **Noise floor** (50 mV by default, ≈ 300 kΩ in Decouple) hides at-rest noise; the mat read up to 25 mV at rest here, in brief spikes on the columns with leads attached: cells below it count as not pressed, in Decouple mode too.
 
@@ -30,12 +39,12 @@ One line each, on native USB:
 ```
 M,18,64,<sat_mV>,<r1c1>,...,<r18c64>   every frame: column voltages in mV, row-major
 C,3.30,4700,270                        every second: row drive V, pulldown Ω, row Ω
-I,scan_ms=..,fps=..,dropped=..,sensor=BME280@0x76   every second: diagnostics
+I,scan_ms=..,fps=..,dropped=..,sensor=BME280@0x76,ble=on,ble_fps=..,ble_dropped=..,ble_kBps=..,mtu=..   every second
 T,22.84                                every 2 s: BME280 temperature, °C
 H,41.3                                 every 2 s: BME280 relative humidity, % (not on a BMP280)
 ```
 
-`dropped` counts frames skipped because nothing was reading the port. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
+`dropped` counts frames skipped because nothing was reading the USB port. `ble` is `on` while a viewer is connected over Bluetooth and `adv` (advertising) otherwise; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
 
 ## Tuning
 
