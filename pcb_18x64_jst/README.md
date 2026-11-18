@@ -1,0 +1,117 @@
+# 18 x 64 mat controller PCB, JST-XH harness variant (rev A-JST)
+
+A copy of `../pcb_18x64` (same circuit, parts and GPIO map) where the mat plugs into the existing
+JST-XH harness instead of the 2x9 / 2x32 sockets. 126 x 92 mm, 2 layers.
+Open `bed_exit_18x64_jst.kicad_pro` in KiCad 10.
+
+| | |
+|---|---|
+| Schematic | `bed_exit_18x64_jst.kicad_sch` (+ PDF). ERC: 0 errors, 0 warnings. |
+| Board | `bed_exit_18x64_jst.kicad_pcb`. DRC: 0 errors, 0 unconnected, 0 schematic-parity issues (`drc_final.json`). |
+| Renders | `renders/top_3d.png`, `renders/bottom_3d.png`, copper PDFs |
+| DigiKey cart | `bom_digikey.csv` / `digikey_cart_link.txt`: the original cart minus the two sockets (S7100-ND, S7112-ND), 24 lines, $30.93 before shipping/tax |
+
+## Mat harness
+21 vertical JST-XH headers (B2B/B3B/B5B-XH-A footprints, 2.50 mm pitch; the user already has them, so they
+are marked "not in BOM").
+
+- Rows (74HC595 outputs), down the left edge, row 1 at the top: plugs of 5, 3, 5, 3, 2 pins
+  (5+3 per shift register, 2 on the last).
+- Columns (CD74HC4067 inputs), two rows along the bottom edge: columns 1-32 in the back row and 33-64 in the
+  front row, left to right; plugs of 5, 3, 3, 5 per mux.
+- Pin order matches the harness: with the plug's latch side facing you and the wires up, the lowest number is on
+  the left. So **header pin 1 (square pad) carries the highest number of each plug**.
+- Every header pin has its row/column number printed next to it.
+
+| Header | Lines | Pins | Pin 1 ... pin n |
+|---|---|---|---|
+| J11 | Rows 1-5 | 5 | R5, R4, R3, R2, R1 |
+| J12 | Rows 6-8 | 3 | R8, R7, R6 |
+| J13 | Rows 9-13 | 5 | R13, R12, R11, R10, R9 |
+| J14 | Rows 14-16 | 3 | R16, R15, R14 |
+| J15 | Rows 17-18 | 2 | R18, R17 |
+| J21 | Columns 1-5 | 5 | C5, C4, C3, C2, C1 |
+| J22 | Columns 6-8 | 3 | C8, C7, C6 |
+| J23 | Columns 9-11 | 3 | C11, C10, C9 |
+| J24 | Columns 12-16 | 5 | C16, C15, C14, C13, C12 |
+| J25 | Columns 17-21 | 5 | C21, C20, C19, C18, C17 |
+| J26 | Columns 22-24 | 3 | C24, C23, C22 |
+| J27 | Columns 25-27 | 3 | C27, C26, C25 |
+| J28 | Columns 28-32 | 5 | C32, C31, C30, C29, C28 |
+| J29 | Columns 33-37 | 5 | C37, C36, C35, C34, C33 |
+| J30 | Columns 38-40 | 3 | C40, C39, C38 |
+| J31 | Columns 41-43 | 3 | C43, C42, C41 |
+| J32 | Columns 44-48 | 5 | C48, C47, C46, C45, C44 |
+| J33 | Columns 49-53 | 5 | C53, C52, C51, C50, C49 |
+| J34 | Columns 54-56 | 3 | C56, C55, C54 |
+| J35 | Columns 57-59 | 3 | C59, C58, C57 |
+| J36 | Columns 60-64 | 5 | C64, C63, C62, C61, C60 |
+
+If a plug turns out mirrored, the board still works: remap that plug's lines in firmware.
+The plug sizes and the pin order are set in one place, `ROW_PLUGS` / `COL_PLUGS` / `jst_plugs()` in `design.py`.
+
+## Everything else
+Same as `../pcb_18x64`: ESP32-S3-WROOM-1-N16R2 with the antenna flush to the top edge, USB-C top-left, microSD on
+the right edge, RV-3032 RTC + CR1220 and the BME280 socket on the right, NT1 star point (+3V3 for the module/SD/RTC,
++3.3VA for the 595s and muxes), C20/C21 footprints for your 47 uF capacitors.
+
+Trace widths (1 oz outer copper; IPC-2221, 10 C rise: 0.2 mm ~ 0.7 A, 0.4 mm ~ 1.2 A, 0.6 mm ~ 1.6 A):
+
+| Net class | Nets | Width | Load |
+|---|---|---|---|
+| Power_IN | VBUS, +5V | 0.6 mm | <= 0.5 A (fuse) |
+| Power | +3V3, +3.3VA, GND | 0.4 mm | ESP32 Wi-Fi peaks ~0.5 A; GND also poured on both layers |
+| USB | D+, D- | 0.25 mm | 12 Mbit/s |
+| Default | rows, columns, logic | 0.2 mm | rows <= ~12 mA, columns < 1 mA |
+
+## How it is generated
+```
+python3 design.py                 # netlist.json (source of truth)
+python3 gen_schematic.py --check  # schematic, ERC, netlist comparison, PDF
+python3 make_project.py           # .kicad_pro: net classes and DRC rules
+KP=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3
+$KP build_pcb.py --no-zones       # placement, nets, outline, silkscreen, locked USB-C VBUS bridge
+# KiCad MCP: export_dsn -> Freerouting (route/) -> import_ses
+$KP finish_pcb.py                 # GND pours on both layers
+kicad-cli pcb drc --refill-zones --save-board bed_exit_18x64_jst.kicad_pcb
+$KP stitch.py                     # GND stitching vias (respects the antenna and microSD keepouts)
+kicad-cli pcb drc --refill-zones --save-board --schematic-parity bed_exit_18x64_jst.kicad_pcb
+```
+
+## Before ordering / bring-up
+Same notes as `../pcb_18x64/README.md`: N16R2 needs a qio-PSRAM board definition; RTC BSM = 10, TCM = 00,
+NCLKE = 1 stored to EEPROM.
+
+## Status
+- Routed in one Freerouting run via the KiCad MCP (`export_dsn` -> Freerouting 2.4.1 -> `import_ses`): 0 unrouted.
+- Every net at its class width except short neckdowns where the router passed fine-pitch pads: 1.1 mm of +3V3 at
+  0.3 mm, and 16 mm of signals at 0.16 mm (DRV4, DRV10, DRV15, COL20, ADC_A; the router made them 0.15 mm and
+  `finish_pcb.py` widens them for OSH Park's 6 mil minimum).
+- Vias: 11 power vias at 0.8/0.4 mm, 189 signal vias at 0.6/0.3 mm, 226 GND stitching vias.
+  `finish_pcb.py` turns any via with an annular ring under 0.15 mm into 0.6/0.3 (one, on the RTC's +3V3).
+- Remaining DRC warnings (same as the original board): the module's silkscreen outline touches the board edge
+  (antenna flush with the edge), and U1 differs from the library footprint because its EPAD vias were widened to
+  0.3 mm drill.
+- Helpers: `widths.py` (track widths vs. net class), `drcsum.py` (summarises a kicad-cli DRC JSON),
+  `osh_audit.py` (track width, drill, annular ring and slot width against OSH Park's limits).
+
+## Ordering from OSH Park
+Upload `bed_exit_18x64_jst_oshpark.zip` (not the .kicad_pcb: it is a KiCad 10 file and OSH Park processes boards
+with KiCad 9). The zip holds the Gerbers from `gerbers_oshpark/` (Protel extensions, X2, silkscreen clipped at the
+solder mask) and separate PTH/NPTH Excellon drills (mm, decimal, absolute origin, alternate slot mode); the drill maps
+in that folder are for reference only.
+
+The board meets OSH Park's 2-layer rules (docs.oshpark.com/services/two-layer, checked 2026-11-18): 6 mil
+trace/space, 5 mil annular ring, 10 mil drill, 20 mil slots, 15 mil copper-to-edge. `make_project.py` sets these
+as the DRC rules (min track/clearance 0.16 mm, copper-to-edge 0.4 mm, via ring 0.13 mm) and `osh_audit.py` reports:
+narrowest track 6.3 mil, smallest drill 11.8 mil, thinnest ring 5.9 mil, narrowest slot 23.6 mil (USB-C shell).
+Drill files: 535 plated hits (429 vias + 106 pins, 4 of them slots) and 6 unplated (4 M3 + 2 USB-C pegs).
+
+Regenerate:
+```
+kicad-cli pcb export gerbers -o gerbers_oshpark -l F.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,F.Paste,Edge.Cuts \
+    --subtract-soldermask --check-zones bed_exit_18x64_jst.kicad_pcb
+kicad-cli pcb export drill -o gerbers_oshpark/ --format excellon --drill-origin absolute \
+    --excellon-zeros-format decimal --excellon-oval-format alternate -u mm --excellon-separate-th \
+    --generate-map --map-format pdf bed_exit_18x64_jst.kicad_pcb
+```

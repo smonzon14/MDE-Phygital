@@ -1,0 +1,34 @@
+2026-11-18 14:38:47.318 INFO   Freerouting v2.4.1 (build-date: 2026-09-03)
+WARNING: Final field userProfileSettings in class app.freerouting.settings.GlobalSettings has been mutated reflectively by class com.google.gson.internal.bind.ReflectiveTypeAdapterFactory$2 in unnamed module @481a15ff (file:/Users/smonzon/.kicad-mcp/freerouting.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+2026-11-18 14:38:48.626 INFO   New version available: v2.5.0
+2026-11-18 14:38:48.708 INFO   [0B99AF\F201FA] Loading board file 'bed_exit_18x64_jst.dsn'...
+2026-11-18 14:38:48.764 INFO   [0B99AF\F201FA] Job '0B99AF\F201FA' started at 2026-11-18T19:38:48.764196Z.
+2026-11-18 14:38:48.836 INFO   [0B99AF\F201FA] Fanout stage started on board '444eb24fb98be1e1abf5be2f9040759d' with 466 of 489 SMD pins needing fanout (23 already connected, 0 netless).
+2026-11-18 14:38:53.081 INFO   [0B99AF\F201FA] Fanout pass #1 on board 'd88ddb9879ac6450f9183f3a75361013' completed in 4.19 seconds with 451 SMD pins fanouted, 0 not routed, 0 insert errors, +226 extra vias (0 SMD pins still to check in pass, ripup costs=100).
+2026-11-18 14:38:53.828 INFO   [0B99AF\F201FA] Fanout pass #2 on board 'a6f091797d08079c7715662dd70866ff' completed in 0.72 seconds with 68 SMD pins fanouted, 0 not routed, 0 insert errors, +26 extra vias (0 SMD pins still to check in pass, ripup costs=200).
+2026-11-18 14:38:54.206 INFO   [0B99AF\F201FA] Fanout pass #3 on board 'ca3d06775813a265b3ea844675cf79c6' completed in 0.36 seconds with 24 SMD pins fanouted, 0 not routed, 0 insert errors, +12 extra vias (0 SMD pins still to check in pass, ripup costs=300).
+2026-11-18 14:38:54.400 INFO   [0B99AF\F201FA] Fanout pass #4 on board '7f7a123c625664eaeddcce426c828ad6' completed in 0.17 seconds with 6 SMD pins fanouted, 0 not routed, 0 insert errors, +1 extra via (0 SMD pins still to check in pass, ripup costs=400).
+2026-11-18 14:38:54.582 INFO   [0B99AF\F201FA] Fanout pass #5 on board '168ea2205d847174cface306ea790af1' completed in 0.16 seconds with 5 SMD pins fanouted, 0 not routed, 0 insert errors, +0 extra vias (0 SMD pins still to check in pass, ripup costs=500).
+2026-11-18 14:38:54.761 INFO   [0B99AF\F201FA] Fanout pass #6 on board '1bd6923ec1d4fff07dc351ebf41f8990' completed in 0.16 seconds with 5 SMD pins fanouted, 0 not routed, 0 insert errors, +0 extra vias (0 SMD pins still to check in pass, ripup costs=600).
+2026-11-18 14:38:54.941 INFO   [0B99AF\F201FA] Fanout pass #7 on board 'aff627dae41d41a84dd0bd1d69065029' completed in 0.16 seconds with 5 SMD pins fanouted, 0 not routed, 0 insert errors, +0 extra vias (0 SMD pins still to check in pass, ripup costs=700).
+2026-11-18 14:38:55.122 INFO   [0B99AF\F201FA] Fanout pass #8 on board '2366b9dd7e3a872b5a7f3eb48b165095' completed in 0.16 seconds with 5 SMD pins fanouted, 0 not routed, 0 insert errors, +0 extra vias (0 SMD pins still to check in pass, ripup costs=800).
+2026-11-18 14:38:55.122 INFO   Fanout stopped after 8 passes: no progress for 3 consecutive passes.
+2026-11-18 14:38:55.155 INFO   [0B99AF\F201FA] Fanout stage completed: started with 489 total SMD pins, completed in 6.28 seconds, escaped pins: 459/489 (93.9%), using 6.10 total CPU seconds, 114.84 GB total allocated, and 2651.0 MB peak heap usage.
+2026-11-18 14:38:55.164 INFO   [0B99AF\F201FA] Auto-routing stage started on board '2366b9dd7e3a872b5a7f3eb48b165095' for 243 unrouted items.
+2026-11-18 14:39:09.150 INFO   [0B99AF\F201FA] Auto-routing pass #1 on board '2366b9dd7e3a872b5a7f3eb48b165095' was completed in 13.89 seconds with score 883.51 (42 unrouted and 41 violations), using 19.66 CPU seconds and the job allocated 453.21 GB of memory so far.
+2026-11-18 14:39:15.802 INFO   [0B99AF\F201FA] Auto-routing pass #2 on board '39f0d3ccc3ee9f4954635801439913e9' was completed in 6.49 seconds with score 936.88 (19 unrouted and 41 violations), using 25.60 CPU seconds and the job allocated 575.66 GB of memory so far.
+2026-11-18 14:39:18.873 INFO   [0B99AF\F201FA] Auto-routing pass #3 on board '71b5dd0ac6a05d68685a8ad3c72ef9f2' was completed in 2.84 seconds with score 957.76 (10 unrouted and 41 violations), using 28.57 CPU seconds and the job allocated 646.48 GB of memory so far.
+2026-11-18 14:39:20.881 INFO   [0B99AF\F201FA] Auto-routing pass #4 on board '4c78bf6b4bc3885e25c5d96d67329d91' was completed in 1.82 seconds with score 971.68 (4 unrouted and 41 violations), using 30.55 CPU seconds and the job allocated 690.85 GB of memory so far.
+2026-11-18 14:39:22.600 INFO   [0B99AF\F201FA] Auto-routing pass #5 on board '7dc215f243a9dc5a1ee2c145980eae80' was completed in 1.45 seconds with score 980.96 (0 unrouted and 41 violations), using 32.53 CPU seconds and the job allocated 735.01 GB of memory so far.
+2026-11-18 14:39:23.000 INFO   [0B99AF\F201FA] Auto-routing pass #6 on board '0b552a84591febc11b8c4949e39ef6ad' was completed in 0.13 seconds with score 980.96 (0 unrouted and 41 violations), using 33.52 CPU seconds and the job allocated 759.60 GB of memory so far.
+2026-11-18 14:39:23.453 INFO   [0B99AF\F201FA] Auto-routing stage completed: started with 426 unrouted nets, completed in 34.53 seconds, final score: 980.96 (0 unrouted and 41 violations), using 33.52 total CPU seconds, 759.60 GB total allocated, and 2276.8 MB peak heap usage.
+2026-11-18 14:39:23.577 INFO   [0B99AF\F201FA] Optimization stage started on board 'a5ce98cf3d4710735fb4e4a5c482a39e' with score 980.96 (0 unrouted and 41 violations).
+2026-11-18 14:47:57.539 INFO   [0B99AF\F201FA] Optimizer pass #1 on board '6346b537e45ab33d68d2c6e2cbcf1b93' was completed in 513.57 seconds with the score of 980.96 (0 unrouted and 41 violations).
+2026-11-18 14:47:57.650 INFO   [0B99AF\F201FA] Stopping optimizer because the improvement in this pass (0.0002%) is below the threshold (1.00%).
+2026-11-18 14:47:57.761 INFO   [0B99AF\F201FA] Optimization stage completed: started with score 980.96 (0 unrouted and 41 violations), completed in 514.08 seconds, final score: 980.96 (0 unrouted and 41 violations), using 503.22 total CPU seconds, 17070.91 GB total allocated, and 1330.6 MB peak heap usage.
+2026-11-18 14:47:57.780 INFO   [0B99AF\F201FA] Job '0B99AF\F201FA' finished with state: COMPLETED (elapsed: 9 minutes 9.02 seconds, finished at UTC: 2026-11-18T19:47:57.780312Z).
+2026-11-18 14:47:58.090 INFO   Saving output file '/Users/smonzon/Downloads/bed_exit_v2/pcb_18x64_jst/route/bed_exit_18x64_jst.ses' (SES)...
+2026-11-18 14:47:58.098 INFO   Successfully saved output file '/Users/smonzon/Downloads/bed_exit_v2/pcb_18x64_jst/route/bed_exit_18x64_jst.ses' (160718 bytes).
+2026-11-18 14:47:58.104 WARN   Analytics tracking: first delivery failure in this window - /v1/analytics/track - NoRouteToHostException: No route to host. Further failures will be aggregated and reported every 60 minutes.
