@@ -10,7 +10,8 @@ PlatformIO project for the ESP32-S3-N16R8 devboard. The board has 16 MB of QIO f
 | `boards/esp32-s3-devkitc-1-n16r8.json` | Custom board definition. Stock PlatformIO only ships the N8 (no PSRAM) DevKitC-1. |
 | `include/pins.h` | GPIO map from the KiCad netlist, plus the matrix geometry (77 rows × 19 cols). |
 | `src/main.cpp` | Bring-up sketch. It prints chip, flash, and PSRAM info and blinks the onboard RGB LED. |
-| `demo/` | Standalone 3 × 6 matrix demo (one 595 + one 4067) with a browser heatmap viewer. See `demo/README.md`. |
+| `demo/` | Standalone 3 × 5 matrix demo (one 595 + one 4067) with a browser heatmap viewer. See `demo/README.md`. |
+| `mat18x64/` | Standalone scanner for the 18 × 64 breadboard build (`../breadboard_18x64`), using the demo's viewer. See `mat18x64/README.md`. |
 
 ## Build / flash / monitor
 
