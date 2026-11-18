@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "bed_exit_bb")(type "KiCad")(uri "${KIPRJMOD}/bed_exit_bb.kicad_sym")(options "")(descr "Devboard, BME280 module and 64-pin mat connector symbols for the breadboard build"))
+)

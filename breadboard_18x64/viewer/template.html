@@ -1,0 +1,1098 @@
+<meta charset="utf-8">
+<title>18×64 Mat Breadboard</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a workbench. The 3D bench and its control rail on top, reference tabs (wiring list, schematic, pin map, parts, notes) below. */
+:root {
+  --bg: #edf0eb;
+  --panel: #ffffff;
+  --ink: #18201c;
+  --muted: #5a655f;
+  --line: #d3d9d2;
+  --accent: #b05a1f;
+  --accent-soft: #f4e4d6;
+  --scene: #dde3db;
+  --paper: #fbfbf6;
+  --paper-ink: #18201c;
+  --focus: #1f6feb;
+  --ok: #2c8a4b;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1311; --panel: #161b18; --ink: #e2e7e3; --muted: #9aa59e; --line: #29312c;
+    --accent: #e48c50; --accent-soft: #3a2617; --scene: #0b0e0c; --focus: #5aa2ff; --ok: #5cc27e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1311; --panel: #161b18; --ink: #e2e7e3; --muted: #9aa59e; --line: #29312c;
+  --accent: #e48c50; --accent-soft: #3a2617; --scene: #0b0e0c; --focus: #5aa2ff; --ok: #5cc27e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 1480px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; }
+h1 { font-size: 30px; line-height: 1.1; letter-spacing: -0.01em; }
+h2 { font-size: 20px; }
+h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+p { margin: 0; }
+code, .mono { font-family: var(--f-mono); font-size: 0.92em; }
+a { color: var(--accent); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+header.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+header.top .lede { color: var(--muted); max-width: 70ch; margin-top: 6px; }
+.specs { display: flex; flex-wrap: wrap; gap: 6px; }
+.spec { font-family: var(--f-mono); font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); white-space: nowrap; }
+.spec b { color: var(--accent); font-weight: 600; }
+
+.bench { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .bench { grid-template-columns: minmax(0, 1fr); } }
+#stage { position: relative; height: min(74vh, 780px); min-height: 440px; border-radius: 12px; overflow: hidden; background: var(--scene); border: 1px solid var(--line); touch-action: none; }
+@media (max-width: 600px) { #stage { height: 64vh; min-height: 380px; } }
+#stage canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.views { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.views button { pointer-events: auto; }
+.chipbtn { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 4px 10px; font-size: 12.5px; cursor: pointer; }
+.chipbtn:hover { border-color: var(--accent); }
+.chipbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hint { position: absolute; left: 10px; bottom: 10px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--panel) 82%, transparent); padding: 4px 9px; border-radius: 7px; pointer-events: none; max-width: calc(100% - 20px); }
+#tip { position: absolute; z-index: 5; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.4; max-width: 340px; box-shadow: 0 6px 22px rgba(0,0,0,.16); }
+#tip .t { font-family: var(--f-mono); font-weight: 600; }
+#tip .s { color: var(--muted); }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+
+.panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.steprow { display: flex; align-items: center; gap: 8px; }
+.steprow input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.iconbtn { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; width: 30px; height: 30px; cursor: pointer; display: grid; place-items: center; font-size: 14px; }
+.iconbtn:hover { border-color: var(--accent); }
+.stepnum { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.steptitle { font-family: var(--f-display); font-size: 17px; font-weight: 600; line-height: 1.25; }
+.steptext { color: var(--ink); font-size: 13.5px; }
+.stepcount { font-size: 12px; color: var(--muted); font-family: var(--f-mono); }
+.layers { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.layers label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; padding: 2px 0; }
+.layers input { accent-color: var(--accent); }
+.sw { display: inline-flex; gap: 2px; margin-left: auto; }
+.sw i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.25); }
+#inspect .empty { color: var(--muted); font-size: 13px; }
+#inspect .netname { font-family: var(--f-mono); font-weight: 600; font-size: 15px; }
+#inspect ul { margin: 0; padding-left: 18px; font-size: 12.5px; max-height: 220px; overflow: auto; }
+#inspect li { margin: 1px 0; }
+.ovl { text-decoration: overline; }
+
+.tabs { display: flex; flex-direction: column; gap: 12px; }
+.tablist { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.tablist button { border: 0; background: none; padding: 6px 12px; border-radius: 7px; cursor: pointer; font-weight: 500; color: var(--muted); }
+.tablist button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.tabpanel { min-width: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+td.n { font-variant-numeric: tabular-nums; font-family: var(--f-mono); }
+tr.done td { color: var(--muted); }
+tr.done td.what { text-decoration: line-through; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; border: 1px solid rgba(0,0,0,.3); }
+.stephead { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 6px; flex-wrap: wrap; }
+.stephead .pct { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.leadgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; font-family: var(--f-mono); font-size: 12px; }
+.leadgrid label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.leadgrid input { accent-color: var(--accent); }
+#schem { position: relative; height: min(78vh, 900px); min-height: 420px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); color: var(--paper-ink); touch-action: none; cursor: grab; }
+#schem .inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#schem img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
+#schem .bar { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 2; }
+#schem .bar button { background: #fff; color: #18201c; border: 1px solid #c9cfc8; }
+#schem .missing { padding: 24px; color: #5a655f; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.notes .card p + p { margin-top: 8px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.muted { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>18 × 64 Mat Breadboard</h1>
+      <p class="lede">Breadboard build of the bed-exit pressure-mat scanner on the ESP32-S3-N16R8 devboard. Three 74HC595s drive the 18 mat rows; four CD74HC4067 breakout boards read the 64 mat columns; a BME280 breakout reports the room temperature. Every hole and wire in this view comes from <code>design.py</code>, which checks the wiring against the KiCad netlist.</p>
+    </div>
+    <div class="specs" aria-label="Key numbers">
+      <span class="spec"><b>18</b> rows driven</span>
+      <span class="spec"><b>64</b> columns sensed</span>
+      <span class="spec"><b>1152</b> cells</span>
+      <span class="spec"><b>3</b>× SN74HC595N</span>
+      <span class="spec"><b>4</b>× CD74HC4067 breakout</span>
+      <span class="spec"><b>1</b>× BME280</span>
+      <span class="spec"><b>14</b> GPIO</span>
+      <span class="spec">3 V 3 logic</span>
+    </div>
+  </header>
+
+  <section class="bench">
+    <div id="stage" aria-label="3D breadboard view">
+      <div id="loading">Loading the 3D view…</div>
+      <div class="views" role="group" aria-label="Camera">
+        <button class="chipbtn" data-view="overview" aria-pressed="true">Overview</button>
+        <button class="chipbtn" data-view="top" aria-pressed="false">Top</button>
+        <button class="chipbtn" data-view="mcu" aria-pressed="false">B1 · MCU</button>
+        <button class="chipbtn" data-view="drive" aria-pressed="false">B2 · rows</button>
+        <button class="chipbtn" data-view="sense" aria-pressed="false">B3 · columns</button>
+      </div>
+      <div id="tip" hidden></div>
+      <div class="hint">Drag to orbit · right-drag or two fingers to pan · scroll to zoom · hover any hole or part · click to trace its net</div>
+    </div>
+
+    <aside class="panel">
+      <div class="card" id="stepcard">
+        <h3>Build step</h3>
+        <div class="steprow">
+          <button class="iconbtn" id="prev" aria-label="Previous step">‹</button>
+          <input type="range" id="step" min="1" max="10" value="10" aria-label="Build step">
+          <button class="iconbtn" id="next" aria-label="Next step">›</button>
+        </div>
+        <div><span class="stepnum" id="stepnum"></span></div>
+        <div class="steptitle" id="steptitle"></div>
+        <p class="steptext" id="steptext"></p>
+        <div class="stepcount" id="stepcount"></div>
+      </div>
+      <div class="card">
+        <h3>Layers</h3>
+        <div class="layers" id="layers"></div>
+      </div>
+      <div class="card" id="inspect">
+        <h3>Trace</h3>
+        <div id="inspectBody"><p class="empty">Click a hole, wire, pin or resistor to highlight everything on its net. Click empty space to clear.</p></div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="tabs">
+    <div class="tablist" role="tablist">
+      <button role="tab" id="tab-wiring" aria-controls="p-wiring" aria-selected="true">Wiring checklist</button>
+      <button role="tab" id="tab-schematic" aria-controls="p-schematic" aria-selected="false">Schematic</button>
+      <button role="tab" id="tab-pins" aria-controls="p-pins" aria-selected="false">GPIO map</button>
+      <button role="tab" id="tab-parts" aria-controls="p-parts" aria-selected="false">Parts</button>
+      <button role="tab" id="tab-notes" aria-controls="p-notes" aria-selected="false">Design notes</button>
+    </div>
+    <div class="tabpanel" id="p-wiring" role="tabpanel" aria-labelledby="tab-wiring">
+      <div class="toolbar">
+        <span class="muted" id="wiringProgress"></span>
+        <button class="chipbtn" id="clearChecks">Clear checkmarks</button>
+      </div>
+      <div id="wiringList"></div>
+    </div>
+    <div class="tabpanel" id="p-schematic" role="tabpanel" aria-labelledby="tab-schematic" hidden>
+      <div id="schem"><div class="bar"><button class="chipbtn" id="zin" aria-label="Zoom in">+</button><button class="chipbtn" id="zout" aria-label="Zoom out">−</button><button class="chipbtn" id="zfit">Fit</button></div><div class="inner" id="schemInner"></div></div>
+      <p class="muted" style="margin-top:8px">KiCad source: <code>breadboard_18x64/bed_exit_18x64_breadboard.kicad_sch</code> (PDF next to it). Drag to pan, scroll to zoom.</p>
+    </div>
+    <div class="tabpanel" id="p-pins" role="tabpanel" aria-labelledby="tab-pins" hidden>
+      <div class="scroll"><table id="pinTable"></table></div>
+    </div>
+    <div class="tabpanel" id="p-parts" role="tabpanel" aria-labelledby="tab-parts" hidden>
+      <div class="scroll"><table id="partsTable"></table></div>
+    </div>
+    <div class="tabpanel" id="p-notes" role="tabpanel" aria-labelledby="tab-notes" hidden>
+      <div class="notes" id="notes"></div>
+    </div>
+  </section>
+</div>
+
+<script id="layout-data" type="application/json">__LAYOUT__</script>
+<script id="schematic-svg" type="text/plain">__SCHEMATIC__</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const L = JSON.parse(document.getElementById('layout-data').textContent);
+const P = L.pitch, RY = L.row_y;
+const NSTEPS = L.steps.length;           // 9 build steps; slider position NSTEPS+1 = everything
+const BS = { MCU: 'B1', DRIVE: 'B2', SENSE: 'B3' };
+const BNAME = { MCU: 'Board 1 · MCU (half size)', DRIVE: 'Board 2 · rows + mux D', SENSE: 'Board 3 · muxes A–C' };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+// ---------------------------------------------------------------- text helpers
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pinHTML = n => esc(n).replace(/~\{([^}]*)\}/g, '<span class="ovl">$1</span>');
+const pinText = n => n.replace(/~\{([^}]*)\}/g, '/$1');
+const railName = (b, r) => {
+  const side = b === 'MCU' ? (r[0] === 'T' ? 'right' : 'left') : (r[0] === 'T' ? 'top' : 'bottom');
+  return `${side} ${r.endsWith('IN') ? 'GND' : '3V3'} rail`;
+};
+const holeName = id => id[1] === 'T' ? `${BS[id[0]]} ${id[3]}${id[2]}` : `${BS[id[0]]} ${railName(id[0], id[2])} @${id[3]}`;
+const stripKey = id => id[1] === 'T' ? `${id[0]}|S|${id[2]}|${'abcde'.includes(id[3]) ? 'top' : 'bot'}` : `${id[0]}|RAIL|${id[2]}`;
+const holeKey = id => id.join('|');
+const OHM = { '220': '220 Ω', '4.7k': '4.7 kΩ', '10k': '10 kΩ', '100n': '100 nF' };
+
+function whoText(who, html = true) {
+  if (!who) return '';
+  if (who[0] === 'W') { const w = wireById[who]; return `jumper (${w.color_name}, ${w.net})`; }
+  const [ref, pin] = who.split('.');
+  const part = L.parts[ref];
+  if (ref === 'J1') return `mat lead row ${pin}`;
+  if (ref === 'J2') return `mat lead column ${pin}`;
+  if (ref.startsWith('R') || ref.startsWith('C')) return `${ref} ${OHM[part.value] || part.value} (${part.description.toLowerCase()})`;
+  const [nm] = part.pins[pin];
+  if (/^U[4-7]$/.test(ref)) return `${ref} ${nm}`;
+  return `${ref} pin ${pin} ${html ? pinHTML(nm) : pinText(nm)}`;
+}
+
+// strip -> occupants
+const stripOcc = {};
+for (const [hk, who] of Object.entries(L.holes)) {
+  const id = hk.split('|').map((v, i) => (i === 2 && /^\d+$/.test(v)) || (i === 3 && /^\d+$/.test(v)) ? +v : v);
+  (stripOcc[stripKey(id)] ||= []).push({ id, who });
+}
+const wireById = Object.fromEntries(L.wires.map(w => [w.id, w]));
+
+// describe a net in words
+const gpioOf = net => L.gpio[net] ? `GPIO${L.gpio[net].gpio}` : null;
+function netStory(net) {
+  if (!net) return 'Not connected.';
+  let m;
+  if (net === '+3V3') return '3.3 V from the devboard\'s 3V3 pin. Feeds every IC.';
+  if (net === 'GND') return 'Ground. Inner rail on every board.';
+  if ((m = net.match(/^ROW(\d+)$/))) { const r = +m[1]; const u = Math.floor((r - 1) / 8), b = (r - 1) % 8; return `Mat row ${r}. Driven by U${u + 1} Q${'ABCDEFGH'[b]} through R${r} (220 Ω). High only while row ${r} is scanned.`; }
+  if ((m = net.match(/^DRV(\d+)$/))) { const r = +m[1]; const u = Math.floor((r - 1) / 8), b = (r - 1) % 8; return `U${u + 1} output Q${'ABCDEFGH'[b]} (shift bit ${b} of chip ${u + 1}) to R${r}.`; }
+  if ((m = net.match(/^COL(\d+)$/))) { const c = +m[1]; const mx = Math.floor((c - 1) / 16), ch = (c - 1) % 16; const L4 = 'ABCD'[mx]; return `Mat column ${c}. 4.7 kΩ pulldown R${18 + c}. Wired to C${ch} of U${4 + mx} (mux ${L4} breakout), so set S3..S0 = ${ch.toString(2).padStart(4, '0')} and read ${gpioOf('ADC_' + L4)} (ADC_${L4}).`; }
+  if ((m = net.match(/^ADC_([A-D])$/))) { const g = L.gpio[net].gpio; return `Mux ${m[1]} SIG to ${gpioOf(net)} (ADC1 channel ${g - 1}). EN is tied low, so SIG always carries the selected channel.`; }
+  if (net.startsWith('MUX_S')) return `Mux select bit ${net.slice(5)} from ${gpioOf(net)}, shared by all four mux breakouts.`;
+  if (net === 'ROW_SER') return 'Serial data from GPIO8 into U1 SER.';
+  if (net === 'ROW_SRCLK') return 'Shift clock from GPIO9 to all three 595s.';
+  if (net === 'ROW_RCLK') return 'Latch clock from GPIO10 to all three 595s.';
+  if (net === 'ROW_OE_N') return 'Output enable (active low) from GPIO11. A 10 kΩ pull-up keeps the rows off while the ESP32 boots.';
+  if (net.startsWith('SR_CHAIN')) { const k = +net.slice(8); return `U${k} QH′ into U${k + 1} SER, extending the shift chain.`; }
+  return '';
+}
+function netColor(net) {
+  const w = L.wires.find(w => w.net === net); if (w) return w.color;
+  if (/^ROW|^DRV/.test(net)) return '#c94f8f'; if (/^COL/.test(net)) return '#2c9c95'; return '#888';
+}
+
+// ---------------------------------------------------------------- three.js scene
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, 1, 1, 4000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.12; controls.maxPolarAngle = Math.PI * 0.49; controls.screenSpacePanning = true;
+controls.minDistance = 25; controls.maxDistance = 900;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 1.25));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-60, 260, -120); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -180, right: 180, top: 120, bottom: -120, near: 10, far: 600 });
+sun.shadow.bias = -0.0004;
+const CENTER = new THREE.Vector3(52, 0, 58);
+sun.target.position.copy(CENTER); scene.add(sun, sun.target);
+const fill = new THREE.DirectionalLight(0xfff2e6, 0.35); fill.position.set(200, 120, 260); scene.add(fill);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.ShadowMaterial({ opacity: 0.16 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -9.01; ground.receiveShadow = true; scene.add(ground);
+
+function themeBg() { scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--scene').trim() || '#dde3db'); dirty = true; }
+
+const pickables = [];
+const objs = [];           // everything that obeys step + layer filters
+const labelSprites = [];
+let dirty = true;
+
+function reg(obj, { step, layer, nets = [], kind, data }) {
+  obj.userData = { ...(obj.userData || {}), step, layer, nets, kind, data };
+  objs.push(obj); return obj;
+}
+
+// materials
+const MAT = {
+  boardSide: new THREE.MeshStandardMaterial({ color: 0xe9e5da, roughness: 0.9 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xbfc3c7, metalness: 0.75, roughness: 0.32 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xd8b25a, metalness: 0.8, roughness: 0.3 }),
+  chip: new THREE.MeshStandardMaterial({ color: 0x232425, roughness: 0.55 }),
+  pcb: new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.6 }),
+  header: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }),
+  shield: new THREE.MeshStandardMaterial({ color: 0xd4d7da, metalness: 0.85, roughness: 0.28 }),
+  usb: new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 0.9, roughness: 0.25 }),
+  cap: new THREE.MeshStandardMaterial({ color: 0xd98c2b, roughness: 0.6 }),
+  housing: new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.65 }),
+};
+
+function canvasTex(w, h, draw) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'); draw(g, w, h);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+// ---------------- boards
+function holeWorld(id) {
+  const B = L.boards[id[0]];
+  const col = id[1] === 'T' ? id[2] : id[3], row = id[1] === 'T' ? id[3] : id[2];
+  const lx = B.x0 + (col - 1) * P, ly = RY[row];
+  return B.rot === 0 ? [B.ox + lx, B.oz + ly] : [B.ox - ly, B.oz + lx];
+}
+function boardTexture(key) {
+  const B = L.boards[key], PX = 10;
+  return canvasTex(Math.round(B.w * PX), Math.round(B.h * PX), (g, W, H) => {
+    g.fillStyle = '#f1eee5'; g.fillRect(0, 0, W, H);
+    const yc = (RY.e + RY.f) / 2 * PX;
+    g.fillStyle = '#e1dccf'; g.fillRect(0, yc - 1.7 * PX, W, 3.4 * PX);
+    g.fillStyle = '#d2ccbd'; g.fillRect(0, yc - 0.25 * PX, W, 0.5 * PX);
+    const stripe = (y, c) => { g.fillStyle = c; g.fillRect(B.x0 * PX * 0.5, y * PX - 0.35 * PX, W - B.x0 * PX, 0.7 * PX); };
+    stripe(RY.T_OUT - 1.55, '#d0453a'); stripe(RY.T_IN + 1.55, '#3d6fc4');
+    stripe(RY.B_IN - 1.55, '#3d6fc4'); stripe(RY.B_OUT + 1.55, '#d0453a');
+    g.font = `600 ${1.15 * PX}px "IBM Plex Mono", monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#d0453a'; g.fillText('+', B.x0 * PX * 0.35, (RY.T_OUT) * PX); g.fillText('+', B.x0 * PX * 0.35, RY.B_OUT * PX);
+    g.fillStyle = '#3d6fc4'; g.fillText('−', B.x0 * PX * 0.35, RY.T_IN * PX); g.fillText('−', B.x0 * PX * 0.35, RY.B_IN * PX);
+    const hole = (x, y) => {
+      g.fillStyle = '#2e2c27'; g.fillRect((x - 0.55) * PX, (y - 0.55) * PX, 1.1 * PX, 1.1 * PX);
+      g.fillStyle = '#4a463d'; g.fillRect((x - 0.55) * PX, (y - 0.55) * PX, 1.1 * PX, 0.25 * PX);
+    };
+    for (let c = 1; c <= B.cols; c++) {
+      const x = B.x0 + (c - 1) * P;
+      for (const r of 'abcdefghij') hole(x, RY[r]);
+      if (c === 1 || c % 5 === 0) {
+        g.fillStyle = '#8b8577'; g.font = `500 ${1.05 * PX}px "IBM Plex Mono", monospace`;
+        g.fillText(String(c), x * PX, (RY.a - 1.75) * PX); g.fillText(String(c), x * PX, (RY.j + 1.75) * PX);
+      }
+    }
+    for (const c of B.rail_cols) { const x = B.x0 + (c - 1) * P; for (const r of ['T_OUT', 'T_IN', 'B_IN', 'B_OUT']) hole(x, RY[r]); }
+    g.fillStyle = '#8b8577'; g.font = `500 ${1.05 * PX}px "IBM Plex Mono", monospace`;
+    for (const r of 'abcdefghij') { g.fillText(r, B.x0 * PX * 0.45, RY[r] * PX); g.fillText(r, W - B.x0 * PX * 0.45, RY[r] * PX); }
+  });
+}
+const boardTops = [];
+for (const key of Object.keys(L.boards)) {
+  const B = L.boards[key], g = new THREE.Group();
+  g.position.set(B.ox, 0, B.oz); if (B.rot === 90) g.rotation.y = -Math.PI / 2;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(B.w, 9, B.h), MAT.boardSide);
+  body.position.set(B.w / 2, -4.5, B.h / 2); body.castShadow = body.receiveShadow = true; g.add(body);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(B.w, B.h), new THREE.MeshStandardMaterial({ map: boardTexture(key), roughness: 0.88 }));
+  top.rotation.x = -Math.PI / 2; top.position.set(B.w / 2, 0.005, B.h / 2); top.receiveShadow = true;
+  top.userData = { kind: 'board', board: key }; g.add(top); pickables.push(top); boardTops.push(top);
+  scene.add(g);
+  // floating title
+  const [tx, tz] = B.rot === 0 ? [B.ox + 34, B.oz - 1] : [B.ox - B.h / 2, B.oz + B.w + 7];
+  addLabel(BNAME[key], new THREE.Vector3(tx, 12, tz), { size: 3.4, bg: 'rgba(24,32,28,.86)', fg: '#fff', always: true });
+}
+
+// ---------------- labels (sprites)
+function addLabel(text, pos, { size = 2.2, bg = 'rgba(255,255,255,.92)', fg = '#18201c', always = false, step = 0 } = {}) {
+  const fontPx = 44, padX = 14;
+  const cv = document.createElement('canvas'), g = cv.getContext('2d');
+  g.font = `600 ${fontPx}px "IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif`;
+  const w = Math.ceil(g.measureText(text).width) + padX * 2, h = fontPx + 18;
+  cv.width = w; cv.height = h;
+  g.font = `600 ${fontPx}px "IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif`;
+  g.fillStyle = bg; const r = 12;
+  g.beginPath(); g.roundRect(0, 0, w, h, r); g.fill();
+  g.fillStyle = fg; g.textBaseline = 'middle'; g.fillText(text, padX, h / 2 + 2);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: !always, transparent: true }));
+  sp.scale.set(size * w / h, size, 1); sp.position.copy(pos); sp.renderOrder = always ? 10 : 2;
+  sp.userData.labelAlways = always;
+  scene.add(sp); labelSprites.push(sp);
+  if (!always) reg(sp, { step, layer: 'labels', kind: 'label' });
+  return sp;
+}
+
+// ---------------- chips
+function v3(h, y = 0) { return new THREE.Vector3(h.x, y, h.z); }
+const MUXL = ref => 'ABCD'[+ref.slice(1) - 4];
+const muxCols = ref => { const m = +ref.slice(1) - 4; return `C${m * 16 + 1}–${Math.min(m * 16 + 16, L.cols)}`; };
+function buildModule(c) {
+  const P_ = n => v3(c.pins[String(n)]);
+  const NP = L.parts[c.ref].pins, byName = {};
+  for (const [n, [nm]] of Object.entries(NP)) byName[nm] = n;
+  const c15 = P_(byName.C15), c0 = P_(byName.C0), sig = P_(byName.SIG);
+  const axis = c0.clone().sub(c15).normalize();
+  const mid = c15.clone().add(c0).multiplyScalar(0.5);
+  const across = new THREE.Vector3(axis.z, 0, -axis.x); if (across.dot(sig.clone().sub(mid)) < 0) across.negate();
+  const span = sig.clone().sub(mid).dot(across);
+  const center = mid.clone().addScaledVector(across, span / 2);
+  const g = new THREE.Group(); g.position.copy(center); g.rotation.y = Math.atan2(-axis.z, axis.x);
+  const LEN = 41, WID = 18.7, PY = 2.5;
+  const pcb = new THREE.Mesh(new THREE.BoxGeometry(LEN, 1.6, WID), new THREE.MeshStandardMaterial({ color: 0x1d4f9a, roughness: 0.55 }));
+  pcb.position.y = PY + 0.8; pcb.castShadow = pcb.receiveShadow = true; g.add(pcb);
+  const loc = n => { const d = P_(n).sub(center); return [d.dot(axis), d.dot(across)]; };
+  const SPX = 16;
+  const tex = canvasTex(LEN * SPX, Math.round(WID * SPX), (x, W, H) => {
+    x.fillStyle = '#1d4f9a'; x.fillRect(0, 0, W, H);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    for (const [n, [nm, net]] of Object.entries(NP)) {
+      const [lx, lz] = loc(n), px = (lx + LEN / 2) * SPX, pz = (lz + WID / 2) * SPX;
+      x.fillStyle = '#d8b25a'; x.beginPath(); x.arc(px, pz, 0.8 * SPX, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#1d4f9a'; x.beginPath(); x.arc(px, pz, 0.4 * SPX, 0, Math.PI * 2); x.fill();
+      x.fillStyle = net ? '#ffffff' : '#8fb0de';
+      x.font = `600 ${(nm.length > 2 ? 1.05 : 1.2) * SPX}px "IBM Plex Mono", monospace`;
+      x.fillText(nm, px, pz + (lz < 0 ? 1.9 : -1.9) * SPX);
+    }
+  });
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(LEN, WID), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 }));
+  top.rotation.x = -Math.PI / 2; top.position.y = PY + 1.61; g.add(top);
+  const ic = new THREE.Mesh(new THREE.BoxGeometry(15.4, 1.5, 7.5), MAT.chip); ic.position.set(0, PY + 2.35, 1.2); ic.castShadow = true; g.add(ic);
+  const icTex = canvasTex(308, 150, (x, W, H) => {
+    x.fillStyle = '#26282a'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#e48c50'; x.font = '600 40px "IBM Plex Sans Condensed", sans-serif'; x.fillText(`${c.ref} · mux ${MUXL(c.ref)}`, W / 2, H * 0.36);
+    x.fillStyle = '#cfd2d5'; x.font = '600 30px "IBM Plex Mono", monospace'; x.fillText(muxCols(c.ref), W / 2, H * 0.7);
+  });
+  const icTop = new THREE.Mesh(new THREE.PlaneGeometry(15.4, 7.5), new THREE.MeshStandardMaterial({ map: icTex, roughness: 0.5 })); icTop.rotation.x = -Math.PI / 2; icTop.position.set(0, PY + 3.11, 1.2); g.add(icTop);
+  const pins = [];
+  for (const n of Object.keys(c.pins)) {
+    const [lx, lz] = loc(n);
+    const pin = new THREE.BoxGeometry(0.64, PY + 2.4, 0.64); pin.translate(lx, (PY + 2.4) / 2 - 0.9, lz); pins.push(pin);
+  }
+  const pinMesh = new THREE.Mesh(mergeGeometries(pins), MAT.gold); g.add(pinMesh);
+  const [, zc] = loc(byName.C0), [, zs] = loc(byName.SIG);
+  const xs = Object.keys(c.pins).filter(n => /^S|EN|VCC|GND/.test(NP[n][0])).map(n => loc(n)[0]);
+  for (const [z, len, x0] of [[zc, 16 * P, 0], [zs, 8 * P, (Math.min(...xs) + Math.max(...xs)) / 2]]) {
+    const hdr = new THREE.Mesh(new THREE.BoxGeometry(len, PY, 2.5), MAT.header); hdr.position.set(x0, PY / 2, z); hdr.castShadow = true; g.add(hdr);
+  }
+  scene.add(g);
+  const info = { chip: c, desc: L.parts[c.ref].description, sub: `mux ${MUXL(c.ref)}` };
+  pcb.userData = top.userData = ic.userData = { kind: 'chip', data: info };
+  pickables.push(pcb, top, ic);
+  reg(g, { step: c.step, layer: 'chips', kind: 'chip', data: info });
+}
+// BME280 breakout standing upright on its 4-pin header (VIN GND SCL SDA)
+function buildSensor(c) {
+  const keys = Object.keys(c.pins).sort((a, b) => a - b), NP = L.parts[c.ref].pins;
+  const p1 = v3(c.pins[keys[0]]), pN = v3(c.pins[keys[keys.length - 1]]);
+  const axis = pN.clone().sub(p1).normalize(), center = p1.clone().add(pN).multiplyScalar(0.5);
+  const g = new THREE.Group(); g.position.copy(center); g.rotation.y = Math.atan2(-axis.z, axis.x);
+  const W = 11.5, H = 15, T = 1.6, HY = 2.5, PY = HY + 0.6;   // board size; header spacer height
+  const hdr = new THREE.Mesh(new THREE.BoxGeometry(keys.length * P, HY, 2.5), MAT.header); hdr.position.y = HY / 2; hdr.castShadow = true; g.add(hdr);
+  const lx = n => v3(c.pins[n]).sub(center).dot(axis);
+  const pins = keys.map(n => { const b = new THREE.BoxGeometry(0.64, PY + 2.4, 0.64); b.translate(lx(n), (PY + 2.4) / 2 - 1.0, 0); return b; });
+  g.add(new THREE.Mesh(mergeGeometries(pins), MAT.gold));
+  const purple = 0x5b2a86;
+  const pcb = new THREE.Mesh(new THREE.BoxGeometry(W, H, T), new THREE.MeshStandardMaterial({ color: purple, roughness: 0.55 }));
+  pcb.position.y = PY + H / 2; pcb.castShadow = true; g.add(pcb);
+  const SPX = 24;
+  const face = mirror => canvasTex(Math.round(W * SPX), Math.round(H * SPX), (x, Wc, Hc) => {
+    x.fillStyle = '#5b2a86'; x.fillRect(0, 0, Wc, Hc);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.strokeStyle = '#d8b25a'; x.lineWidth = 0.35 * SPX; x.beginPath(); x.arc(Wc / 2, 2.6 * SPX, 1.3 * SPX, 0, Math.PI * 2); x.stroke();
+    for (const n of keys) {
+      const px = ((mirror ? -lx(n) : lx(n)) + W / 2) * SPX, pz = Hc - 1.4 * SPX;
+      x.fillStyle = '#d8b25a'; x.beginPath(); x.arc(px, pz, 0.75 * SPX, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#ffffff'; x.font = `600 ${0.95 * SPX}px "IBM Plex Mono", monospace`; x.fillText(NP[n][0], px, pz - 1.7 * SPX);
+    }
+    x.fillStyle = '#ffffff'; x.font = `600 ${1.75 * SPX}px "IBM Plex Sans Condensed", sans-serif`; x.fillText('BME280', Wc / 2, Hc * 0.47);
+    x.fillStyle = '#ffb27a'; x.font = `600 ${1.1 * SPX}px "IBM Plex Sans Condensed", sans-serif`; x.fillText(`${c.ref} · temp`, Wc / 2, Hc * 0.6);
+  });
+  const faces = [false, true].map(mirror => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ map: face(mirror), roughness: 0.5 }));
+    m.position.set(0, PY + H / 2, mirror ? -(T / 2 + 0.01) : T / 2 + 0.01); if (mirror) m.rotation.y = Math.PI; g.add(m); return m;
+  });
+  const can = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.5, 0.9), MAT.metal); can.position.set(0, PY + H * 0.68, T / 2 + 0.45); g.add(can);
+  scene.add(g);
+  const info = { chip: c, desc: L.parts[c.ref].description, sub: 'BME280' };
+  pcb.userData = faces[0].userData = faces[1].userData = { kind: 'chip', data: info };
+  pickables.push(pcb, ...faces);
+  reg(g, { step: c.step, layer: 'chips', kind: 'chip', data: info });
+}
+for (const c of L.chips) {
+  if (c.kind === 'module') { buildModule(c); continue; }
+  if (c.kind === 'sensor') { buildSensor(c); continue; }
+  const half = c.npins / 2;
+  const p1 = v3(c.pins['1']), pH = v3(c.pins[String(half)]), pB = v3(c.pins[String(half + 1)]);
+  const axis = p1.clone().sub(pH).normalize(), across = pB.clone().sub(pH);
+  const span = across.length(); across.normalize();
+  const center = new THREE.Vector3(); Object.values(c.pins).forEach(h => center.add(v3(h))); center.divideScalar(c.npins);
+  const bodyW = span > 10 ? 13.9 : 6.35, bodyL = (half - 1) * P + 2.6;
+  const g = new THREE.Group(); g.position.copy(center); g.rotation.y = Math.atan2(-axis.z, axis.x);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(bodyL, 3.0, bodyW), MAT.chip);
+  body.position.y = 2.2; body.castShadow = body.receiveShadow = true; g.add(body);
+  const isMux = c.npins === 24;
+  const desc = L.parts[c.ref].description;
+  const sub = isMux ? `${c.ref} · mux ${'ABCD'[+c.ref.slice(1) - 4]} · C${(+c.ref.slice(1) - 4) * 16 + 1}–${Math.min((+c.ref.slice(1) - 3) * 16, L.cols)}` : `${c.ref} · rows ${(+c.ref.slice(1) - 1) * 8 + 1}–${Math.min(+c.ref.slice(1) * 8, 18)}`;
+  const TW = 640, TH = Math.round(TW * bodyW / bodyL);
+  const topTex = canvasTex(TW, TH, (x, W, H) => {
+    x.fillStyle = '#26282a'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#121314'; x.beginPath(); x.arc(W, H / 2, H * 0.16, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.arc(W - H * 0.3, H * 0.2, H * 0.06, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#d9dcdf'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = `600 ${Math.round(H * (isMux ? 0.19 : 0.27))}px "IBM Plex Mono", monospace`;
+    x.fillText(c.value, W * 0.47, H * 0.4);
+    x.fillStyle = '#e48c50'; x.font = `600 ${Math.round(H * (isMux ? 0.13 : 0.2))}px "IBM Plex Sans Condensed", sans-serif`;
+    x.fillText(sub, W * 0.47, H * (isMux ? 0.66 : 0.74));
+  });
+  const topPlane = new THREE.Mesh(new THREE.PlaneGeometry(bodyL, bodyW), new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.5 }));
+  topPlane.rotation.x = -Math.PI / 2; topPlane.position.y = 3.71; g.add(topPlane);
+  // legs: merged
+  const legs = [];
+  for (const h of Object.values(c.pins)) {
+    const d = v3(h).sub(center), lx = d.dot(axis), lz = d.dot(across), s = Math.sign(lz) || 1;
+    const out = Math.abs(lz) - bodyW / 2;
+    const sh = new THREE.BoxGeometry(0.55, 0.3, out + 0.3); sh.translate(lx, 1.3, s * (bodyW / 2 + out / 2 - 0.15)); legs.push(sh);
+    const vt = new THREE.BoxGeometry(0.5, 2.6, 0.28); vt.translate(lx, 0.05, lz); legs.push(vt);
+  }
+  const legMesh = new THREE.Mesh(mergeGeometries(legs), MAT.metal); legMesh.castShadow = true; g.add(legMesh);
+  scene.add(g);
+  const info = { chip: c, desc, sub };
+  body.userData = { kind: 'chip', data: info }; topPlane.userData = { kind: 'chip', data: info };
+  pickables.push(body, topPlane);
+  reg(g, { step: c.step, layer: 'chips', kind: 'chip', data: info });
+}
+
+// ---------------- devboard
+const DB = L.devboard;
+{
+  const pin = n => v3(DB.pins[String(n)]);
+  const u = pin(1).sub(pin(22)).normalize();      // toward the antenna end
+  const w = pin(23).sub(pin(1)).normalize();      // from J1 toward J3
+  const c = new THREE.Vector3(); [1, 22, 23, 44].forEach(n => c.add(pin(n))); c.divideScalar(4);
+  const g = new THREE.Group(); g.position.copy(c); g.rotation.y = Math.atan2(-u.z, u.x);
+  // sanity: local +z must point along w (J1 at -z)
+  const lzW = new THREE.Vector3(Math.sin(g.rotation.y), 0, Math.cos(g.rotation.y)).dot(w);
+  const flip = lzW < 0 ? -1 : 1;
+  const half = 26.67, LEN = 66, WID = 28, xMax = half + 5, xMin = xMax - LEN, PCB_Y = 2.6;
+  const pcb = new THREE.Mesh(new THREE.BoxGeometry(LEN, 1.6, WID), MAT.pcb);
+  pcb.position.set((xMax + xMin) / 2, PCB_Y + 0.8, 0); pcb.castShadow = pcb.receiveShadow = true; g.add(pcb);
+  // silkscreen
+  const SPX = 14;
+  const silk = canvasTex(LEN * SPX, WID * SPX, (x, W, H) => {
+    x.fillStyle = '#1d1f22'; x.fillRect(0, 0, W, H);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    const pinX = n => ((n <= 22 ? half - (n - 1) * P : half - (n - 23) * P) - xMin) * SPX;
+    for (let n = 1; n <= 44; n++) {
+      const z = n <= 22 ? -12.7 * flip : 12.7 * flip, zy = (z + WID / 2) * SPX;
+      const net = DB.pin_nets[String(n)];
+      x.fillStyle = '#c9a646'; x.beginPath(); x.arc(pinX(n), zy, 0.75 * SPX, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#1d1f22'; x.beginPath(); x.arc(pinX(n), zy, 0.38 * SPX, 0, Math.PI * 2); x.fill();
+      const nm = DB.pin_names[String(n)].replace('GPIO', '').replace('TX/43', 'TX').replace('RX/44', 'RX');
+      const ty = zy + (zy < H / 2 ? 1.75 : -1.75) * SPX;
+      x.font = `600 ${1.15 * SPX}px "IBM Plex Mono", monospace`;
+      if (net) { x.fillStyle = net === 'GND' ? '#bbbbbb' : net === '+3V3' ? '#ff8a80' : (L.wires.find(w => w.net === net)?.color || '#fff'); }
+      else x.fillStyle = '#7d8288';
+      x.fillText(nm, pinX(n), ty);
+    }
+    x.fillStyle = '#e6e6e6'; x.font = `600 ${1.7 * SPX}px "IBM Plex Sans Condensed", sans-serif`;
+    x.save(); x.translate((-6 - xMin) * SPX, H / 2); x.fillText('ESP32-S3-DevKitC-1', 0, -1.6 * SPX);
+    x.font = `500 ${1.2 * SPX}px "IBM Plex Sans", sans-serif`; x.fillStyle = '#a7adb3';
+    x.fillText('only J1 (3V3 … GND) is wired', 0, 1.0 * SPX); x.restore();
+  });
+  const silkPlane = new THREE.Mesh(new THREE.PlaneGeometry(LEN, WID), new THREE.MeshStandardMaterial({ map: silk, roughness: 0.6 }));
+  silkPlane.rotation.x = -Math.PI / 2; silkPlane.position.set((xMax + xMin) / 2, PCB_Y + 1.61, 0); g.add(silkPlane);
+  // headers under the board
+  for (const z of [-12.7, 12.7]) {
+    const hdr = new THREE.Mesh(new THREE.BoxGeometry(21 * P + 2.54, PCB_Y, 2.5), MAT.header);
+    hdr.position.set(0, PCB_Y / 2, z); hdr.castShadow = true; g.add(hdr);
+  }
+  // module
+  const mod = new THREE.Mesh(new THREE.BoxGeometry(25.5, 0.8, 18), new THREE.MeshStandardMaterial({ color: 0x24303a, roughness: 0.6 }));
+  mod.position.set(xMax - 12.75, PCB_Y + 2.0, 0); g.add(mod);
+  const sh = new THREE.Mesh(new THREE.BoxGeometry(17.6, 2.4, 15.8), MAT.shield);
+  sh.position.set(xMax - 25.5 + 8.8 + 0.4, PCB_Y + 3.6, 0); sh.castShadow = true; g.add(sh);
+  const shLabel = canvasTex(352, 316, (x, W, H) => {
+    x.fillStyle = '#d4d7da'; x.fillRect(0, 0, W, H); x.fillStyle = '#4b5056'; x.textAlign = 'center';
+    x.font = '600 34px "IBM Plex Sans Condensed", sans-serif'; x.fillText('ESP32-S3-WROOM-1', W / 2, H * 0.42);
+    x.font = '500 26px "IBM Plex Mono", monospace'; x.fillText('N16R8', W / 2, H * 0.58);
+  });
+  const shTop = new THREE.Mesh(new THREE.PlaneGeometry(17.6, 15.8), new THREE.MeshStandardMaterial({ map: shLabel, metalness: 0.5, roughness: 0.35 }));
+  shTop.rotation.x = -Math.PI / 2; shTop.rotation.z = Math.PI / 2 * 0; shTop.position.set(sh.position.x, PCB_Y + 4.81, 0); g.add(shTop);
+  for (const z of [-6.2, 6.2]) {
+    const usb = new THREE.Mesh(new THREE.BoxGeometry(7.4, 3.2, 9.0), MAT.usb);
+    usb.position.set(xMin + 3.2, PCB_Y + 1.6 + 1.6, z); usb.castShadow = true; g.add(usb);
+  }
+  for (const z of [-6.5, 6.5]) {
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.6, 3.5), new THREE.MeshStandardMaterial({ color: 0xcfd2d5, roughness: 0.5 }));
+    btn.position.set(xMin + 13, PCB_Y + 2.4, z); g.add(btn);
+  }
+  const led = new THREE.Mesh(new THREE.BoxGeometry(3, 1.2, 3), new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.3, emissive: 0x2244aa, emissiveIntensity: 0.15 }));
+  led.position.set(xMin + 17, PCB_Y + 2.2, 7.5); g.add(led);
+  scene.add(g);
+  const info = { devboard: DB };
+  pcb.userData = silkPlane.userData = { kind: 'devboard', data: info };
+  pickables.push(pcb, silkPlane, sh, mod);
+  sh.userData = mod.userData = { kind: 'devboard', data: info };
+  reg(g, { step: DB.step, layer: 'devboard', kind: 'devboard', data: info });
+}
+
+// ---------------- resistors + caps
+const BAND = { 0: '#1b1b1b', 1: '#6b3a1e', 2: '#c62828', 3: '#ef7d1a', gold: '#c9a43a' };
+const BANDS = { '220': [2, 2, 1], '4.7k': [4, 7, 2], '10k': [1, 0, 3] };
+const resTex = {};
+function bandTexture(val) {
+  return resTex[val] ||= canvasTex(64, 256, (g, W, H) => {
+    g.fillStyle = '#d6c39b'; g.fillRect(0, 0, W, H);
+    const bands = BANDS[val];
+    [0.22, 0.34, 0.46].forEach((f, i) => { g.fillStyle = BAND[bands[i]]; g.fillRect(0, H * (1 - f) - 13, W, 26); });
+    g.fillStyle = BAND.gold; g.fillRect(0, H * 0.25 - 13, W, 26);
+  });
+}
+function polyTube(points, r, mat) {
+  const path = new THREE.CurvePath();
+  for (let i = 0; i < points.length - 1; i++) path.add(new THREE.LineCurve3(points[i], points[i + 1]));
+  return new THREE.Mesh(new THREE.TubeGeometry(path, points.length * 4, r, 6, false), mat);
+}
+const UP = new THREE.Vector3(0, 1, 0);
+for (const r of L.resistors) {
+  const A = v3(r.a), B = v3(r.b), d = A.distanceTo(B), dir = B.clone().sub(A).normalize();
+  const g = new THREE.Group();
+  const hy = r.kind === 'row' ? 2.0 : 1.7;
+  const bl = Math.min(6.3, d - 1.8), mid = A.clone().add(B).multiplyScalar(0.5); mid.y = hy;
+  const mat = new THREE.MeshStandardMaterial({ map: bandTexture(r.value), roughness: 0.55 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, bl, 18), mat);
+  body.position.copy(mid); body.quaternion.setFromUnitVectors(UP, dir); body.castShadow = true; g.add(body);
+  const e1 = mid.clone().addScaledVector(dir, -bl / 2), e2 = mid.clone().addScaledVector(dir, bl / 2);
+  g.add(polyTube([A.clone().setY(-1), A.clone().setY(hy), e1], 0.24, MAT.metal));
+  g.add(polyTube([e2, B.clone().setY(hy), B.clone().setY(-1)], 0.24, MAT.metal));
+  scene.add(g);
+  body.userData = { kind: 'res', data: r };
+  pickables.push(body);
+  reg(g, { step: r.step, layer: r.kind === 'pulldown' ? 'pulldowns' : 'rowres', nets: r.nets, kind: 'res', data: r });
+}
+for (const cp of L.caps) {
+  const A = v3(cp.a), B = v3(cp.b), mid = A.clone().add(B).multiplyScalar(0.5); mid.y = 5.2;
+  const dir = B.clone().sub(A).normalize();
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 1.3, 22), MAT.cap);
+  disc.position.copy(mid); disc.quaternion.setFromUnitVectors(UP, new THREE.Vector3().crossVectors(dir, UP).normalize());
+  disc.castShadow = true; g.add(disc);
+  for (const [E, s] of [[A, -1], [B, 1]]) g.add(polyTube([E.clone().setY(-1), E.clone().setY(3.3), mid.clone().addScaledVector(dir, s * 0.9).setY(4.0)], 0.2, MAT.metal));
+  scene.add(g);
+  disc.userData = { kind: 'cap', data: cp }; pickables.push(disc);
+  reg(g, { step: cp.step, layer: 'power', nets: ['+3V3', 'GND'], kind: 'cap', data: cp });
+}
+
+// ---------------- wires
+const WIRE_LAYER = { power: 'power', 'sr-bus': 'srbus', 'mux-bus': 'muxbus', drv: 'drv', mcu: 'mcu' };
+L.wires.forEach((w, i) => {
+  const A = v3(w.a), B = v3(w.b), d = A.distanceTo(B);
+  let h = Math.min(3 + d * 0.16, 24);
+  if (w.group === 'drv') h = 2.4 + d * 0.2;
+  h += (i % 5) * 0.35;
+  const c = new THREE.CubicBezierCurve3(A.clone().setY(1.0), A.clone().setY(1.0 + h * 1.33), B.clone().setY(1.0 + h * 1.33), B.clone().setY(1.0));
+  const col = new THREE.Color(w.color);
+  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, transparent: true });
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(c, Math.max(20, Math.min(90, Math.round(d))), 0.55, 8, false), mat);
+  tube.castShadow = true;
+  const g = new THREE.Group(); g.add(tube);
+  for (const E of [A, B]) { const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.2, 6), MAT.metal); tip.position.copy(E).setY(-0.1); g.add(tip); }
+  scene.add(g);
+  tube.userData = { kind: 'wire', data: w }; pickables.push(tube);
+  reg(g, { step: w.step, layer: WIRE_LAYER[w.group], nets: [w.net], kind: 'wire', data: w });
+});
+
+// ---------------- mat leads
+for (const mw of L.matwires) {
+  const H = v3(mw.hole), isRow = mw.ref === 'J1';
+  const dz = isRow ? 1 : (mw.side === 'top' ? -1 : 1);
+  const color = isRow ? '#c94f8f' : '#2c9c95';
+  const end = H.clone().add(new THREE.Vector3(0, 15, dz * 6));
+  const c = new THREE.CubicBezierCurve3(H.clone().setY(1), H.clone().setY(11), H.clone().add(new THREE.Vector3(0, 15, dz * 1.5)), end);
+  const g = new THREE.Group();
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(c, 24, 0.5, 8, false), new THREE.MeshStandardMaterial({ color, roughness: 0.5, transparent: true }));
+  g.add(tube);
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.2, 6), MAT.metal); tip.position.copy(H).setY(-0.1); g.add(tip);
+  const sleeve = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.9, 6), MAT.housing);
+  sleeve.position.copy(end).add(new THREE.Vector3(0, 0, dz * 2.5)); g.add(sleeve);
+  scene.add(g);
+  tube.userData = { kind: 'mat', data: mw }; sleeve.userData = tube.userData; pickables.push(tube, sleeve);
+  reg(g, { step: mw.step, layer: 'mat', nets: [mw.net], kind: 'mat', data: mw });
+  addLabel(mw.label, end.clone().add(new THREE.Vector3(0, 3.4, dz * 5.5)), { size: 2.0, bg: color, fg: '#fff', step: mw.step });
+}
+
+// ---------------- highlight rings
+const ringGeo = new THREE.RingGeometry(0.85, 1.35, 20); ringGeo.rotateX(-Math.PI / 2);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.95, depthTest: false });
+const rings = new THREE.InstancedMesh(ringGeo, ringMat, 1200); rings.count = 0; rings.renderOrder = 5; scene.add(rings);
+const hoverRingMat = new THREE.MeshBasicMaterial({ color: 0x1f6feb, transparent: true, opacity: 0.95, depthTest: false });
+const hoverRings = new THREE.InstancedMesh(ringGeo, hoverRingMat, 64); hoverRings.count = 0; hoverRings.renderOrder = 6; scene.add(hoverRings);
+const tmpM = new THREE.Matrix4();
+function setRings(mesh, ids) {
+  mesh.count = Math.min(ids.length, mesh.instanceMatrix.count);
+  ids.slice(0, mesh.count).forEach((id, i) => { const [x, z] = holeWorld(id); tmpM.makeTranslation(x, 0.08, z); mesh.setMatrixAt(i, tmpM); });
+  mesh.instanceMatrix.needsUpdate = true; dirty = true;
+}
+
+// ---------------------------------------------------------------- filters: step + layers + selection
+const LAYERS = [
+  ['chips', 'ICs and breakouts', ['#26282a', '#1d4f9a']],
+  ['devboard', 'Devboard', ['#1d1f22']],
+  ['power', 'Power, ground, caps', ['#d93a32', '#2b2b2b', '#d98c2b']],
+  ['srbus', 'Shift-register bus', ['#2fa35a', '#f08a24', '#8a5a2e', '#4aa8e0']],
+  ['drv', 'Output jumpers', ['#e8a33a']],
+  ['rowres', 'Row resistors 220 Ω', ['#c62828']],
+  ['muxbus', 'Mux select bus', ['#2f6fdb', '#8b55d6', '#9a9a9a', '#f2f2f2']],
+  ['pulldowns', 'Pulldowns 4.7 kΩ', ['#6b3a1e']],
+  ['mcu', 'Devboard signal wires', ['#f2c12e', '#2f6fdb', '#2fa35a']],
+  ['mat', 'Mat leads', ['#c94f8f', '#2c9c95']],
+  ['labels', 'Labels', ['#ffffff']],
+];
+const layerOn = Object.fromEntries(LAYERS.map(([k]) => [k, store.get('bb.layer.' + k, true)]));
+let curStep = NSTEPS + 1;
+let selNet = null;
+
+function applyFilters() {
+  for (const o of objs) {
+    const { step, layer, nets } = o.userData;
+    const vis = (layerOn[layer] ?? true) && step <= curStep;
+    o.visible = vis;
+    const isNew = curStep <= NSTEPS && step === curStep;
+    const dim = selNet && o.userData.kind !== 'chip' && o.userData.kind !== 'devboard' && o.userData.kind !== 'label' && !nets.includes(selNet);
+    o.traverse(m => {
+      if (!m.isMesh || !m.material || m.material === MAT.metal) return;
+      if (m.material.transparent !== undefined && o.userData.kind !== 'chip' && o.userData.kind !== 'devboard') {
+        if (!m.material.userData.own) { m.material = m.material.clone(); m.material.userData.own = true; }
+        m.material.transparent = true; m.material.opacity = dim ? 0.12 : 1; m.material.depthWrite = !dim;
+      }
+      if (m.material.emissive) {
+        if (!m.material.userData.own) { m.material = m.material.clone(); m.material.userData.own = true; }
+        m.material.emissive.set(isNew ? 0xff7a1a : 0x000000); m.material.emissiveIntensity = isNew ? 0.45 : 0;
+      }
+    });
+  }
+  for (const s of labelSprites) if (s.userData.labelAlways) s.visible = layerOn.labels;
+  dirty = true;
+}
+
+// ---------------------------------------------------------------- camera views
+const VIEWS = {
+  overview: { target: [48, 0, 60], dir: [-0.22, 0.84, 0.6], fit: [270, 140] },
+  top: { target: [52, 0, 58], dir: [0, 1, 0.0001], fit: [240, 132] },
+  mcu: { target: [-33, 0, 57], dir: [-0.15, 0.85, 0.5], fit: [70, 90] },
+  drive: { target: [82, 0, 29], dir: [-0.06, 0.9, 0.44], fit: [170, 58] },
+  sense: { target: [74, 0, 92], dir: [-0.06, 0.9, 0.44], fit: [160, 58] },
+};
+let tween = null;
+function goView(name, instant = false) {
+  const v = VIEWS[name]; const t = new THREE.Vector3(...v.target);
+  const aspect = stage.clientWidth / Math.max(stage.clientHeight, 1);
+  const vfov = camera.fov * Math.PI / 180, hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+  const dist = Math.max(v.fit[0] / 2 / Math.tan(hfov / 2), v.fit[1] / 2 / Math.tan(vfov / 2)) * 1.12;
+  const pos = t.clone().addScaledVector(new THREE.Vector3(...v.dir).normalize(), dist);
+  if (instant || reduceMotion) { camera.position.copy(pos); controls.target.copy(t); controls.update(); dirty = true; return; }
+  tween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: t, s: performance.now() };
+  document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === name)));
+}
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => goView(b.dataset.view)));
+
+// ---------------------------------------------------------------- picking
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const tip = document.getElementById('tip');
+function pick(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObjects(pickables.filter(p => isShown(p)), false);
+  return hits[0] || null;
+}
+function isShown(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
+function nearestHole(board, x, z) {
+  const B = L.boards[board];
+  const [lx, ly] = B.rot === 0 ? [x - B.ox, z - B.oz] : [z - B.oz, B.ox - x];
+  const col = Math.round((lx - B.x0) / P) + 1;
+  let best = null;
+  for (const [row, y] of Object.entries(RY)) { const dy = Math.abs(y - ly); if (!best || dy < best.dy) best = { row, dy }; }
+  const dx = Math.abs(B.x0 + (col - 1) * P - lx);
+  if (!best || best.dy > 1.3 || dx > 1.3 || col < 1 || col > B.cols) return null;
+  if (best.row.includes('_')) return B.rail_cols.includes(col) ? [board, 'R', best.row, col] : null;
+  return [board, 'T', col, best.row];
+}
+function nearestPin(pins, pt) {
+  let best = null;
+  for (const [n, h] of Object.entries(pins)) { const d = Math.hypot(h.x - pt.x, h.z - pt.z); if (!best || d < best.d) best = { n, d }; }
+  return best;
+}
+function describeHit(hit) {
+  const ud = hit.object.userData, pt = hit.point;
+  if (ud.kind === 'board') {
+    const id = nearestHole(ud.board, pt.x, pt.z); if (!id) return null;
+    const sk = stripKey(id), net = L.strips[sk] ?? null, occ = stripOcc[sk] || [];
+    const here = L.holes[holeKey(id)];
+    const lines = occ.filter(o => o.who && !o.who.startsWith('W') || o.who?.startsWith('W')).slice(0, 7).map(o => `<div class="s">${esc(holeName(o.id))}: ${whoText(o.who)}</div>`);
+    const kind = id[1] === 'T' ? `strip ${'abcde'.includes(id[3]) ? 'a–e' : 'f–j'} of column ${id[2]}` : 'power rail';
+    return { title: holeName(id), html: `${here ? `<div>${whoText(here)}</div>` : '<div class="s">empty hole</div>'}<div class="s">${kind}${net ? ` · net <b>${esc(net)}</b>` : occ.length ? ' · no net' : ' · unused'}</div>${lines.join('')}`, net, rings: occ.map(o => o.id).concat([id]) };
+  }
+  if (ud.kind === 'chip') {
+    const c = ud.data.chip, np = nearestPin(c.pins, pt), n = np.n, [nm, net] = L.parts[c.ref].pins[n];
+    return { title: `${c.ref} · ${c.value}`, html: `<div class="s">${esc(ud.data.desc)}</div><div>nearest pin ${c.kind !== 'dip' ? '' : n + ' '}${pinHTML(nm)} → <b>${esc(net || 'not connected')}</b> (${esc(holeName(c.pins[n].id))})</div><div class="s">${c.kind !== 'dip' ? 'breakout: wire by the printed pin name' : 'notch faces right; pin 1 is top-right'}</div>`, net, rings: [c.pins[n].id] };
+  }
+  if (ud.kind === 'devboard') {
+    const np = nearestPin(DB.pins, pt), n = np.n, [nm, net] = L.parts.A1.pins[n];
+    const j = +n <= 22 ? `J1-${n}` : `J3-${n - 22}`;
+    return { title: 'A1 · ESP32-S3-DevKitC-1', html: `<div>nearest pin ${j} <b>${esc(nm)}</b> → ${esc(net || 'not used')}</div><div class="s">${esc(holeName(DB.pins[n].id))}${+n > 22 ? ' (this header sits in row j and is not wired)' : '; wire it from row a'}</div>`, net, rings: [DB.pins[n].id] };
+  }
+  if (ud.kind === 'wire') {
+    const w = ud.data;
+    return { title: `${w.net}`, html: `<div><span class="dot" style="background:${w.color}"></span>${esc(w.color_name)} jumper${w.label ? ' · ' + esc(w.label) : ''}</div><div class="s">${esc(holeName(w.a.id))} → ${esc(holeName(w.b.id))}</div><div class="s">step ${w.step}: ${esc(L.steps[w.step - 1])}</div>`, net: w.net, rings: [w.a.id, w.b.id] };
+  }
+  if (ud.kind === 'res') {
+    const r = ud.data;
+    return { title: `${r.ref} · ${OHM[r.value]}`, html: `<div class="s">${esc(r.description)}</div><div>${esc(r.nets[0])} ↔ ${esc(r.nets[1])}</div><div class="s">${esc(holeName(r.a.id))} → ${esc(holeName(r.b.id))}</div>`, net: r.nets[0] === 'GND' || r.nets[0] === '+3V3' ? r.nets[1] : r.nets[0], rings: [r.a.id, r.b.id] };
+  }
+  if (ud.kind === 'cap') {
+    const c = ud.data;
+    return { title: `${c.ref} · 100 nF`, html: `<div class="s">${esc(c.description)}</div><div class="s">${esc(holeName(c.a.id))} ↔ ${esc(holeName(c.b.id))}</div>`, net: null, rings: [c.a.id, c.b.id] };
+  }
+  if (ud.kind === 'mat') {
+    const m = ud.data;
+    return { title: `${m.ref === 'J1' ? 'Mat row' : 'Mat column'} ${m.pin}`, html: `<div>${esc(m.net)} lead in ${esc(holeName(m.hole.id))}</div><div class="s">${esc(netStory(m.net))}</div>`, net: m.net, rings: [m.hole.id] };
+  }
+  return null;
+}
+let hoverRAF = 0, lastEv = null;
+renderer.domElement.addEventListener('pointermove', ev => { lastEv = ev; if (!hoverRAF) hoverRAF = requestAnimationFrame(doHover); });
+renderer.domElement.addEventListener('pointerleave', () => { tip.hidden = true; setRings(hoverRings, []); });
+function doHover() {
+  hoverRAF = 0; const ev = lastEv; if (!ev || ev.buttons) { tip.hidden = true; return; }
+  const hit = pick(ev), info = hit && describeHit(hit);
+  if (!info) { tip.hidden = true; setRings(hoverRings, []); return; }
+  tip.innerHTML = `<div class="t">${esc(info.title)}</div>${info.html}`;
+  tip.hidden = false;
+  const r = stage.getBoundingClientRect();
+  let x = ev.clientX - r.left + 16, y = ev.clientY - r.top + 16;
+  if (x + tip.offsetWidth > r.width - 8) x = ev.clientX - r.left - tip.offsetWidth - 16;
+  if (y + tip.offsetHeight > r.height - 8) y = ev.clientY - r.top - tip.offsetHeight - 16;
+  tip.style.left = Math.max(8, x) + 'px'; tip.style.top = Math.max(8, y) + 'px';
+  setRings(hoverRings, info.rings || []);
+}
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', ev => {
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 5) return;
+  const hit = pick(ev), info = hit && describeHit(hit);
+  selectNet(info?.net || null);
+});
+
+function selectNet(net) {
+  selNet = net;
+  const body = document.getElementById('inspectBody');
+  if (!net) {
+    setRings(rings, []);
+    body.innerHTML = '<p class="empty">Click a hole, wire, pin or resistor to highlight everything on its net. Click empty space to clear.</p>';
+    applyFilters(); return;
+  }
+  const holes = Object.keys(L.holes).map(k => k.split('|').map(v => /^\d+$/.test(v) ? +v : v)).filter(id => L.strips[stripKey(id)] === net);
+  setRings(rings, holes);
+  const pins = [];
+  for (const [ref, p] of Object.entries(L.parts)) for (const [n, [nm, nt]] of Object.entries(p.pins)) if (nt === net) pins.push(`${ref} ${ref === 'A1' ? esc(nm) : ref === 'J1' || ref === 'J2' ? 'pin ' + n : `pin ${n} ${pinHTML(nm)}`}`);
+  const nw = L.wires.filter(w => w.net === net).length;
+  body.innerHTML = `<div class="netname"><span class="dot" style="background:${netColor(net)}"></span>${esc(net)}</div><p style="font-size:13px">${esc(netStory(net))}</p><div class="stepcount">${pins.length} pins · ${nw} jumpers · ${holes.length} holes</div><ul>${pins.slice(0, 80).map(p => `<li>${p}</li>`).join('')}${pins.length > 80 ? `<li>… ${pins.length - 80} more</li>` : ''}</ul><button class="chipbtn" id="clearSel">Clear</button>`;
+  document.getElementById('clearSel').onclick = () => selectNet(null);
+  applyFilters();
+}
+
+// ---------------------------------------------------------------- step + layer UI
+const STEP_TEXT = [
+  'Lay out the three boards: the half-size MCU board turned on its side at the left, Board 2 (rows + mux D) top right, Board 3 (muxes A–C) below it. The inner rails (blue stripe) are GND and the bottom outer rails (red stripe) are 3V3. On Boards 2 and 3 the top outer rail is GND as well, so the pulldowns next to a rail gap can still drop straight into GND. Run the four rail links from the MCU board and the four GND bridges. If your rails break in the middle, bridge the halves too.',
+  'Seat U1–U3 (SN74HC595N) across the channel in rows e/f with every notch pointing right. Seat the mux breakouts with the C0–C15 header in row c and the SIG…GND header in row g: A, B, C on Board 3 and D at the right end of Board 2. The 3D view assumes the channel header reads C15…C0 from left to right; if yours is mirrored, wire every strip by its printed name.',
+  'Ground, VCC and SRCLR jumpers on the 595s; EN, GND and VCC on each mux breakout (EN goes to GND); one 100 nF ceramic across the bottom rails beside each chip and breakout.',
+  'Daisy-chain SRCLK, RCLK and OE along the bottom strips (row i to the next chip\'s row h), run QH′ of each 595 to the next one\'s SER, and fit the 10 kΩ pull-up from U1\'s OE strip to the 3V3 rail.',
+  'Each 220 Ω straddles the channel from row d to row g, so its two ends are separate strips. Nested jumpers carry QB–QH from the top strips; QA hops over from the bottom strip. R1…R18 read left to right.',
+  'Chain S0–S3 from breakout to breakout along the control-header strips (row i to the next breakout\'s row h): A → B → C on Board 3, then C → D across to Board 2.',
+  'One 4.7 kΩ from every channel strip (row a) to the nearest top GND rail hole: 64 in all, 16 per mux. Hops to the inner rail are 0.3″, so stand ¼ W resistors on end there; hops to the outer rail are 0.4″ and lie flat.',
+  'Seat the devboard with its 3V3…GND header (J1) in row b and the USB end hanging off the top. The other header lands in row j and stays unwired. Stand the BME280 upright in row c, columns 26–29 (VIN GND SCL SDA). Then the 4 power wires and 14 signal wires, all from row a.',
+  'Plug in the mat: row leads go in row i under each 220 Ω (R1…R18), column leads go in row b of each channel strip, right above the breakout\'s C pin. Hover a lead to see its column.',
+];
+const stepEl = document.getElementById('step');
+stepEl.max = NSTEPS + 1;
+function setStep(s) {
+  curStep = Math.max(1, Math.min(NSTEPS + 1, s)); stepEl.value = curStep;
+  const all = curStep > NSTEPS;
+  document.getElementById('stepnum').textContent = all ? `All ${NSTEPS} steps` : `Step ${curStep} of ${NSTEPS}`;
+  document.getElementById('steptitle').textContent = all ? 'Finished build' : L.steps[curStep - 1];
+  document.getElementById('steptext').textContent = all ? 'Everything placed. Use the slider to replay the build; the parts added in each step glow orange.' : STEP_TEXT[curStep - 1];
+  if (!all) {
+    const n = k => objs.filter(o => o.userData.step === curStep && o.userData.kind === k).length;
+    const parts = [['wire', 'jumpers'], ['res', 'resistors'], ['cap', 'caps'], ['chip', 'ICs'], ['mat', 'mat leads'], ['devboard', 'devboard']].map(([k, t]) => [n(k), t]).filter(([c]) => c);
+    document.getElementById('stepcount').textContent = parts.map(([c, t]) => `${c} ${t}`).join(' · ');
+  } else document.getElementById('stepcount').textContent = `${L.wires.length} jumpers · ${L.resistors.length} resistors · ${L.caps.length} caps · ${L.chips.length} ICs and breakouts · ${L.matwires.length} mat leads`;
+  applyFilters();
+}
+stepEl.addEventListener('input', () => setStep(+stepEl.value));
+document.getElementById('prev').onclick = () => setStep(curStep - 1);
+document.getElementById('next').onclick = () => setStep(curStep + 1);
+const layersEl = document.getElementById('layers');
+for (const [k, label, sw] of LAYERS) {
+  const lab = document.createElement('label');
+  lab.innerHTML = `<input type="checkbox" id="layer-${k}" ${layerOn[k] ? 'checked' : ''}> ${esc(label)} <span class="sw">${sw.map(c => `<i style="background:${c}"></i>`).join('')}</span>`;
+  lab.querySelector('input').addEventListener('change', e => { layerOn[k] = e.target.checked; store.set('bb.layer.' + k, layerOn[k]); applyFilters(); });
+  layersEl.append(lab);
+}
+
+// ---------------------------------------------------------------- render loop
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true;
+}
+new ResizeObserver(resize).observe(stage);
+controls.addEventListener('change', () => { dirty = true; });
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (tween) {
+    const k = Math.min(1, (now - tween.s) / 650), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    camera.position.lerpVectors(tween.p0, tween.p1, e); controls.target.lerpVectors(tween.t0, tween.t1, e);
+    if (k >= 1) tween = null; dirty = true;
+  }
+  if (controls.update()) dirty = true;
+  if (dirty) { renderer.render(scene, camera); dirty = false; }
+}
+themeBg();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeBg);
+new MutationObserver(themeBg).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+resize();
+const startView = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
+goView(startView, true);
+document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === startView)));
+setStep(NSTEPS + 1);
+document.getElementById('loading').remove();
+requestAnimationFrame(loop);
+window.__bb = { scene, camera, controls, L, render: () => { dirty = true; } };
+
+// ---------------------------------------------------------------- tabs
+const tabs = [...document.querySelectorAll('[role=tab]')];
+tabs.forEach(t => t.addEventListener('click', () => {
+  tabs.forEach(o => { o.setAttribute('aria-selected', String(o === t)); document.getElementById(o.getAttribute('aria-controls')).hidden = o !== t; });
+  store.set('bb.tab', t.id); if (t.id === 'tab-schematic') schemFit();
+}));
+
+// ---------------------------------------------------------------- wiring checklist
+function endText(id) {
+  const occ = (stripOcc[stripKey(id)] || []).filter(o => o.who && !o.who.startsWith('W') && !/^(J1|J2)\./.test(o.who) && holeKey(o.id) !== holeKey(id));
+  const pinOcc = occ.find(o => /^(U|A)\d/.test(o.who)) || occ[0];
+  const base = `<span class="mono">${esc(holeName(id))}</span>`;
+  if (id[1] === 'R') return base;
+  return pinOcc ? `${base} <span class="muted">(${whoText(pinOcc.who)})</span>` : base;
+}
+const checks = new Set(store.get('bb.checks', []));
+function itemRows() {
+  const rows = [];
+  for (const c of L.chips) {
+    const cols = Object.values(c.pins).map(h => h.id[2]);
+    const mod = c.kind === 'module';
+    if (c.kind === 'sensor') {
+      rows.push({ step: c.step, key: 'chip:' + c.ref, what: `${c.ref} BME280 breakout`, a: `${BS[c.board]} columns ${Math.min(...cols)}–${Math.max(...cols)}, row ${c.top}`, b: 'upright; VIN GND SCL SDA left to right (match the printed names)', color: '#5b2a86', net: '' });
+      continue;
+    }
+    rows.push({ step: c.step, key: 'chip:' + c.ref, what: mod ? `${c.ref} mux ${MUXL(c.ref)} breakout (${muxCols(c.ref)})` : `${c.ref} ${c.value}`, a: `${BS[c.board]} columns ${Math.min(...cols)}–${Math.max(...cols)}, rows ${c.top}/${c.bot}`, b: mod ? 'C15…C0 header in row c, SIG…GND header in row g' : 'notch right, pin 1 top-right', color: mod ? '#1d4f9a' : '#26282a', net: '' });
+  }
+  rows.push({ step: DB.step, key: 'dev', what: 'A1 devboard', a: `B1 columns 1–22, J1 header in row b (3V3 at column 22)`, b: 'USB end off the board edge', color: '#1d1f22', net: '' });
+  for (const w of L.wires) rows.push({ step: w.step, key: w.id, what: w.label || `${w.net} jumper`, a: endText(w.a.id), b: endText(w.b.id), color: w.color, cname: w.color_name, net: w.net });
+  for (const r of L.resistors) rows.push({ step: r.step, key: r.ref, what: `${r.ref} ${OHM[r.value]}`, a: endText(r.a.id), b: endText(r.b.id), color: r.value === '220' ? '#c62828' : '#6b3a1e', net: r.nets.join(' ↔ ') });
+  for (const c of L.caps) rows.push({ step: c.step, key: c.ref, what: `${c.ref} 100 nF`, a: endText(c.a.id), b: endText(c.b.id), color: '#d98c2b', net: c.description });
+  return rows;
+}
+function renderChecklist() {
+  const rows = itemRows(), byStep = {};
+  rows.forEach(r => (byStep[r.step] ||= []).push(r));
+  let html = '';
+  for (let s = 1; s <= NSTEPS; s++) {
+    const rs = byStep[s] || [];
+    if (s === 9) {
+      const leads = L.matwires.map(m => `<label><input type="checkbox" data-k="mat:${m.ref}.${m.pin}" ${checks.has(`mat:${m.ref}.${m.pin}`) ? 'checked' : ''}><span class="dot" style="background:${m.ref === 'J1' ? '#c94f8f' : '#2c9c95'}"></span>${m.label} → ${esc(holeName(m.hole.id))}</label>`).join('');
+      const done = L.matwires.filter(m => checks.has(`mat:${m.ref}.${m.pin}`)).length;
+      html += `<div class="stephead"><h2>${s}. ${esc(L.steps[s - 1])}</h2><span class="pct">${done}/${L.matwires.length}</span></div><p class="muted" style="margin-bottom:8px">R = mat row lead, C = mat column lead.</p><div class="leadgrid">${leads}</div>`;
+      continue;
+    }
+    const done = rs.filter(r => checks.has(r.key)).length;
+    html += `<div class="stephead"><h2>${s}. ${esc(L.steps[s - 1])}</h2><span class="pct">${done}/${rs.length}</span></div><div class="scroll"><table><thead><tr><th></th><th>Item</th><th>From</th><th>To</th><th>Net / colour</th></tr></thead><tbody>` +
+      rs.map(r => `<tr class="${checks.has(r.key) ? 'done' : ''}"><td><input type="checkbox" aria-label="Done: ${esc(r.what)}" data-k="${esc(r.key)}" ${checks.has(r.key) ? 'checked' : ''}></td><td class="what">${pinHTML(r.what)}</td><td>${r.a}</td><td>${r.b}</td><td><span class="dot" style="background:${r.color}"></span>${esc(r.net)}${r.cname ? ` <span class="muted">· ${esc(r.cname)}</span>` : ''}</td></tr>`).join('') + '</tbody></table></div>';
+  }
+  document.getElementById('wiringList').innerHTML = html;
+  const total = rows.length + L.matwires.length;
+  document.getElementById('wiringProgress').textContent = `${checks.size} of ${total} items ticked`;
+}
+document.getElementById('wiringList').addEventListener('change', e => {
+  const k = e.target.dataset?.k; if (!k) return;
+  e.target.checked ? checks.add(k) : checks.delete(k); store.set('bb.checks', [...checks]); renderChecklist();
+});
+document.getElementById('clearChecks').onclick = () => { checks.clear(); store.set('bb.checks', []); renderChecklist(); };
+renderChecklist();
+
+// ---------------------------------------------------------------- GPIO map, parts, notes
+{
+  const rows = Object.entries(L.gpio).sort((a, b) => a[1].j1 - b[1].j1).map(([net, g]) => {
+    const tgt = L.wires.find(w => w.net === net && w.group === 'mcu');
+    const adc = net.startsWith('ADC') ? `ADC1 ch ${g.gpio - 1}` : net.startsWith('I2C') ? 'I2C to the BME280' : 'digital out';
+    return `<tr><td class="n">GPIO${g.gpio}</td><td class="n">J1-${g.j1}</td><td class="mono">${esc(net)}</td><td>${adc}</td><td>${tgt ? endText(tgt.b.id) : ''}</td><td><span class="dot" style="background:${tgt?.color}"></span>${esc(tgt?.color_name || '')}</td></tr>`;
+  });
+  document.getElementById('pinTable').innerHTML = `<thead><tr><th>GPIO</th><th>Devboard pin</th><th>Signal</th><th>Use</th><th>Wire goes to</th><th>Colour</th></tr></thead><tbody>${rows.join('')}<tr><td class="n">3V3</td><td class="n">J1-1, J1-2</td><td class="mono">+3V3</td><td>supply for all ICs</td><td>${endText(L.wires.find(w => w.label.startsWith('devboard 3V3')).b.id)}</td><td><span class="dot" style="background:#d93a32"></span>red</td></tr><tr><td class="n">GND</td><td class="n">J1-22</td><td class="mono">GND</td><td>ground</td><td>${endText(L.wires.find(w => w.label.startsWith('devboard GND')).b.id)}</td><td><span class="dot" style="background:#2b2b2b"></span>black</td></tr></tbody>`;
+
+  const bom = [
+    ['1', 'ESP32-S3-N16R8 devboard (DevKitC-1 pinout)', 'A1', 'You have it. Only the J1 header is used.'],
+    ['3', 'SN74HC595N shift register, DIP-16', 'U1–U3', 'Rows 1–8, 9–16, 17–18. U3 outputs QC–QH unused.'],
+    ['4', 'CD74HC4067 16-channel mux breakout (SIG, S0–S3, EN, VCC, GND, C0–C15)', 'U4–U7', 'Columns 1–16, 17–32, 33–48, 49–64.'],
+    ['18', 'Resistor 220 Ω', 'R1–R18', 'Row series resistors.'],
+    ['64', 'Resistor 4.7 kΩ', 'R19–R82', 'Column pulldowns.'],
+    ['1', 'Resistor 10 kΩ', 'R73', 'OE pull-up.'],
+    ['1', 'BME280 breakout, I2C (VIN GND SCL SDA)', 'U8', 'Room temperature. Power it from 3V3; the module carries its own I2C pull-ups.'],
+    ['7', 'Ceramic capacitor 100 nF (104)', 'C1–C7', 'Not on your list, but add them: one per IC. Optional on breakouts that already carry one.'],
+    ['2', 'Full-size breadboard (830 tie points, 63 columns)', 'B2, B3', 'B2: 595s, row resistors, mux D. B3: muxes A–C.'],
+    ['1', 'Half-size breadboard (400 tie points, 30 columns)', 'B1', 'Holds the devboard. A full-size board works too.'],
+    [String(L.wires.length), 'Jumper wires', '', `${L.wires.filter(w => w.group === 'mcu').length} long (devboard to boards 2/3), the rest short.`],
+    [String(L.matwires.length), 'Mat leads (male ends)', 'J1, J2', '18 rows + 64 columns from the mat.'],
+  ];
+  document.getElementById('partsTable').innerHTML = `<thead><tr><th>Qty</th><th>Part</th><th>Refs</th><th>Notes</th></tr></thead><tbody>${bom.map(r => `<tr><td class="n">${r[0]}</td><td>${esc(r[1])}</td><td class="mono">${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('')}</tbody>`;
+
+  const notes = [
+    ['Why rows are driven and columns are sensed', `<p>The two ways round use the same 82 resistors. Driving the 18 rows and sensing the 64 columns needs 7 boards and chips (3× 595, 4× 4067) instead of 10 (8× 595, 2× 4067), and fewer jumpers, because each pulldown drops straight from its channel strip into a GND rail.</p><p>It also reads better. Every pressed cell on a grounded row shunts its column toward 0 V. A sensed column here crosses only 18 rows instead of 64, so a body lying on the mat drags each column down far less. The cost is two more ADC pins (four, all on ADC1, so Wi-Fi stays usable).</p>`],
+    ['Scan', `<p>Shift a single 1 through the 24-bit chain (first bit out lands in U3 QH), latch it with RCLK, and wait ~100 µs. Then for channel 0–15: set S3..S0 (GPIO18..15), wait ~20 µs, read GPIO4, 5, 6 and 7. That gives 64 columns per row in 16 select steps. Row r is U((r−1)/8+1) bit (r−1)%8 with QA = bit 0, the same convention as <code>firmware/include/pins.h</code>.</p><p>The pin map differs from the 77×19 PCB: the selects moved to GPIO15–18 and the four ADC inputs are GPIO4–7, so every signal sits on one devboard header. The 595 pins (GPIO8–11) are unchanged. <code>firmware/mat18x64</code> runs this board and streams to the demo's viewer.</p>`],
+    ['Values', `<p><b>4.7 kΩ pulldowns</b>: the best value is about a fifth of one cell's resistance with someone lying on it, because each column also crosses ~8 pressed cells that pull it down. A simulation of a person lying on the mat put 4.7 kΩ closest to that across cells of 3–100 kΩ under load; use 2.2 kΩ if yours read under ~10 kΩ, 10 kΩ if over ~50 kΩ. This matters most for Decouple; raw readings sit at a few hundred mV under a body whatever the value, because the driven row sags. <b>220 Ω row resistors</b> limit current if a row shorts to another row (about 6 mA). 100 Ω would raise raw readings only ~15% and barely change Decouple. The firmware (<code>firmware/mat18x64</code>) tells the viewer these values, with 50 Ω added for the 74HC595's output at 3.3 V.</p><p>A dead short from row to column reads about 3.2 V, above the ADC's ~3.1 V ceiling at 12 dB, so it saturates. Real cells never get that low.</p>`],
+    ['Before you power it', `<ul><li>Everything runs from <b>3V3</b>. Don't power the muxes from 5 V: their COM pins go straight to ADC pins.</li><li>The mux breakouts are modelled as ~41 × 18.7 mm boards with the headers 0.6″ apart: C15…C0 left to right on one edge, SIG S3 S2 S1 S0 EN VCC GND centred on the other. If yours differ, keep the same rows and wire each strip by its printed name.</li><li>Four 16-pin breakouts need 64+ columns, more than one board has, so mux D sits at the right end of Board 2.</li><li>The DevKitC-1 headers are about 1″ apart. In row b the J1 side keeps row a free; the far header lands in row j and needs nothing. On a 0.9″ clone it lands in row i instead.</li><li>Many 830-point boards split each rail in the middle. Bridge both halves of every rail you use.</li><li>The OE pull-up keeps all rows off while the ESP32 boots, until the firmware drives GPIO11 low.</li><li>Unused mux D channels (C6–C15) and U3 outputs (QC–QH) are left open.</li><li>The breakouts carry the CD74HC4067 (HC logic): about 100 Ω on-resistance at 3.3 V and happy with 3.3 V selects.</li></ul>`],
+  ];
+  document.getElementById('notes').innerHTML = notes.map(([h, b]) => `<div class="card"><h2>${esc(h)}</h2>${b}</div>`).join('');
+}
+
+// ---------------------------------------------------------------- schematic pan/zoom
+const schem = document.getElementById('schem'), inner = document.getElementById('schemInner');
+const svgText = document.getElementById('schematic-svg').textContent.trim();
+let sv = { s: 1, x: 0, y: 0 }, svgW = 1, svgH = 1;
+if (svgText.startsWith('<svg')) {
+  const vb = (svgText.match(/viewBox="([^"]+)"/) || [, '0 0 594 420'])[1].split(/\s+/).map(Number);
+  svgW = 5000; svgH = svgW * vb[3] / vb[2];   // laid out large so zooming in stays sharp
+  const img = new Image(); img.alt = 'KiCad schematic of the 18 × 64 breadboard build'; img.draggable = false;
+  img.width = svgW; img.height = svgH;
+  img.src = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
+  inner.append(img);
+} else inner.innerHTML = '<p class="missing">The schematic image was not built into this page. Open <code>bed_exit_18x64_breadboard.pdf</code> in the breadboard_18x64 folder.</p>';
+const applyS = () => { inner.style.transform = `translate(${sv.x}px,${sv.y}px) scale(${sv.s})`; };
+function schemFit() { const w = schem.clientWidth, h = schem.clientHeight; if (!w) return; sv.s = Math.min(w / svgW, h / svgH) * 0.96; sv.x = (w - svgW * sv.s) / 2; sv.y = (h - svgH * sv.s) / 2; applyS(); }
+function zoomAt(f, cx, cy) { const ns = Math.max(0.05, Math.min(8, sv.s * f)); sv.x = cx - (cx - sv.x) * ns / sv.s; sv.y = cy - (cy - sv.y) * ns / sv.s; sv.s = ns; applyS(); }
+schem.addEventListener('wheel', e => { e.preventDefault(); const r = schem.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+let drag = null;
+schem.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; drag = [e.clientX - sv.x, e.clientY - sv.y]; schem.setPointerCapture(e.pointerId); schem.style.cursor = 'grabbing'; });
+schem.addEventListener('pointermove', e => { if (!drag) return; sv.x = e.clientX - drag[0]; sv.y = e.clientY - drag[1]; applyS(); });
+schem.addEventListener('pointerup', () => { drag = null; schem.style.cursor = ''; });
+document.getElementById('zin').onclick = () => zoomAt(1.4, schem.clientWidth / 2, schem.clientHeight / 2);
+document.getElementById('zout').onclick = () => zoomAt(1 / 1.4, schem.clientWidth / 2, schem.clientHeight / 2);
+document.getElementById('zfit').onclick = schemFit;
+new ResizeObserver(() => { if (!document.getElementById('p-schematic').hidden) schemFit(); }).observe(schem);
+const savedTab = store.get('bb.tab', null); if (savedTab && document.getElementById(savedTab)) document.getElementById(savedTab).click();
+</script>

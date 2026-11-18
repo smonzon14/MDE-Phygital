@@ -1,0 +1,2828 @@
+{
+ "A1": {
+  "ref": "A1",
+  "value": "ESP32-S3-DevKitC-1 (N16R8)",
+  "lib_id": "bed_exit_bb:ESP32-S3-DevKitC-1",
+  "footprint": "",
+  "description": "ESP32-S3-N16R8 devboard. Only the J1 header is used.",
+  "group": "mcu",
+  "pins": {
+   "1": {
+    "name": "3V3",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "3V3",
+    "net": "+3V3"
+   },
+   "3": {
+    "name": "RST",
+    "net": null
+   },
+   "4": {
+    "name": "GPIO4",
+    "net": "ADC_A"
+   },
+   "5": {
+    "name": "GPIO5",
+    "net": "ADC_B"
+   },
+   "6": {
+    "name": "GPIO6",
+    "net": "ADC_C"
+   },
+   "7": {
+    "name": "GPIO7",
+    "net": "ADC_D"
+   },
+   "8": {
+    "name": "GPIO15",
+    "net": "MUX_S0"
+   },
+   "9": {
+    "name": "GPIO16",
+    "net": "MUX_S1"
+   },
+   "10": {
+    "name": "GPIO17",
+    "net": "MUX_S2"
+   },
+   "11": {
+    "name": "GPIO18",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "GPIO8",
+    "net": "ROW_SER"
+   },
+   "13": {
+    "name": "GPIO3",
+    "net": null
+   },
+   "14": {
+    "name": "GPIO46",
+    "net": null
+   },
+   "15": {
+    "name": "GPIO9",
+    "net": "ROW_SRCLK"
+   },
+   "16": {
+    "name": "GPIO10",
+    "net": "ROW_RCLK"
+   },
+   "17": {
+    "name": "GPIO11",
+    "net": "ROW_OE_N"
+   },
+   "18": {
+    "name": "GPIO12",
+    "net": "I2C_SCL"
+   },
+   "19": {
+    "name": "GPIO13",
+    "net": "I2C_SDA"
+   },
+   "20": {
+    "name": "GPIO14",
+    "net": null
+   },
+   "21": {
+    "name": "5V",
+    "net": null
+   },
+   "22": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "23": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "24": {
+    "name": "TX/GPIO43",
+    "net": null
+   },
+   "25": {
+    "name": "RX/GPIO44",
+    "net": null
+   },
+   "26": {
+    "name": "GPIO1",
+    "net": null
+   },
+   "27": {
+    "name": "GPIO2",
+    "net": null
+   },
+   "28": {
+    "name": "GPIO42",
+    "net": null
+   },
+   "29": {
+    "name": "GPIO41",
+    "net": null
+   },
+   "30": {
+    "name": "GPIO40",
+    "net": null
+   },
+   "31": {
+    "name": "GPIO39",
+    "net": null
+   },
+   "32": {
+    "name": "GPIO38",
+    "net": null
+   },
+   "33": {
+    "name": "GPIO37",
+    "net": null
+   },
+   "34": {
+    "name": "GPIO36",
+    "net": null
+   },
+   "35": {
+    "name": "GPIO35",
+    "net": null
+   },
+   "36": {
+    "name": "GPIO0",
+    "net": null
+   },
+   "37": {
+    "name": "GPIO45",
+    "net": null
+   },
+   "38": {
+    "name": "GPIO48",
+    "net": null
+   },
+   "39": {
+    "name": "GPIO47",
+    "net": null
+   },
+   "40": {
+    "name": "GPIO21",
+    "net": null
+   },
+   "41": {
+    "name": "GPIO20",
+    "net": null
+   },
+   "42": {
+    "name": "GPIO19",
+    "net": null
+   },
+   "43": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "44": {
+    "name": "GND",
+    "net": "GND"
+   }
+  }
+ },
+ "U1": {
+  "ref": "U1",
+  "value": "SN74HC595N",
+  "lib_id": "74xx:74HC595",
+  "footprint": "Package_DIP:DIP-16_W7.62mm",
+  "description": "Row driver 1/3: rows 1-8",
+  "group": "drive",
+  "pins": {
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3V3"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "ROW_SER"
+   },
+   "9": {
+    "name": "QH'",
+    "net": "SR_CHAIN1"
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV1"
+   },
+   "1": {
+    "name": "QB",
+    "net": "DRV2"
+   },
+   "2": {
+    "name": "QC",
+    "net": "DRV3"
+   },
+   "3": {
+    "name": "QD",
+    "net": "DRV4"
+   },
+   "4": {
+    "name": "QE",
+    "net": "DRV5"
+   },
+   "5": {
+    "name": "QF",
+    "net": "DRV6"
+   },
+   "6": {
+    "name": "QG",
+    "net": "DRV7"
+   },
+   "7": {
+    "name": "QH",
+    "net": "DRV8"
+   }
+  }
+ },
+ "U2": {
+  "ref": "U2",
+  "value": "SN74HC595N",
+  "lib_id": "74xx:74HC595",
+  "footprint": "Package_DIP:DIP-16_W7.62mm",
+  "description": "Row driver 2/3: rows 9-16",
+  "group": "drive",
+  "pins": {
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3V3"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "SR_CHAIN1"
+   },
+   "9": {
+    "name": "QH'",
+    "net": "SR_CHAIN2"
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV9"
+   },
+   "1": {
+    "name": "QB",
+    "net": "DRV10"
+   },
+   "2": {
+    "name": "QC",
+    "net": "DRV11"
+   },
+   "3": {
+    "name": "QD",
+    "net": "DRV12"
+   },
+   "4": {
+    "name": "QE",
+    "net": "DRV13"
+   },
+   "5": {
+    "name": "QF",
+    "net": "DRV14"
+   },
+   "6": {
+    "name": "QG",
+    "net": "DRV15"
+   },
+   "7": {
+    "name": "QH",
+    "net": "DRV16"
+   }
+  }
+ },
+ "U3": {
+  "ref": "U3",
+  "value": "SN74HC595N",
+  "lib_id": "74xx:74HC595",
+  "footprint": "Package_DIP:DIP-16_W7.62mm",
+  "description": "Row driver 3/3: rows 17-18",
+  "group": "drive",
+  "pins": {
+   "8": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "16": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "10": {
+    "name": "~{SRCLR}",
+    "net": "+3V3"
+   },
+   "11": {
+    "name": "SRCLK",
+    "net": "ROW_SRCLK"
+   },
+   "12": {
+    "name": "RCLK",
+    "net": "ROW_RCLK"
+   },
+   "13": {
+    "name": "~{OE}",
+    "net": "ROW_OE_N"
+   },
+   "14": {
+    "name": "SER",
+    "net": "SR_CHAIN2"
+   },
+   "9": {
+    "name": "QH'",
+    "net": null
+   },
+   "15": {
+    "name": "QA",
+    "net": "DRV17"
+   },
+   "1": {
+    "name": "QB",
+    "net": "DRV18"
+   },
+   "2": {
+    "name": "QC",
+    "net": null
+   },
+   "3": {
+    "name": "QD",
+    "net": null
+   },
+   "4": {
+    "name": "QE",
+    "net": null
+   },
+   "5": {
+    "name": "QF",
+    "net": null
+   },
+   "6": {
+    "name": "QG",
+    "net": null
+   },
+   "7": {
+    "name": "QH",
+    "net": null
+   }
+  }
+ },
+ "U4": {
+  "ref": "U4",
+  "value": "CD74HC4067 breakout",
+  "lib_id": "74xx:CD74HC4067M",
+  "footprint": "",
+  "description": "Column mux A (breakout module): columns 1-16",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "SIG",
+    "net": "ADC_A"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "15": {
+    "name": "EN",
+    "net": "GND"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "9": {
+    "name": "C0",
+    "net": "COL1"
+   },
+   "8": {
+    "name": "C1",
+    "net": "COL2"
+   },
+   "7": {
+    "name": "C2",
+    "net": "COL3"
+   },
+   "6": {
+    "name": "C3",
+    "net": "COL4"
+   },
+   "5": {
+    "name": "C4",
+    "net": "COL5"
+   },
+   "4": {
+    "name": "C5",
+    "net": "COL6"
+   },
+   "3": {
+    "name": "C6",
+    "net": "COL7"
+   },
+   "2": {
+    "name": "C7",
+    "net": "COL8"
+   },
+   "23": {
+    "name": "C8",
+    "net": "COL9"
+   },
+   "22": {
+    "name": "C9",
+    "net": "COL10"
+   },
+   "21": {
+    "name": "C10",
+    "net": "COL11"
+   },
+   "20": {
+    "name": "C11",
+    "net": "COL12"
+   },
+   "19": {
+    "name": "C12",
+    "net": "COL13"
+   },
+   "18": {
+    "name": "C13",
+    "net": "COL14"
+   },
+   "17": {
+    "name": "C14",
+    "net": "COL15"
+   },
+   "16": {
+    "name": "C15",
+    "net": "COL16"
+   }
+  }
+ },
+ "U5": {
+  "ref": "U5",
+  "value": "CD74HC4067 breakout",
+  "lib_id": "74xx:CD74HC4067M",
+  "footprint": "",
+  "description": "Column mux B (breakout module): columns 17-32",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "SIG",
+    "net": "ADC_B"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "15": {
+    "name": "EN",
+    "net": "GND"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "9": {
+    "name": "C0",
+    "net": "COL17"
+   },
+   "8": {
+    "name": "C1",
+    "net": "COL18"
+   },
+   "7": {
+    "name": "C2",
+    "net": "COL19"
+   },
+   "6": {
+    "name": "C3",
+    "net": "COL20"
+   },
+   "5": {
+    "name": "C4",
+    "net": "COL21"
+   },
+   "4": {
+    "name": "C5",
+    "net": "COL22"
+   },
+   "3": {
+    "name": "C6",
+    "net": "COL23"
+   },
+   "2": {
+    "name": "C7",
+    "net": "COL24"
+   },
+   "23": {
+    "name": "C8",
+    "net": "COL25"
+   },
+   "22": {
+    "name": "C9",
+    "net": "COL26"
+   },
+   "21": {
+    "name": "C10",
+    "net": "COL27"
+   },
+   "20": {
+    "name": "C11",
+    "net": "COL28"
+   },
+   "19": {
+    "name": "C12",
+    "net": "COL29"
+   },
+   "18": {
+    "name": "C13",
+    "net": "COL30"
+   },
+   "17": {
+    "name": "C14",
+    "net": "COL31"
+   },
+   "16": {
+    "name": "C15",
+    "net": "COL32"
+   }
+  }
+ },
+ "U6": {
+  "ref": "U6",
+  "value": "CD74HC4067 breakout",
+  "lib_id": "74xx:CD74HC4067M",
+  "footprint": "",
+  "description": "Column mux C (breakout module): columns 33-48",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "SIG",
+    "net": "ADC_C"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "15": {
+    "name": "EN",
+    "net": "GND"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "9": {
+    "name": "C0",
+    "net": "COL33"
+   },
+   "8": {
+    "name": "C1",
+    "net": "COL34"
+   },
+   "7": {
+    "name": "C2",
+    "net": "COL35"
+   },
+   "6": {
+    "name": "C3",
+    "net": "COL36"
+   },
+   "5": {
+    "name": "C4",
+    "net": "COL37"
+   },
+   "4": {
+    "name": "C5",
+    "net": "COL38"
+   },
+   "3": {
+    "name": "C6",
+    "net": "COL39"
+   },
+   "2": {
+    "name": "C7",
+    "net": "COL40"
+   },
+   "23": {
+    "name": "C8",
+    "net": "COL41"
+   },
+   "22": {
+    "name": "C9",
+    "net": "COL42"
+   },
+   "21": {
+    "name": "C10",
+    "net": "COL43"
+   },
+   "20": {
+    "name": "C11",
+    "net": "COL44"
+   },
+   "19": {
+    "name": "C12",
+    "net": "COL45"
+   },
+   "18": {
+    "name": "C13",
+    "net": "COL46"
+   },
+   "17": {
+    "name": "C14",
+    "net": "COL47"
+   },
+   "16": {
+    "name": "C15",
+    "net": "COL48"
+   }
+  }
+ },
+ "U7": {
+  "ref": "U7",
+  "value": "CD74HC4067 breakout",
+  "lib_id": "74xx:CD74HC4067M",
+  "footprint": "",
+  "description": "Column mux D (breakout module): columns 49-64",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "SIG",
+    "net": "ADC_D"
+   },
+   "10": {
+    "name": "S0",
+    "net": "MUX_S0"
+   },
+   "11": {
+    "name": "S1",
+    "net": "MUX_S1"
+   },
+   "14": {
+    "name": "S2",
+    "net": "MUX_S2"
+   },
+   "13": {
+    "name": "S3",
+    "net": "MUX_S3"
+   },
+   "12": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "15": {
+    "name": "EN",
+    "net": "GND"
+   },
+   "24": {
+    "name": "VCC",
+    "net": "+3V3"
+   },
+   "9": {
+    "name": "C0",
+    "net": "COL49"
+   },
+   "8": {
+    "name": "C1",
+    "net": "COL50"
+   },
+   "7": {
+    "name": "C2",
+    "net": "COL51"
+   },
+   "6": {
+    "name": "C3",
+    "net": "COL52"
+   },
+   "5": {
+    "name": "C4",
+    "net": "COL53"
+   },
+   "4": {
+    "name": "C5",
+    "net": "COL54"
+   },
+   "3": {
+    "name": "C6",
+    "net": "COL55"
+   },
+   "2": {
+    "name": "C7",
+    "net": "COL56"
+   },
+   "23": {
+    "name": "C8",
+    "net": "COL57"
+   },
+   "22": {
+    "name": "C9",
+    "net": "COL58"
+   },
+   "21": {
+    "name": "C10",
+    "net": "COL59"
+   },
+   "20": {
+    "name": "C11",
+    "net": "COL60"
+   },
+   "19": {
+    "name": "C12",
+    "net": "COL61"
+   },
+   "18": {
+    "name": "C13",
+    "net": "COL62"
+   },
+   "17": {
+    "name": "C14",
+    "net": "COL63"
+   },
+   "16": {
+    "name": "C15",
+    "net": "COL64"
+   }
+  }
+ },
+ "R1": {
+  "ref": "R1",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 1 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV1"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW1"
+   }
+  }
+ },
+ "R2": {
+  "ref": "R2",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 2 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV2"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW2"
+   }
+  }
+ },
+ "R3": {
+  "ref": "R3",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 3 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV3"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW3"
+   }
+  }
+ },
+ "R4": {
+  "ref": "R4",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 4 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV4"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW4"
+   }
+  }
+ },
+ "R5": {
+  "ref": "R5",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 5 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV5"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW5"
+   }
+  }
+ },
+ "R6": {
+  "ref": "R6",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 6 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV6"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW6"
+   }
+  }
+ },
+ "R7": {
+  "ref": "R7",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 7 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV7"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW7"
+   }
+  }
+ },
+ "R8": {
+  "ref": "R8",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 8 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV8"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW8"
+   }
+  }
+ },
+ "R9": {
+  "ref": "R9",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 9 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV9"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW9"
+   }
+  }
+ },
+ "R10": {
+  "ref": "R10",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 10 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV10"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW10"
+   }
+  }
+ },
+ "R11": {
+  "ref": "R11",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 11 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV11"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW11"
+   }
+  }
+ },
+ "R12": {
+  "ref": "R12",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 12 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV12"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW12"
+   }
+  }
+ },
+ "R13": {
+  "ref": "R13",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 13 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV13"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW13"
+   }
+  }
+ },
+ "R14": {
+  "ref": "R14",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 14 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV14"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW14"
+   }
+  }
+ },
+ "R15": {
+  "ref": "R15",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 15 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV15"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW15"
+   }
+  }
+ },
+ "R16": {
+  "ref": "R16",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 16 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV16"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW16"
+   }
+  }
+ },
+ "R17": {
+  "ref": "R17",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 17 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV17"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW17"
+   }
+  }
+ },
+ "R18": {
+  "ref": "R18",
+  "value": "220",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Row 18 series resistor",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "DRV18"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW18"
+   }
+  }
+ },
+ "R19": {
+  "ref": "R19",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 1 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL1"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R20": {
+  "ref": "R20",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 2 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL2"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R21": {
+  "ref": "R21",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 3 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R22": {
+  "ref": "R22",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 4 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL4"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R23": {
+  "ref": "R23",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 5 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL5"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R24": {
+  "ref": "R24",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 6 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL6"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R25": {
+  "ref": "R25",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 7 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL7"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R26": {
+  "ref": "R26",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 8 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL8"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R27": {
+  "ref": "R27",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 9 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL9"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R28": {
+  "ref": "R28",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 10 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL10"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R29": {
+  "ref": "R29",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 11 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL11"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R30": {
+  "ref": "R30",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 12 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL12"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R31": {
+  "ref": "R31",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 13 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL13"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R32": {
+  "ref": "R32",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 14 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL14"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R33": {
+  "ref": "R33",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 15 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL15"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R34": {
+  "ref": "R34",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 16 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL16"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R35": {
+  "ref": "R35",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 17 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL17"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R36": {
+  "ref": "R36",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 18 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL18"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R37": {
+  "ref": "R37",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 19 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL19"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R38": {
+  "ref": "R38",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 20 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL20"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R39": {
+  "ref": "R39",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 21 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL21"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R40": {
+  "ref": "R40",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 22 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL22"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R41": {
+  "ref": "R41",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 23 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL23"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R42": {
+  "ref": "R42",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 24 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL24"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R43": {
+  "ref": "R43",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 25 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL25"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R44": {
+  "ref": "R44",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 26 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL26"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R45": {
+  "ref": "R45",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 27 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL27"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R46": {
+  "ref": "R46",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 28 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL28"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R47": {
+  "ref": "R47",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 29 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL29"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R48": {
+  "ref": "R48",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 30 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL30"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R49": {
+  "ref": "R49",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 31 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL31"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R50": {
+  "ref": "R50",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 32 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL32"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R51": {
+  "ref": "R51",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 33 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL33"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R52": {
+  "ref": "R52",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 34 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL34"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R53": {
+  "ref": "R53",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 35 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL35"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R54": {
+  "ref": "R54",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 36 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL36"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R55": {
+  "ref": "R55",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 37 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL37"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R56": {
+  "ref": "R56",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 38 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL38"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R57": {
+  "ref": "R57",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 39 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL39"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R58": {
+  "ref": "R58",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 40 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL40"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R59": {
+  "ref": "R59",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 41 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL41"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R60": {
+  "ref": "R60",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 42 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL42"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R61": {
+  "ref": "R61",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 43 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL43"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R62": {
+  "ref": "R62",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 44 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL44"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R63": {
+  "ref": "R63",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 45 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL45"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R64": {
+  "ref": "R64",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 46 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL46"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R65": {
+  "ref": "R65",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 47 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL47"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R66": {
+  "ref": "R66",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 48 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL48"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R67": {
+  "ref": "R67",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 49 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL49"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R68": {
+  "ref": "R68",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 50 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL50"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R69": {
+  "ref": "R69",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 51 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL51"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R70": {
+  "ref": "R70",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 52 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL52"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R71": {
+  "ref": "R71",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 53 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL53"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R72": {
+  "ref": "R72",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 54 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL54"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R73": {
+  "ref": "R73",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 55 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL55"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R74": {
+  "ref": "R74",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 56 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL56"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R75": {
+  "ref": "R75",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 57 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL57"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R76": {
+  "ref": "R76",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 58 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL58"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R77": {
+  "ref": "R77",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 59 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL59"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R78": {
+  "ref": "R78",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 60 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL60"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R79": {
+  "ref": "R79",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 61 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL61"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R80": {
+  "ref": "R80",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 62 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL62"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R81": {
+  "ref": "R81",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 63 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL63"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R82": {
+  "ref": "R82",
+  "value": "4.7k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "Column 64 pulldown",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL64"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "R83": {
+  "ref": "R83",
+  "value": "10k",
+  "lib_id": "Device:R",
+  "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+  "description": "OE pull-up: row outputs stay off until firmware enables them",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "ROW_OE_N"
+   },
+   "2": {
+    "name": "2",
+    "net": "+3V3"
+   }
+  }
+ },
+ "C1": {
+  "ref": "C1",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U1",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C2": {
+  "ref": "C2",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U2",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C3": {
+  "ref": "C3",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U3",
+  "group": "drive",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C4": {
+  "ref": "C4",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U4",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C5": {
+  "ref": "C5",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U5",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C6": {
+  "ref": "C6",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U6",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "C7": {
+  "ref": "C7",
+  "value": "100n",
+  "lib_id": "Device:C",
+  "footprint": "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm",
+  "description": "Decoupling for U7",
+  "group": "sense",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "2",
+    "net": "GND"
+   }
+  }
+ },
+ "U8": {
+  "ref": "U8",
+  "value": "BME280 module",
+  "lib_id": "bed_exit_bb:BME280_Module",
+  "footprint": "",
+  "description": "Temperature sensor (BME280 I2C breakout)",
+  "group": "mcu",
+  "pins": {
+   "1": {
+    "name": "VIN",
+    "net": "+3V3"
+   },
+   "2": {
+    "name": "GND",
+    "net": "GND"
+   },
+   "3": {
+    "name": "SCL",
+    "net": "I2C_SCL"
+   },
+   "4": {
+    "name": "SDA",
+    "net": "I2C_SDA"
+   }
+  }
+ },
+ "J1": {
+  "ref": "J1",
+  "value": "MAT_ROWS",
+  "lib_id": "Connector_Generic:Conn_01x18",
+  "footprint": "",
+  "description": "Mat rows 1-18 (driven)",
+  "group": "mat",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "ROW1"
+   },
+   "2": {
+    "name": "2",
+    "net": "ROW2"
+   },
+   "3": {
+    "name": "3",
+    "net": "ROW3"
+   },
+   "4": {
+    "name": "4",
+    "net": "ROW4"
+   },
+   "5": {
+    "name": "5",
+    "net": "ROW5"
+   },
+   "6": {
+    "name": "6",
+    "net": "ROW6"
+   },
+   "7": {
+    "name": "7",
+    "net": "ROW7"
+   },
+   "8": {
+    "name": "8",
+    "net": "ROW8"
+   },
+   "9": {
+    "name": "9",
+    "net": "ROW9"
+   },
+   "10": {
+    "name": "10",
+    "net": "ROW10"
+   },
+   "11": {
+    "name": "11",
+    "net": "ROW11"
+   },
+   "12": {
+    "name": "12",
+    "net": "ROW12"
+   },
+   "13": {
+    "name": "13",
+    "net": "ROW13"
+   },
+   "14": {
+    "name": "14",
+    "net": "ROW14"
+   },
+   "15": {
+    "name": "15",
+    "net": "ROW15"
+   },
+   "16": {
+    "name": "16",
+    "net": "ROW16"
+   },
+   "17": {
+    "name": "17",
+    "net": "ROW17"
+   },
+   "18": {
+    "name": "18",
+    "net": "ROW18"
+   }
+  }
+ },
+ "J2": {
+  "ref": "J2",
+  "value": "MAT_COLS",
+  "lib_id": "bed_exit_bb:Conn_01x64",
+  "footprint": "",
+  "description": "Mat columns 1-64 (sensed)",
+  "group": "mat",
+  "pins": {
+   "1": {
+    "name": "1",
+    "net": "COL1"
+   },
+   "2": {
+    "name": "2",
+    "net": "COL2"
+   },
+   "3": {
+    "name": "3",
+    "net": "COL3"
+   },
+   "4": {
+    "name": "4",
+    "net": "COL4"
+   },
+   "5": {
+    "name": "5",
+    "net": "COL5"
+   },
+   "6": {
+    "name": "6",
+    "net": "COL6"
+   },
+   "7": {
+    "name": "7",
+    "net": "COL7"
+   },
+   "8": {
+    "name": "8",
+    "net": "COL8"
+   },
+   "9": {
+    "name": "9",
+    "net": "COL9"
+   },
+   "10": {
+    "name": "10",
+    "net": "COL10"
+   },
+   "11": {
+    "name": "11",
+    "net": "COL11"
+   },
+   "12": {
+    "name": "12",
+    "net": "COL12"
+   },
+   "13": {
+    "name": "13",
+    "net": "COL13"
+   },
+   "14": {
+    "name": "14",
+    "net": "COL14"
+   },
+   "15": {
+    "name": "15",
+    "net": "COL15"
+   },
+   "16": {
+    "name": "16",
+    "net": "COL16"
+   },
+   "17": {
+    "name": "17",
+    "net": "COL17"
+   },
+   "18": {
+    "name": "18",
+    "net": "COL18"
+   },
+   "19": {
+    "name": "19",
+    "net": "COL19"
+   },
+   "20": {
+    "name": "20",
+    "net": "COL20"
+   },
+   "21": {
+    "name": "21",
+    "net": "COL21"
+   },
+   "22": {
+    "name": "22",
+    "net": "COL22"
+   },
+   "23": {
+    "name": "23",
+    "net": "COL23"
+   },
+   "24": {
+    "name": "24",
+    "net": "COL24"
+   },
+   "25": {
+    "name": "25",
+    "net": "COL25"
+   },
+   "26": {
+    "name": "26",
+    "net": "COL26"
+   },
+   "27": {
+    "name": "27",
+    "net": "COL27"
+   },
+   "28": {
+    "name": "28",
+    "net": "COL28"
+   },
+   "29": {
+    "name": "29",
+    "net": "COL29"
+   },
+   "30": {
+    "name": "30",
+    "net": "COL30"
+   },
+   "31": {
+    "name": "31",
+    "net": "COL31"
+   },
+   "32": {
+    "name": "32",
+    "net": "COL32"
+   },
+   "33": {
+    "name": "33",
+    "net": "COL33"
+   },
+   "34": {
+    "name": "34",
+    "net": "COL34"
+   },
+   "35": {
+    "name": "35",
+    "net": "COL35"
+   },
+   "36": {
+    "name": "36",
+    "net": "COL36"
+   },
+   "37": {
+    "name": "37",
+    "net": "COL37"
+   },
+   "38": {
+    "name": "38",
+    "net": "COL38"
+   },
+   "39": {
+    "name": "39",
+    "net": "COL39"
+   },
+   "40": {
+    "name": "40",
+    "net": "COL40"
+   },
+   "41": {
+    "name": "41",
+    "net": "COL41"
+   },
+   "42": {
+    "name": "42",
+    "net": "COL42"
+   },
+   "43": {
+    "name": "43",
+    "net": "COL43"
+   },
+   "44": {
+    "name": "44",
+    "net": "COL44"
+   },
+   "45": {
+    "name": "45",
+    "net": "COL45"
+   },
+   "46": {
+    "name": "46",
+    "net": "COL46"
+   },
+   "47": {
+    "name": "47",
+    "net": "COL47"
+   },
+   "48": {
+    "name": "48",
+    "net": "COL48"
+   },
+   "49": {
+    "name": "49",
+    "net": "COL49"
+   },
+   "50": {
+    "name": "50",
+    "net": "COL50"
+   },
+   "51": {
+    "name": "51",
+    "net": "COL51"
+   },
+   "52": {
+    "name": "52",
+    "net": "COL52"
+   },
+   "53": {
+    "name": "53",
+    "net": "COL53"
+   },
+   "54": {
+    "name": "54",
+    "net": "COL54"
+   },
+   "55": {
+    "name": "55",
+    "net": "COL55"
+   },
+   "56": {
+    "name": "56",
+    "net": "COL56"
+   },
+   "57": {
+    "name": "57",
+    "net": "COL57"
+   },
+   "58": {
+    "name": "58",
+    "net": "COL58"
+   },
+   "59": {
+    "name": "59",
+    "net": "COL59"
+   },
+   "60": {
+    "name": "60",
+    "net": "COL60"
+   },
+   "61": {
+    "name": "61",
+    "net": "COL61"
+   },
+   "62": {
+    "name": "62",
+    "net": "COL62"
+   },
+   "63": {
+    "name": "63",
+    "net": "COL63"
+   },
+   "64": {
+    "name": "64",
+    "net": "COL64"
+   }
+  }
+ }
+}
