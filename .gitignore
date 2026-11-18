@@ -16,3 +16,6 @@ fp-info-cache
 # PlatformIO build output (also covered by firmware/.gitignore)
 .pio/
 compile_commands.json
+
+# clangd index caches
+.cache/
