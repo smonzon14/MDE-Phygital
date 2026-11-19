@@ -9,7 +9,7 @@ Open `bed_exit_18x64_jst.kicad_pro` in KiCad 10.
 | Schematic | `bed_exit_18x64_jst.kicad_sch` (+ PDF). ERC: 0 errors, 0 warnings. |
 | Board | `bed_exit_18x64_jst.kicad_pcb`. DRC: 0 errors, 0 unconnected, 0 schematic-parity issues (`drc_final.json`). |
 | Renders | `renders/top_3d.png`, `renders/bottom_3d.png`, copper PDFs |
-| DigiKey cart | `bom_digikey.csv` / `digikey_cart_link.txt`: the original cart minus the two sockets (S7100-ND, S7112-ND), 24 lines, $30.93 before shipping/tax |
+| DigiKey cart | `bom_digikey.csv` / `digikey_cart_link.txt`: the original cart minus the two sockets (S7100-ND, S7112-ND), plus the four 100 pF ADC bypass caps (C22-C25): 25 lines, $31.49 before shipping/tax |
 
 ## Mat harness
 21 vertical JST-XH headers (B2B/B3B/B5B-XH-A footprints, 2.50 mm pitch; the user already has them, so they
@@ -50,6 +50,26 @@ are marked "not in BOM").
 If a plug turns out mirrored, the board still works: remap that plug's lines in firmware.
 The plug sizes and the pin order are set in one place, `ROW_PLUGS` / `COL_PLUGS` / `jst_plugs()` in `design.py`.
 
+## ADC input bypass (C22-C25)
+On the breadboard every 2.4 GHz transmit burst corrupted about 1 ms of readings (roughly 130 mV on readings of
+100-400 mV), and Espressif recommends a capacitor right at each ADC input pad. Each ADC pin therefore has its own
+100 pF C0G/NP0 0603 to GND (KEMET C0603C101J5GACTU, DigiKey 399-C0603C101J5GACTUCT-ND):
+
+| Cap | Net | U1 pin |
+|---|---|---|
+| C22 | ADC_A | 4 (IO4) |
+| C23 | ADC_B | 5 (IO5) |
+| C24 | ADC_C | 6 (IO6) |
+| C25 | ADC_D | 7 (IO7) |
+
+- They sit in a column right beside pins 4-7, ADC pad facing the pin, each joined pad to pad by a ~1.8 mm straight
+  track, with the GND pad going to its own via into the bottom GND pour (both pre-routed and locked in `build_pcb.py`).
+  To make room, the module's 3V3 decoupling moved into one row level with pins 1/2: C5 (100 nF) closest, then
+  C4 (10 uF), then C3 (47 uF, now horizontal).
+- The source is the 4.7 k column pulldown through the mux, so 100 pF gives tau ~0.5 us: settled well inside the
+  firmware's 20 us mux settle, no firmware change needed.
+- The value can be changed. Up to ~1 nF works, but then the firmware needs a longer mux settle (~50 us at 1 nF).
+
 ## Everything else
 Same as `../pcb_18x64`: ESP32-S3-WROOM-1-N16R2 with the antenna flush to the top edge, USB-C top-left, microSD on
 the right edge, RV-3032 RTC + CR1220 and the BME280 socket on the right, NT1 star point (+3V3 for the module/SD/RTC,
@@ -70,8 +90,9 @@ python3 design.py                 # netlist.json (source of truth)
 python3 gen_schematic.py --check  # schematic, ERC, netlist comparison, PDF
 python3 make_project.py           # .kicad_pro: net classes and DRC rules
 KP=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3
-$KP build_pcb.py --no-zones       # placement, nets, outline, silkscreen, locked USB-C VBUS bridge
+$KP build_pcb.py --no-zones       # placement, nets, outline, silkscreen, locked USB-C VBUS bridge and ADC-cap links
 # KiCad MCP: export_dsn -> Freerouting (route/) -> import_ses
+python3 make_project.py           # again: the MCP's import_ses rewrites the DRC rules in .kicad_pro (0.15/0.3 mm)
 $KP finish_pcb.py                 # GND pours on both layers
 kicad-cli pcb drc --refill-zones --save-board bed_exit_18x64_jst.kicad_pcb
 $KP stitch.py                     # GND stitching vias (respects the antenna and microSD keepouts)
@@ -84,11 +105,15 @@ NCLKE = 1 stored to EEPROM.
 
 ## Status
 - Routed in one Freerouting run via the KiCad MCP (`export_dsn` -> Freerouting 2.4.1 -> `import_ses`): 0 unrouted.
-- Every net at its class width except short neckdowns where the router passed fine-pitch pads: 1.1 mm of +3V3 at
-  0.3 mm, and 16 mm of signals at 0.16 mm (DRV4, DRV10, DRV15, COL20, ADC_A; the router made them 0.15 mm and
-  `finish_pcb.py` widens them for OSH Park's 6 mil minimum).
-- Vias: 11 power vias at 0.8/0.4 mm, 189 signal vias at 0.6/0.3 mm, 226 GND stitching vias.
-  `finish_pcb.py` turns any via with an annular ring under 0.15 mm into 0.6/0.3 (one, on the RTC's +3V3).
+- Every net at its class width except short neckdowns where the router passed fine-pitch pads: 15 mm of row
+  drive at 0.16 mm (DRV4, DRV10, DRV15, DRV9; the router made them 0.15 mm and `finish_pcb.py` widens them for
+  OSH Park's 6 mil minimum). Power nets have no neckdowns.
+- Vias: 19 power vias at 0.8/0.4 mm, 190 signal vias at 0.6/0.3 mm, 233 GND stitching vias, plus the locked
+  pre-routed ones (4 GND vias for C22-C25, 2 for the VBUS bridge), all 0.6/0.3 mm.
+  `finish_pcb.py` turns any via with an annular ring under 0.15 mm into 0.6/0.3 (none needed in this run).
+- ADC nets: ADC_B and ADC_D leave from the module pins and drop to the bottom layer under the module, as before.
+  ADC_A and ADC_C leave from their caps' pads instead: ADC_A runs between the pads of C23, and ADC_C drops through
+  a tented via between C24 and C25 (both DRC-clean at the 0.2 mm class clearance).
 - Remaining DRC warnings (same as the original board): the module's silkscreen outline touches the board edge
   (antenna flush with the edge), and U1 differs from the library footprint because its EPAD vias were widened to
   0.3 mm drill.
@@ -105,7 +130,7 @@ The board meets OSH Park's 2-layer rules (docs.oshpark.com/services/two-layer, c
 trace/space, 5 mil annular ring, 10 mil drill, 20 mil slots, 15 mil copper-to-edge. `make_project.py` sets these
 as the DRC rules (min track/clearance 0.16 mm, copper-to-edge 0.4 mm, via ring 0.13 mm) and `osh_audit.py` reports:
 narrowest track 6.3 mil, smallest drill 11.8 mil, thinnest ring 5.9 mil, narrowest slot 23.6 mil (USB-C shell).
-Drill files: 535 plated hits (429 vias + 106 pins, 4 of them slots) and 6 unplated (4 M3 + 2 USB-C pegs).
+Drill files: 554 plated hits (448 vias + 106 pins, 4 of them slots) and 6 unplated (4 M3 + 2 USB-C pegs).
 
 Regenerate:
 ```

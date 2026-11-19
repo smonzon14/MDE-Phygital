@@ -81,6 +81,7 @@ def res(ref, value, a, b, desc, mpn, dk):
 
 def cap(ref, value, a, b, desc):
     fp, mpn, dk = {
+        "100p": (C0603, "C0603C101J5GACTU", "399-C0603C101J5GACTUCT-ND"),   # C0G/NP0 50 V 5%
         "100n": (C0603, "C0603C104K5RACTU", "399-C0603C104K5RACTUCT-ND"),
         "1u": (C0603, "C1608X5R1E105K080AC", "445-5146-1-ND"),
         "10u": (C0805, "CC0805KRX5R7BB106", "311-3502-1-ND"),
@@ -168,6 +169,15 @@ cap("C4", "10u", "+3V3", "GND", "Module 3V3 pin")
 cap("C5", "100n", "+3V3", "GND", "Module 3V3 pin")
 res("R3", "10k", "+3V3", "EN", "EN pull-up (with C6: power-on reset delay)", *R10K)
 cap("C6", "1u", "EN", "GND", "EN delay")
+# ADC input bypass, one per ADC pin, right at the module pad: on the breadboard each 2.4 GHz
+# transmit burst corrupted ~1 ms of readings (~130 mV on 100-400 mV), and Espressif recommends a
+# capacitor at the ADC pad. Source = the 4.7k column pulldown through the mux, so 100 pF C0G gives
+# tau ~0.5 us, settled well inside the firmware's 20 us mux settle.
+for ref, net, io in (("C22", "ADC_A", 4), ("C23", "ADC_B", 5), ("C24", "ADC_C", 6), ("C25", "ADC_D", 7)):
+    cap(ref, "100p", net, "GND",
+        f"{net} bypass at U1 IO{io} against 2.4 GHz radio pickup; 100 pF C0G (tau 0.5 us with the 4.7k "
+        f"column source). Value can be changed: up to ~1 nF works but needs a longer mux settle in "
+        f"firmware (~50 us at 1 nF; it waits 20 us now)")
 two("SW1", "Switch:SW_Push", "RESET", "Button_Switch_SMD:SW_SPST_TL3342", "Reset (EN to GND)",
     "EN", "GND", mpn="TL3342F160QG", dk="EG2531CT-ND")
 two("SW2", "Switch:SW_Push", "BOOT", "Button_Switch_SMD:SW_SPST_TL3342",

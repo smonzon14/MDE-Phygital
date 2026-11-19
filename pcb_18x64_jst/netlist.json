@@ -528,6 +528,82 @@
    }
   }
  },
+ "C22": {
+  "lib_id": "Device:C",
+  "value": "100p",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "ADC_A bypass at U1 IO4 against 2.4 GHz radio pickup; 100 pF C0G (tau 0.5 us with the 4.7k column source). Value can be changed: up to ~1 nF works but needs a longer mux settle in firmware (~50 us at 1 nF; it waits 20 us now)",
+  "mpn": "C0603C101J5GACTU",
+  "dk": "399-C0603C101J5GACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "ADC_A"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C23": {
+  "lib_id": "Device:C",
+  "value": "100p",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "ADC_B bypass at U1 IO5 against 2.4 GHz radio pickup; 100 pF C0G (tau 0.5 us with the 4.7k column source). Value can be changed: up to ~1 nF works but needs a longer mux settle in firmware (~50 us at 1 nF; it waits 20 us now)",
+  "mpn": "C0603C101J5GACTU",
+  "dk": "399-C0603C101J5GACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "ADC_B"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C24": {
+  "lib_id": "Device:C",
+  "value": "100p",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "ADC_C bypass at U1 IO6 against 2.4 GHz radio pickup; 100 pF C0G (tau 0.5 us with the 4.7k column source). Value can be changed: up to ~1 nF works but needs a longer mux settle in firmware (~50 us at 1 nF; it waits 20 us now)",
+  "mpn": "C0603C101J5GACTU",
+  "dk": "399-C0603C101J5GACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "ADC_C"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
+ "C25": {
+  "lib_id": "Device:C",
+  "value": "100p",
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "description": "ADC_D bypass at U1 IO7 against 2.4 GHz radio pickup; 100 pF C0G (tau 0.5 us with the 4.7k column source). Value can be changed: up to ~1 nF works but needs a longer mux settle in firmware (~50 us at 1 nF; it waits 20 us now)",
+  "mpn": "C0603C101J5GACTU",
+  "dk": "399-C0603C101J5GACTUCT-ND",
+  "in_bom": true,
+  "pins": {
+   "1": {
+    "name": "",
+    "net": "ADC_D"
+   },
+   "2": {
+    "name": "",
+    "net": "GND"
+   }
+  }
+ },
  "SW1": {
   "lib_id": "Switch:SW_Push",
   "value": "RESET",

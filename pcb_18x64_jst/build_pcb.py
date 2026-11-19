@@ -42,9 +42,26 @@ P["U3"] = (14, 19.5, 0)                        # LDO
 P["C1"] = (8.5, 19.5, 90)
 P["C2"] = (19.5, 19.5, 90)
 P["NT1"] = (22.5, 19.5, 0)                     # star point, right at the LDO output cap
-P["C3"] = (45.5, 9.0, 90)                      # 47 uF bulk at the module 3V3 pin
-P["C4"] = (48.5, 9.0, 90)
-P["C5"] = (48.5, 12.3, 90)
+# module 3V3 decoupling in a row level with pins 1 (GND) / 2 (3V3), smallest next to the pins;
+# this keeps the strip beside pins 4-7 free for the ADC bypass caps
+P["C3"] = (43.5, 7.5, 0)                       # 47 uF bulk at the module 3V3 pin
+P["C4"] = (46.85, 8.3, 90)
+P["C5"] = (48.75, 8.3, 90)
+# ADC bypass caps (100 pF) in a column right beside U1 pins 4-7 (IO4-7, ADC_A-D): ADC pad facing
+# the module pin, GND pad outward to its own via. 1.56 mm pitch (0603 courtyards just clear),
+# centred on the four pins, so each pin-to-pad link is a ~1.8 mm straight track (pre-routed below).
+ADC_CAPS = [("C22", "ADC_A", 4), ("C23", "ADC_B", 5), ("C24", "ADC_C", 6), ("C25", "ADC_D", 7)]
+ADC_CAP_X, ADC_CAP_PITCH = 48.7, 1.56          # courtyard right edge 50.225 < U1 courtyard 50.255
+ADC_VIA_X = 46.85                              # GND via just outside the cap courtyard
+ADC_PIN_Y = {pin: round(12.75 - 5.26 + (pin - 1) * 1.27, 3) for _, _, pin in ADC_CAPS}   # 11.30 ... 15.11
+ADC_MID = (ADC_PIN_Y[4] + ADC_PIN_Y[7]) / 2
+ADC_CAP_Y = {ref: round(ADC_MID + (k - 1.5) * ADC_CAP_PITCH, 3) for k, (ref, _, _) in enumerate(ADC_CAPS)}
+for ref, _, _ in ADC_CAPS:
+    P[ref] = (ADC_CAP_X, ADC_CAP_Y[ref], 180)  # rot 180: pad 1 (ADC) on the module side
+# hand-placed silkscreen references (board coordinates, upright)
+P_REF = {"C5": (48.75, 6.1)}                   # above C5, clear of C4 and the pins
+for ref, _, _ in ADC_CAPS:
+    P_REF[ref] = (45.05, ADC_CAP_Y[ref])       # left of the GND vias, one per cap row
 P["R3"] = (42.5, 12.5, 90)                     # EN pull-up
 P["C6"] = (42.5, 15.8, 90)
 P["SW1"] = (36.0, 11.0, 0)                     # RESET
@@ -186,6 +203,9 @@ for ref, p in parts.items():
     if ref in ("U4", "U5", "U6"):
         fp.Reference().SetPosition(mm(x, y))
         fp.Reference().SetTextAngleDegrees(90)
+    if ref in P_REF:
+        fp.Reference().SetPosition(mm(*P_REF[ref]))
+        fp.Reference().SetTextAngleDegrees(0)
     fp.SetPath(pcbnew.KIID_PATH(f"/{uuids[ref]}"))
     fp.SetSheetname("/")
     fp.SetSheetfile(f"{NAME}.kicad_sch")
@@ -254,6 +274,26 @@ track(18.4, 6.78, 18.4, VB_Y, 0.6, pcbnew.F_Cu, "VBUS")
 via(13.6, VB_Y, "VBUS")
 via(18.4, VB_Y, "VBUS")
 track(13.6, VB_Y, 18.4, VB_Y, 0.6, pcbnew.B_Cu, "VBUS")
+
+# Pre-route (locked): each ADC bypass cap pad-to-pad to its U1 pin (so the cap really sits at the
+# pin whatever the autorouter does with the rest of the net), and its GND pad to its own via.
+fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
+
+
+def pad_xy(ref, num):
+    p = fps[ref].FindPadByNumber(num).GetPosition()
+    return pcbnew.ToMM(p.x) - OX, pcbnew.ToMM(p.y) - OY
+
+
+for ref, net, pin in ADC_CAPS:
+    ux, uy = pad_xy("U1", str(pin))
+    assert abs(uy - ADC_PIN_Y[pin]) < 1e-3 and fps["U1"].FindPadByNumber(str(pin)).GetNetname() == "/" + net
+    ax, ay = pad_xy(ref, "1")
+    gx, gy = pad_xy(ref, "2")
+    assert fps[ref].FindPadByNumber("2").GetNetname() == "GND" and gx < ax < ux
+    track(ux, uy, ax, ay, 0.2, pcbnew.F_Cu, net)
+    track(gx, gy, ADC_VIA_X, gy, 0.4, pcbnew.F_Cu, "GND")
+    via(ADC_VIA_X, gy, "GND")
 
 # outline
 rect = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
