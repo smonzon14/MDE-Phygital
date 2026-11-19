@@ -157,3 +157,30 @@ kicad-cli pcb export drill -o gerbers/ --format excellon --drill-origin absolute
 cd gerbers && zip -FS ../bed_exit_18x64_jst_gerbers.zip *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gm1 \
     *-PTH.drl *-NPTH.drl *-job.gbrjob
 ```
+
+## Assembly at JLCPCB (optional)
+`$KP jlcpcb.py` writes `jlcpcb/bom_jlcpcb.csv` (Comment, Designator, Footprint, LCSC Part #) and
+`jlcpcb/cpl_jlcpcb.csv` (Designator, Mid X, Mid Y, Layer, Rotation) from `netlist.json` and the board. Upload
+them with the Gerber zip and pick **Economic PCBA** (all parts are on the top side; minimum 2 boards assembled).
+
+Parts were matched on 2026-11-19 against JLCPCB's parts search (stock at the time):
+- 22 BOM lines, 74 parts, 499 solder joints per board. 10 lines are Basic parts (all resistors and
+  capacitors, the LED); 12 are Extended, at $3.07 each per order (module, USB-C, ESD, LDO, fuse, 595, 4067,
+  both resistor arrays, microSD, RTC, coin-cell holder).
+- Substitutions: USBLC6-2SC6 (C7519) for USBLC6-2SC6Y (same part without the automotive grade);
+  KT-0603R **red** LED (C2286, Basic) for the green LTST-C191KGKT (no green LED is stocked as Basic: green
+  NCD0603G1, C84267, costs $3.07 more); 4D03WGJ0221T5E (C29719) for the 220R arrays and YC164-FR-074K7L
+  (C700514, 1%) for the 4.7k arrays; Basic 10 uF 25 V, 1 uF 50 V and 47 uF 10 V caps (higher voltage than the
+  DigiKey parts); RV-3032-C7 in its -TA-QA reel instead of -TA-QC (same part).
+- Low stock: CD74HC4067SM96 (C98457) had 90 pieces; 2 boards need 8.
+- Not assembled, solder by hand: J5 (1x4 through-hole socket) and SW1/SW2 (TL3342F160QG is out of stock at
+  JLCPCB; the one stocked TL3342 variant has a 13-piece minimum with 7 in stock). The ESP32-S3 flashes and
+  resets over native USB, so the buttons can wait. The CR1220 cell just clips in.
+- Estimate for 2 assembled boards: PCB $9.60 + setup $8.18 + stencil $1.53 + joints $1.60 + loading fees
+  $36.84 + parts $34.20 (with JLCPCB's spares/minimums) = about $92 before shipping. Confirm in their quote.
+
+Placement: positions are in the Gerbers' frame (absolute origin, Y up, mm). Rotations are KiCad's,
+uncorrected, because JLCPCB's zero angle differs for some packages. In the placement preview, check every
+polarised part against the board's pin-1 marks: U1 (antenna at the top edge), U2, U3, U4-U6, U7-U10, U11,
+D1 (cathode), J1 and J2 (openings at the board edges), BT1. Rotate any that are off in the preview before
+ordering.
