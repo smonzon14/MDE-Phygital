@@ -36,4 +36,14 @@ for k, (v, what) in sorted(worst.items()):
     good = v >= limits[k] - 1e-9
     ok &= good
     print(f"{k:13s} min {v:.3f} mm ({v / MIL:.1f} mil) at {what:28s} OSH Park min {limits[k]:.4f} mm  {'OK' if good else 'FAIL'}")
+# The DRC only enforces OSH Park's spacing and edge limits if the project's rules say so. KiCad (the GUI or the
+# MCP's import_ses) has rewritten .kicad_pro with looser ones, so check the file the DRC actually reads.
+import json, os
+pro = os.path.splitext(sys.argv[1])[0] + ".kicad_pro"
+rules = json.load(open(pro))["board"]["design_settings"]["rules"]
+for key, need in (("min_clearance", 0.16), ("min_track_width", 0.16), ("min_copper_edge_clearance", 0.4),
+                  ("min_via_annular_width", 0.13)):
+    good = rules.get(key, 0) >= need - 1e-9
+    ok &= good
+    print(f"DRC rule {key:27s} {rules.get(key)} (needs >= {need})  {'OK' if good else 'FAIL: run make_project.py, then DRC again'}")
 print("ALL OK" if ok else "FAILURES")

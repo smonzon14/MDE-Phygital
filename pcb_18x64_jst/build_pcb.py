@@ -337,8 +337,6 @@ def silk(s, x, y, size=1.0, rot=0, layer=pcbnew.F_SilkS, just=None):
     board.Add(t)
 
 
-silk("BED-EXIT MAT 18x64  rev A-JST", 63, 44.0, 1.2)
-silk("JST-XH: pin 1 (square pad) = highest number of each plug", 63, 46.2, 0.8)
 silk("ROWS", ROW_X, ROW_Y0 - 1.0, 0.8)
 for r, yp in ROW_PIN_Y.items():
     silk(str(r), 8.25, yp, 0.8)

@@ -95,8 +95,11 @@ $KP build_pcb.py --no-zones       # placement, nets, outline, silkscreen, locked
 python3 make_project.py           # again: the MCP's import_ses rewrites the DRC rules in .kicad_pro (0.15/0.3 mm)
 $KP finish_pcb.py                 # GND pours on both layers
 kicad-cli pcb drc --refill-zones --save-board bed_exit_18x64_jst.kicad_pcb
-$KP stitch.py                     # GND stitching vias (respects the antenna and microSD keepouts)
+$KP stitch.py                     # GND stitching vias (keepouts respected; >= 0.2 mm from every pad's mask opening;
+                                  # add --replace to redo them on an already stitched board)
+python3 make_project.py           # once more: KiCad open on this project can also save loose rules back
 kicad-cli pcb drc --refill-zones --save-board --schematic-parity bed_exit_18x64_jst.kicad_pcb
+$KP osh_audit.py bed_exit_18x64_jst.kicad_pcb   # fab limits, and that .kicad_pro still has the strict rules
 ```
 
 ## Before ordering / bring-up
@@ -108,8 +111,13 @@ NCLKE = 1 stored to EEPROM.
 - Every net at its class width except short neckdowns where the router passed fine-pitch pads: 15 mm of row
   drive at 0.16 mm (DRV4, DRV10, DRV15, DRV9; the router made them 0.15 mm and `finish_pcb.py` widens them for
   OSH Park's 6 mil minimum). Power nets have no neckdowns.
-- Vias: 19 power vias at 0.8/0.4 mm, 190 signal vias at 0.6/0.3 mm, 233 GND stitching vias, plus the locked
+- Vias: 19 power vias at 0.8/0.4 mm, 190 signal vias at 0.6/0.3 mm, 230 GND stitching vias, plus the locked
   pre-routed ones (4 GND vias for C22-C25, 2 for the VBUS bridge), all 0.6/0.3 mm.
+- All 445 vias are tented (solder mask over them on both sides), and none is in or touching a pad: every via's
+  copper is at least 0.2 mm from the nearest pad's solder-mask opening, so the mask covers it completely and
+  solder can't run from a pad into a hole. 63 vias sit under part bodies (module, muxes, 595s), which is fine
+  when tented. The only holes inside a pad are U1's 12 ground-pad (EPAD) holes, on purpose: with an iron you can
+  solder the module's ground pad from the back through them.
   `finish_pcb.py` turns any via with an annular ring under 0.15 mm into 0.6/0.3 (none needed in this run).
 - ADC nets: ADC_B and ADC_D leave from the module pins and drop to the bottom layer under the module, as before.
   ADC_A and ADC_C leave from their caps' pads instead: ADC_A runs between the pads of C23, and ADC_C drops through
@@ -118,25 +126,34 @@ NCLKE = 1 stored to EEPROM.
   (antenna flush with the edge), and U1 differs from the library footprint because its EPAD vias were widened to
   0.3 mm drill.
 - Helpers: `widths.py` (track widths vs. net class), `drcsum.py` (summarises a kicad-cli DRC JSON),
-  `osh_audit.py` (track width, drill, annular ring and slot width against OSH Park's limits).
+  `osh_audit.py` (track width, drill, annular ring and slot width against OSH Park's limits, plus a check that
+  `.kicad_pro` still holds the strict DRC rules: KiCad has twice saved looser ones over it).
 
-## Ordering from OSH Park
-Upload `bed_exit_18x64_jst_oshpark.zip` (not the .kicad_pcb: it is a KiCad 10 file and OSH Park processes boards
-with KiCad 9). The zip holds the Gerbers from `gerbers_oshpark/` (Protel extensions, X2, silkscreen clipped at the
-solder mask) and separate PTH/NPTH Excellon drills (mm, decimal, absolute origin, alternate slot mode); the drill maps
-in that folder are for reference only.
+## Ordering (JLCPCB)
+Upload `bed_exit_18x64_jst_gerbers.zip` (not the .kicad_pcb: it is a KiCad 10 file). The zip holds the Gerbers from
+`gerbers/` (Protel extensions, X2, silkscreen clipped at the solder mask, F.Paste for an optional stencil) and
+separate PTH/NPTH Excellon drills (mm, decimal, absolute origin, alternate oval-hole mode), as in JLCPCB's KiCad 9
+guide; the drill maps in that folder are for reference only.
 
-The board meets OSH Park's 2-layer rules (docs.oshpark.com/services/two-layer, checked 2026-11-18): 6 mil
-trace/space, 5 mil annular ring, 10 mil drill, 20 mil slots, 15 mil copper-to-edge. `make_project.py` sets these
-as the DRC rules (min track/clearance 0.16 mm, copper-to-edge 0.4 mm, via ring 0.13 mm) and `osh_audit.py` reports:
-narrowest track 6.3 mil, smallest drill 11.8 mil, thinnest ring 5.9 mil, narrowest slot 23.6 mil (USB-C shell).
-Drill files: 554 plated hits (448 vias + 106 pins, 4 of them slots) and 6 unplated (4 M3 + 2 USB-C pegs).
+Order options: 2 layers, 126 x 92 mm, 1.6 mm FR-4, 1 oz, **Via Covering: Tented** (the cheapest; quoted
+2026-11-19 at $9.60 for 5 boards before shipping, vs $26.24 plugged and $65.55 epoxy-filled). Since May 2026
+JLCPCB prints no order number unless asked.
+
+The design rules are OSH Park's 2-layer limits, which are stricter than JLCPCB's (6 mil trace/space vs 4 mil,
+0.4 mm copper-to-edge vs 0.2 mm), so the same files suit either fab. `make_project.py` sets them as the DRC rules
+(min track/clearance 0.16 mm, copper-to-edge 0.4 mm, via ring 0.13 mm) and `osh_audit.py` reports: narrowest
+track 6.3 mil, smallest drill 11.8 mil, thinnest ring 5.9 mil, narrowest slot 23.6 mil (USB-C shell).
+JLCPCB asks for silkscreen text >= 1.0 mm tall and lines >= 0.15 mm; the row/column numbers are 0.8 mm and
+KiCad's footprint outlines 0.12 mm, so those may print a little soft.
+Drill files: 551 plated hits (445 vias + 106 pins, 4 of them slots) and 6 unplated (4 M3 + 2 USB-C pegs).
 
 Regenerate:
 ```
-kicad-cli pcb export gerbers -o gerbers_oshpark -l F.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,F.Paste,Edge.Cuts \
+kicad-cli pcb export gerbers -o gerbers -l F.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,F.Paste,Edge.Cuts \
     --subtract-soldermask --check-zones bed_exit_18x64_jst.kicad_pcb
-kicad-cli pcb export drill -o gerbers_oshpark/ --format excellon --drill-origin absolute \
+kicad-cli pcb export drill -o gerbers/ --format excellon --drill-origin absolute \
     --excellon-zeros-format decimal --excellon-oval-format alternate -u mm --excellon-separate-th \
     --generate-map --map-format pdf bed_exit_18x64_jst.kicad_pcb
+cd gerbers && zip -FS ../bed_exit_18x64_jst_gerbers.zip *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gm1 \
+    *-PTH.drl *-NPTH.drl *-job.gbrjob
 ```
