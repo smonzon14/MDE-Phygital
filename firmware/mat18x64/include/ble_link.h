@@ -35,6 +35,15 @@ void begin();
 // True while a viewer is connected and subscribed to the stream.
 bool active();
 
+// Transmit power for advertising and connections, rounded to the radio's 3 dB
+// steps (-24..+21 dBm). Returns the level applied.
+int setTxPower(int dbm);
+
+// Starts or stops advertising while no viewer is connected. main.cpp stops it
+// while a USB host is reading the stream: each advertising burst disturbs ~1 ms
+// of the scan, which shows as a band of bad rows sweeping up the mat.
+void allowAdvertising(bool allowed);
+
 // Hands a frame to the BLE sender task. Returns false, and the frame is dropped,
 // while the previous one is still going out (the link is slower than the scan).
 bool sendFrame(const uint16_t* mv, uint8_t rows, uint8_t cols, uint16_t satMv);
@@ -75,6 +84,8 @@ struct Stats {
   uint32_t bytes;     // payload bytes sent
   uint16_t mtu;       // ATT MTU of the current connection, 0 if none
   bool active;        // a viewer is subscribed
+  bool advertising;
+  int8_t dbm;         // transmit power
 };
 Stats takeStats();    // returns the counters since the last call and resets them
 

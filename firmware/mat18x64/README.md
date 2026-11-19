@@ -17,6 +17,7 @@ The board also advertises over Bluetooth LE as **BedMat-XXXX** (the last four he
 
 - One viewer at a time. USB keeps working alongside it, and the viewer uses one link at a time: connecting one disconnects the other.
 - Frames are compressed (`include/ble_link.h`): cells under 20 mV go out as 0, so an empty mat is 14 bytes a frame and a fully pressed one ~2.3 kB. The viewer's noise floor (50 mV by default) hides those cells anyway.
+- **The radio adds noise.** Each transmit burst corrupts about 1 ms of the scan: on the breadboard the analog wires pass right by the antenna. Measured with someone on the mat: with the radio off, no cell was ever more than 40 mV off; while advertising, about 31 cells per frame were, as a band of 1–2 rows sweeping from R18 to R1; with a viewer connected over Bluetooth at +9 dBm, about 120. So the firmware transmits at −12 dBm (the radio's default is +9; `BLE_TX_DBM` in `src/ble_link.cpp`, or `P,<dBm>` on the USB port at run time, −24 to +21 in 3 dB steps) and **stops advertising while a USB host is reading the frames**, resuming 2 s after it stops. So while the viewer (or `pio device monitor`) reads USB, the board can't be found over Bluetooth: disconnect USB in the viewer first.
 - If the link is slower than the scan, frames are skipped, never delayed: the viewer's fps drops, and `ble_dropped` on the `I` line counts them. Expect the full scan rate at arm's length; walls and distance lower it.
 - Check the at-rest noise (Empty mat, below) with Bluetooth connected: the radio's current bursts share the 3V3 supply with the mat.
 
@@ -39,12 +40,12 @@ One line each, on native USB:
 ```
 M,18,64,<sat_mV>,<r1c1>,...,<r18c64>   every frame: column voltages in mV, row-major
 C,3.30,4700,270                        every second: row drive V, pulldown Ω, row Ω
-I,scan_ms=..,fps=..,dropped=..,sensor=BME280@0x76,ble=on,ble_fps=..,ble_dropped=..,ble_kBps=..,mtu=..   every second
+I,scan_ms=..,fps=..,dropped=..,sensor=BME280@0x76,ble=on,ble_fps=..,ble_dropped=..,ble_kBps=..,mtu=..,ble_dbm=-12   every second
 T,22.84                                every 2 s: BME280 temperature, °C
 H,41.3                                 every 2 s: BME280 relative humidity, % (not on a BMP280)
 ```
 
-`dropped` counts frames skipped because nothing was reading the USB port. `ble` is `on` while a viewer is connected over Bluetooth and `adv` (advertising) otherwise; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
+`dropped` counts frames skipped because nothing was reading the USB port. `ble` is `on` while a viewer is connected over Bluetooth, `adv` while advertising, and `off` while advertising is paused for USB; `ble_dbm` is the transmit power; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
 
 ## Tuning
 

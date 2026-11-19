@@ -20,6 +20,10 @@ constexpr const char* SERVICE_UUID = "368f51f3-f23b-4a9c-988e-73f4248b1334";
 constexpr const char* STREAM_UUID = "7026fdfb-1429-4648-9998-fca6ddc347ae";
 
 constexpr uint16_t MAX_MTU = 517;               // largest ATT MTU BLE allows
+// The radio's transmit bursts disturb the ADC readings (the breadboard's analog
+// wires run past the antenna), so transmit no louder than a bedside link needs.
+// The controller's default is +9 dBm. Change at run time with "P,<dBm>" on USB.
+constexpr int BLE_TX_DBM = -12;
 constexpr uint32_t FRAME_DEADLINE_MS = 250;     // give up on a frame after this
 constexpr uint32_t LINE_DEADLINE_MS = 200;
 
@@ -43,6 +47,24 @@ std::atomic<bool> framePending{false};  // frameMsg belongs to the sender task w
 
 std::atomic<uint32_t> statFrames{0}, statDropped{0}, statBytes{0};
 uint8_t seq = 0;
+int txDbm = BLE_TX_DBM;
+
+// ESP32-S3 BLE levels run from -24 to +21 dBm in 3 dB steps (ESP_PWR_LVL_N24 = 0).
+esp_power_level_t levelFor(int dbm) {
+  const int level = (constrain(dbm, -24, 21) + 24 + 1) / 3;
+  return esp_power_level_t(level);
+}
+
+// Advertising, new connections, and every connection slot (only an open
+// connection accepts its own setting; the others return an error, ignored).
+void applyTxPower() {
+  const esp_power_level_t level = levelFor(txDbm);
+  esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, level);
+  esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, level);
+  for (int h = ESP_BLE_PWR_TYPE_CONN_HDL0; h <= ESP_BLE_PWR_TYPE_CONN_HDL8; ++h) {
+    esp_ble_tx_power_set(esp_ble_power_type_t(h), level);
+  }
+}
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, ble_gap_conn_desc* desc) override {
@@ -51,6 +73,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     // accept; 4 s supervision timeout (units of 10 ms).
     s->updateConnParams(desc->conn_handle, 12, 24, 0, 400);
     s->setDataLen(desc->conn_handle, 251);  // long link-layer packets
+    applyTxPower();                         // the new connection's own slot
   }
   void onDisconnect(NimBLEServer*, ble_gap_conn_desc*) override {
     subscribed = false;
@@ -126,6 +149,7 @@ void begin() {
 
   NimBLEDevice::init(name);
   NimBLEDevice::setMTU(MAX_MTU);
+  applyTxPower();
   server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks());
   NimBLEService* service = server->createService(SERVICE_UUID);
@@ -143,6 +167,19 @@ void begin() {
 }
 
 bool active() { return subscribed; }
+
+int setTxPower(int dbm) {
+  txDbm = int(levelFor(dbm)) * 3 - 24;
+  applyTxPower();
+  return txDbm;
+}
+
+void allowAdvertising(bool allowed) {
+  if (connHandle != BLE_HS_CONN_HANDLE_NONE) return;  // connected: not advertising anyway
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  if (allowed && !adv->isAdvertising()) adv->start();
+  else if (!allowed && adv->isAdvertising()) adv->stop();
+}
 
 bool sendFrame(const uint16_t* mv, uint8_t rows, uint8_t cols, uint16_t satMv) {
   if (!subscribed) return false;
@@ -174,6 +211,8 @@ Stats takeStats() {
   s.dropped = statDropped.exchange(0);
   s.bytes = statBytes.exchange(0);
   s.active = subscribed;
+  s.advertising = NimBLEDevice::getAdvertising()->isAdvertising();
+  s.dbm = int8_t(txDbm);
   const uint16_t handle = connHandle;
   s.mtu = handle == BLE_HS_CONN_HANDLE_NONE ? 0 : ble_att_mtu(handle);
   return s;

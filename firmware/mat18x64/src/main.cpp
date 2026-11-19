@@ -17,6 +17,12 @@
 //   C,<row_V>,<pulldown_ohms>,<row_ohms>          every second: the circuit values
 //                                                 the viewer's Decouple solve needs
 //   I,scan_ms=..,fps=..,dropped=..,sensor=..,ble=..  every second: diagnostics
+//   P,<dBm>                                       reply to a P command (below)
+// Input on USB: "P,<dBm>" sets the Bluetooth transmit power (-24..+21 dBm).
+//
+// The radio's bursts corrupt ~1 ms of readings each (the breadboard's analog
+// wires pass the antenna), so Bluetooth transmits at -12 dBm and stops
+// advertising while a USB host is reading the stream.
 //   T,<deg_C>                                     every 2 s: BME280 temperature
 //   H,<%RH>                                       every 2 s: BME280 relative humidity
 // ../demo/viewer/index.html reads M, C, T and H lines and ignores the rest.
@@ -44,6 +50,9 @@ constexpr uint32_t MUX_SETTLE_US = 20;
 constexpr uint8_t ADC_SAMPLES = 4;           // averaged per cell
 constexpr uint32_t STATUS_INTERVAL_MS = 1000;
 constexpr uint32_t ENV_INTERVAL_MS = 2000;   // BME280 lines
+// Bluetooth stops advertising while a USB host reads the frames, and starts again
+// this long after it stops (see blelink::allowAdvertising).
+constexpr uint32_t USB_IDLE_MS = 2000;
 
 constexpr uint8_t MUX_SELECT[] = {pins::MUX_S0, pins::MUX_S1, pins::MUX_S2, pins::MUX_S3};
 constexpr uint8_t NUM_MUX = sizeof(matrix::ADC_PINS);
@@ -59,6 +68,9 @@ uint16_t mvFromRaw[4096];  // eFuse calibration, precomputed (it costs ~4 us per
 char line[16 + ROWS * COLS * 5 + 1];
 
 uint32_t lastScanUs = 0, framesSent = 0, framesDropped = 0, lastStatusAt = 0, lastEnvAt = 0;
+uint32_t lastUsbFrameAt = 0;  // millis() of the last frame a USB host took
+char command[24];             // USB input line being collected
+uint8_t commandLen = 0;
 Bme280 bme;
 
 // Latch `row` (0-based) high and every other output low; row < 0 turns all off.
@@ -181,14 +193,34 @@ void sendStatus(uint32_t now) {
   const blelink::Stats ble = blelink::takeStats();
   n = snprintf(buf, sizeof(buf),
                "I,scan_ms=%.1f,fps=%.1f,dropped=%lu,sensor=%s@0x%02x,"
-               "ble=%s,ble_fps=%.1f,ble_dropped=%lu,ble_kBps=%.1f,mtu=%u\n",
+               "ble=%s,ble_fps=%.1f,ble_dropped=%lu,ble_kBps=%.1f,mtu=%u,ble_dbm=%d\n",
                lastScanUs / 1000.0f, framesSent / seconds, static_cast<unsigned long>(framesDropped),
-               bme.chip(), bme.address(), ble.active ? "on" : "adv", ble.frames / seconds,
-               static_cast<unsigned long>(ble.dropped), ble.bytes / seconds / 1000.0f, unsigned(ble.mtu));
+               bme.chip(), bme.address(), ble.active ? "on" : (ble.advertising ? "adv" : "off"),
+               ble.frames / seconds, static_cast<unsigned long>(ble.dropped), ble.bytes / seconds / 1000.0f,
+               unsigned(ble.mtu), int(ble.dbm));
   sendText(buf, n);
   framesSent = 0;
   framesDropped = 0;
   lastStatusAt = now;
+}
+
+// Commands on the USB port, one per line:
+//   P,<dBm>   Bluetooth transmit power (-24..+21, 3 dB steps); answers P,<applied dBm>
+void readCommands() {
+  while (Serial.available()) {
+    const char ch = char(Serial.read());
+    if (ch != '\n' && ch != '\r') {
+      if (commandLen < sizeof(command) - 1) command[commandLen++] = ch;
+      continue;
+    }
+    command[commandLen] = 0;
+    commandLen = 0;
+    if (command[0] == 'P' && command[1] == ',') {
+      char buf[16];
+      const int n = snprintf(buf, sizeof(buf), "P,%d\n", blelink::setTxPower(atoi(command + 2)));
+      sendText(buf, n);
+    }
+  }
 }
 
 // Temperature and humidity every ENV_INTERVAL_MS. A missing or unplugged sensor
@@ -258,7 +290,14 @@ void loop() {
   const uint32_t t0 = micros();
   scanMatrix();
   lastScanUs = micros() - t0;
-  if (sendFrame()) ++framesSent; else ++framesDropped;
+  if (sendFrame()) {
+    ++framesSent;
+    lastUsbFrameAt = millis();
+  } else {
+    ++framesDropped;
+  }
+  blelink::allowAdvertising(millis() - lastUsbFrameAt > USB_IDLE_MS);
+  readCommands();
   if (blelink::active()) blelink::sendFrame(&frame[0][0], ROWS, COLS, adcCeilingMv);
 
   const uint32_t now = millis();
