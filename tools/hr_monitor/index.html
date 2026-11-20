@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heart Rate Monitor</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f13;
+    --panel: #151820;
+    --line: #262b36;
+    --grid: #1c2029;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --live: #3ccf91;
+    --warn: #f2b84b;
+    --off: #5b6275;
+    --accent: #fca50a;
+    --hr: #ff7a59;
+    --beat: #4cc9f0;
+    --bad: #f25f5c;
+    --mark: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header, footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 12px 20px;
+    background: var(--panel);
+    border: 0 solid var(--line);
+  }
+  header { border-bottom-width: 1px; position: sticky; top: 0; z-index: 2; }
+  footer { border-top-width: 1px; color: var(--muted); font-size: 12px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .chip { font-family: var(--mono); font-size: 12px; color: var(--text); background: #1d212b; border: 1px solid var(--line);
+          border-radius: 999px; padding: 2px 10px; }
+  .chip:empty { display: none; }
+  .spacer { flex: 1; }
+  .status { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .status[data-state="live"] .dot { background: var(--live); box-shadow: 0 0 8px var(--live); }
+  .status[data-state="connecting"] .dot, .status[data-state="stale"] .dot, .status[data-state="lost"] .dot { background: var(--warn); }
+  .group { display: inline-flex; align-items: center; gap: 8px; }
+  button, select, input {
+    font: inherit; color: var(--text); background: #222734; border: 1px solid #323848; border-radius: 8px; padding: 6px 12px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: #2a3040; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 600; min-width: 76px; }
+  button.primary:hover:not(:disabled) { background: #ffb733; }
+  button.primary.stop { background: var(--bad); border-color: var(--bad); color: #1d0606; }
+  button.primary.stop:hover { background: #ff7774; }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  input[type="text"] { width: 170px; }
+  select { padding: 6px 8px; }
+  label.small { color: var(--muted); font-size: 13px; }
+  .hint { width: 100%; margin: 0; color: var(--warn); font-size: 13px; }
+  .hint:empty { display: none; }
+
+  main { flex: 1; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1400px; width: 100%; margin: 0 auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 12px; min-width: 0; }
+  .tile .k { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .tile .v { font-family: var(--mono); font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; white-space: nowrap; }
+  .tile .v small { font-size: 13px; color: var(--muted); margin-left: 4px; }
+  .tile .s { color: var(--muted); font-size: 12px; font-family: var(--mono); min-height: 1.45em; }
+  .tile.big .v { font-size: 44px; color: var(--hr); }
+  .beatdot { width: 9px; height: 9px; border-radius: 50%; background: var(--hr); opacity: 0.25; transition: opacity 400ms ease-out; }
+  .beatdot.on { opacity: 1; transition: none; }
+  .tag-bad { color: var(--bad); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 8px; min-width: 0; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .card h2 .note { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .legend { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .sw.dot { width: 7px; height: 7px; border-radius: 50%; }
+  .sw.ring { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--bad); background: none; }
+  canvas { display: block; width: 100%; }
+  #hrChart { height: 230px; }
+  #rrChart { height: 200px; }
+  #dtChart { height: 110px; }
+
+  .lower { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(320px, 2fr); gap: 12px; }
+  @media (max-width: 900px) { .lower { grid-template-columns: 1fr; } }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+  .list { font-family: var(--mono); font-size: 12px; margin: 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+  .list li { padding: 2px 0; border-bottom: 1px solid var(--grid); }
+  .list .t { color: var(--muted); margin-right: 8px; }
+  .empty { color: var(--muted); font-size: 12px; }
+  pre.raw { font-family: var(--mono); font-size: 12px; margin: 0; max-height: 220px; overflow: auto; color: var(--text); white-space: pre; }
+  pre.raw .m { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Heart rate monitor</h1>
+  <span class="chip" id="devName"></span>
+  <span class="status" id="status" data-state="idle"><span class="dot"></span><span id="statusText">Not connected</span></span>
+  <span class="spacer"></span>
+  <span class="group">
+    <button class="primary" id="startStop">Start</button>
+    <button id="changeDev" hidden title="Pick a different strap next time you press Start">Change strap</button>
+  </span>
+  <span class="group">
+    <input type="text" id="markNote" placeholder="Marker note (optional)" maxlength="60">
+    <button id="markBtn" disabled title="Add a timestamped marker (M)">Mark</button>
+  </span>
+  <span class="group">
+    <label class="small" for="win">Window</label>
+    <select id="win">
+      <option value="60">1 min</option>
+      <option value="120" selected>2 min</option>
+      <option value="300">5 min</option>
+      <option value="900">15 min</option>
+      <option value="3600">1 h</option>
+      <option value="0">All</option>
+    </select>
+  </span>
+  <span class="group">
+    <button id="saveBtn" disabled>Save CSV</button>
+    <button id="clearBtn" disabled>Clear</button>
+  </span>
+  <p class="hint" id="hint"></p>
+</header>
+
+<main>
+  <section class="tiles">
+    <div class="tile big"><div class="k"><span class="beatdot" id="beatDot"></span>Heart rate</div><div class="v" id="vHr">--<small>bpm</small></div><div class="s" id="sHr">&nbsp;</div></div>
+    <div class="tile"><div class="k">Last beat interval</div><div class="v" id="vRr">--<small>ms</small></div><div class="s" id="sRr">&nbsp;</div></div>
+    <div class="tile"><div class="k">Beat coverage, last 60 s</div><div class="v" id="vCov">--<small>%</small></div><div class="s" id="sCov">&nbsp;</div></div>
+    <div class="tile"><div class="k">RMSSD, last 60 s</div><div class="v" id="vHrv">--<small>ms</small></div><div class="s" id="sHrv">&nbsp;</div></div>
+    <div class="tile"><div class="k">Updates</div><div class="v" id="vRate">--<small>/s</small></div><div class="s" id="sRate">&nbsp;</div></div>
+    <div class="tile"><div class="k">Battery</div><div class="v" id="vBat">--<small>%</small></div><div class="s" id="sBat">&nbsp;</div></div>
+    <div class="tile"><div class="k">Session</div><div class="v" id="vSess">0:00</div><div class="s" id="sSess">&nbsp;</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Heart rate
+      <span class="legend">
+        <span><i class="sw" style="background:var(--hr)"></i>strap HR (1/s, smoothed)</span>
+        <span><i class="sw dot" style="background:var(--beat)"></i>60000 / beat interval</span>
+        <span><i class="sw ring"></i>rejected beat</span>
+        <span><i class="sw" style="background:var(--mark)"></i>marker</span>
+      </span>
+    </h2>
+    <canvas id="hrChart"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Beat-to-beat intervals
+      <span class="legend">
+        <span><i class="sw dot" style="background:var(--beat)"></i>interval (ms)</span>
+        <span><i class="sw ring"></i>rejected</span>
+        <span><i class="sw" style="background:var(--live)"></i>time covered by beats</span>
+      </span>
+      <span class="note">Beat times are estimated from arrival time.</span>
+    </h2>
+    <canvas id="rrChart"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Time between updates <span class="note">ms; the strap aims for 1000</span></h2>
+    <canvas id="dtChart"></canvas>
+  </section>
+
+  <section class="lower">
+    <div class="card">
+      <h2>Strap</h2>
+      <dl id="info"><dt>Name</dt><dd>--</dd></dl>
+    </div>
+    <div class="card">
+      <h2>Markers</h2>
+      <ul class="list" id="marks"></ul>
+      <p class="empty" id="marksEmpty">None yet. Type a note and press Mark, or press M.</p>
+    </div>
+    <div class="card">
+      <h2>Raw updates <span class="note">newest first; Heart Rate Measurement bytes</span></h2>
+      <pre class="raw" id="raw"></pre>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Reads the standard Bluetooth Heart Rate service, so any chest strap or watch that broadcasts heart rate works too.
+  WHOOP sends one smoothed heart rate per second, and beat intervals only while its optical signal is clean. It doesn't broadcast respiration.
+  Rejected beats: outside 300–2000 ms, or more than 30% away from the strap's own heart rate.
+</footer>
+
+<script>
+'use strict';
+// ---- setup -------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const els = Object.fromEntries([
+  'devName', 'status', 'statusText', 'startStop', 'changeDev', 'markNote', 'markBtn', 'win', 'saveBtn', 'clearBtn', 'hint',
+  'beatDot', 'vHr', 'sHr', 'vRr', 'sRr', 'vCov', 'sCov', 'vHrv', 'sHrv', 'vRate', 'sRate', 'vBat', 'sBat', 'vSess', 'sSess',
+  'hrChart', 'rrChart', 'dtChart', 'info', 'marks', 'marksEmpty', 'raw',
+].map((id) => [id, $(id)]));
+
+const params = new URLSearchParams(location.search);
+const SIM = params.has('sim');            // ?sim: fake strap, for trying the page without one
+const WANT_NAME = params.get('name');      // ?name=WHOOP%205C00690752: only offer that device in the picker
+const RETRY_MS = 2000;                     // reconnect interval after a dropped link
+const STALE_MS = 3000;                     // no update for this long while connected = "stale"
+const GAP_S = 2.5;                         // break the HR line across gaps longer than this
+const OPTIONAL_SERVICES = ['heart_rate', 'battery_service', 'device_information'];
+const DIS_FIELDS = [
+  ['Manufacturer', 'manufacturer_name_string'],
+  ['Model', 'model_number_string'],
+  ['Firmware', 'firmware_revision_string'],
+  ['Hardware', 'hardware_revision_string'],
+  ['Software', 'software_revision_string'],
+];
+const css = getComputedStyle(document.documentElement);
+const COL = Object.fromEntries(['grid', 'line', 'muted', 'text', 'hr', 'beat', 'bad', 'live', 'warn', 'off', 'mark']
+  .map((k) => [k, css.getPropertyValue(`--${k}`).trim()]));
+const MONO = css.getPropertyValue('--mono').trim();
+
+const S = {
+  device: null, hrm: null, battChar: null, battPoll: null,
+  wanted: false, mode: 'idle', retry: null, sim: null,
+  t0: null,          // performance.now() at session start; times below are seconds since then
+  endT: 0,           // session time when last stopped
+  samples: [],       // {t, unix, hr, rr: [ms], bad: [bool], flags, contact, energy, hex, dt}
+  beats: [],         // {t, rr, bad}: one per beat interval
+  marks: [],         // {t, unix, note}
+  events: [],        // {t, unix, what, value}: link changes, battery readings
+  segs: [],          // {a, b}: connected periods (b null while connected)
+  info: {}, battery: null, batteryAt: null,
+  lastAt: 0,         // performance.now() of the last update
+  saved: true,
+};
+
+const now = () => (S.t0 == null ? 0 : (performance.now() - S.t0) / 1000);
+const unixOf = (p) => performance.timeOrigin + p;
+
+// ---- Heart Rate Measurement (0x2A37) -----------------------------------------
+function parseHRM(dv) {
+  const flags = dv.getUint8(0);
+  let i = 1;
+  const hr = flags & 0x01 ? dv.getUint16(i, true) : dv.getUint8(i);
+  i += flags & 0x01 ? 2 : 1;
+  const contact = flags & 0x04 ? (flags & 0x02 ? 'yes' : 'no') : null;
+  let energy = null;
+  if (flags & 0x08) { energy = dv.getUint16(i, true); i += 2; }
+  const rr = [];
+  if (flags & 0x10) {
+    for (; i + 1 < dv.byteLength; i += 2) rr.push((dv.getUint16(i, true) * 1000) / 1024);
+  }
+  return { flags, hr, contact, energy, rr };
+}
+
+const isBad = (rr, hr) => rr < 300 || rr > 2000 || (hr > 0 && Math.abs(60000 / rr - hr) / hr > 0.3);
+
+function onHRM(e) {
+  const dv = e.target.value;
+  if (!S.wanted || !dv || dv.byteLength < 2) return;   // nothing is recorded after Stop
+  let p = e.timeStamp;
+  if (!(p > 0) || Math.abs(p - performance.now()) > 5000) p = performance.now();
+  const m = parseHRM(dv);
+  const t = (p - S.t0) / 1000;
+  const prev = S.samples[S.samples.length - 1];
+  const seg = S.segs[S.segs.length - 1];
+  const dt = prev && seg && seg.b == null && prev.t >= seg.a ? (t - prev.t) * 1000 : null;
+  // The last interval in a packet ends at (about) its arrival; earlier ones are counted back from it.
+  const beats = [];
+  let tb = t;
+  for (let k = m.rr.length - 1; k >= 0; k--) {
+    beats.unshift({ t: tb, rr: m.rr[k], bad: isBad(m.rr[k], m.hr) });
+    tb -= m.rr[k] / 1000;
+  }
+  const hex = Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), (b) => b.toString(16).padStart(2, '0')).join('');
+  S.samples.push({ t, unix: unixOf(p), hr: m.hr, rr: m.rr, bad: beats.map((b) => b.bad), flags: m.flags,
+                   contact: m.contact, energy: m.energy, hex, dt });
+  S.beats.push(...beats);
+  S.lastAt = p;
+  S.saved = false;
+  if (S.mode !== 'live') setMode('live');
+  els.beatDot.classList.add('on');
+  setTimeout(() => els.beatDot.classList.remove('on'), 120);
+  renderRaw();
+  updateTiles();
+  requestRender();
+  updateButtons();
+}
+
+// ---- link ------------------------------------------------------------------------
+async function start() {
+  setHint('');
+  if (SIM) {
+    beginSession();
+    S.wanted = true;
+    startSim();
+    return;
+  }
+  if (!('bluetooth' in navigator)) {
+    setHint('This browser has no Web Bluetooth. Use Chrome or Edge on desktop.');
+    return;
+  }
+  if (!S.device) {
+    let device;
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        filters: WANT_NAME ? [{ name: WANT_NAME }] : [{ namePrefix: 'WHOOP' }, { services: ['heart_rate'] }],
+        optionalServices: OPTIONAL_SERVICES,
+      });
+    } catch (e) {
+      if (e.name !== 'NotFoundError') setHint(`Bluetooth: ${e.message}`);
+      return;   // picker cancelled
+    }
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    S.device = device;
+    S.info = { Name: device.name || '(no name)' };
+    renderInfo();
+  }
+  beginSession();
+  S.wanted = true;
+  openLink();
+}
+
+function beginSession() {
+  if (S.t0 == null) S.t0 = performance.now();
+}
+
+async function openLink() {
+  clearTimeout(S.retry);
+  setMode('connecting');
+  try {
+    const server = await S.device.gatt.connect();
+    const svc = await server.getPrimaryService('heart_rate');
+    const hrm = await svc.getCharacteristic('heart_rate_measurement');
+    hrm.oncharacteristicvaluechanged = onHRM;   // assignment, so a reconnect never adds a second handler
+    openSeg();
+    await hrm.startNotifications();
+    if (!S.wanted) { S.device.gatt.disconnect(); return; }
+    S.hrm = hrm;
+    setMode('live');
+    S.lastAt = performance.now();
+    // GATT requests must not overlap, so read these one after another.
+    await readInfo(server);
+    await readBattery(server);
+  } catch (e) {
+    closeSeg('link lost');
+    if (!S.wanted) return;
+    setMode('lost');
+    setHint(e.name === 'NotFoundError'
+      ? 'This device has no Heart Rate service. On a WHOOP, turn on Broadcast Heart Rate in the app.'
+      : `Bluetooth: ${e.message}. Retrying…`);
+    S.retry = setTimeout(retry, RETRY_MS);
+  }
+}
+
+function retry() {
+  if (S.wanted && S.device && !S.device.gatt.connected) openLink();
+}
+
+function onDisconnected() {
+  closeSeg(S.wanted ? 'link lost' : 'stopped');
+  stopBatteryPoll();
+  if (!S.wanted) return;
+  setMode('lost');
+  clearTimeout(S.retry);
+  S.retry = setTimeout(retry, RETRY_MS);
+}
+
+async function stop() {
+  S.wanted = false;
+  clearTimeout(S.retry);
+  if (SIM) { stopSim(); closeSeg('stopped'); }
+  stopBatteryPoll();
+  if (S.device?.gatt.connected) {
+    try { await S.hrm?.stopNotifications(); } catch (e) { /* already gone */ }
+    closeSeg('stopped');
+    S.device.gatt.disconnect();
+  }
+  S.endT = now();
+  setMode('idle');
+  requestRender();
+}
+
+function openSeg() {
+  const t = now();
+  S.segs.push({ a: t, b: null });
+  S.events.push({ t, unix: unixOf(performance.now()), what: 'connected' });
+}
+
+function closeSeg(why) {
+  const seg = S.segs[S.segs.length - 1];
+  if (!seg || seg.b != null) return;
+  seg.b = now();
+  S.events.push({ t: seg.b, unix: unixOf(performance.now()), what: why });
+}
+
+async function readInfo(server) {
+  try {
+    const svc = await server.getPrimaryService('device_information');
+    for (const [label, uuid] of DIS_FIELDS) {
+      try {
+        const v = await (await svc.getCharacteristic(uuid)).readValue();
+        S.info[label] = new TextDecoder().decode(v).replace(/\0+$/, '').trim();
+      } catch (e) { /* not offered */ }
+    }
+  } catch (e) { /* no Device Information service */ }
+  renderInfo();
+}
+
+async function readBattery(server) {
+  const set = (dv) => {
+    S.battery = dv.getUint8(0);
+    S.batteryAt = new Date();
+    S.events.push({ t: now(), unix: Date.now(), what: 'battery', value: S.battery });
+    updateTiles();
+  };
+  try {
+    const ch = await (await server.getPrimaryService('battery_service')).getCharacteristic('battery_level');
+    S.battChar = ch;
+    set(await ch.readValue());
+    try {
+      ch.oncharacteristicvaluechanged = (e) => set(e.target.value);
+      await ch.startNotifications();
+    } catch (e) {
+      stopBatteryPoll();
+      S.battPoll = setInterval(async () => {
+        if (S.device?.gatt.connected) { try { set(await ch.readValue()); } catch (err) { /* busy; next time */ } }
+      }, 60000);
+    }
+  } catch (e) { /* no battery service */ }
+}
+
+function stopBatteryPoll() { clearInterval(S.battPoll); S.battPoll = null; }
+
+// ---- simulated strap (?sim) -------------------------------------------------------
+function startSim() {
+  S.info = { Name: 'SIM (no strap)', Manufacturer: 'simulated', Model: '--', Firmware: '--' };
+  renderInfo();
+  openSeg();
+  setMode('live');
+  S.battery = 77; S.batteryAt = new Date();
+  let hrS = 66;
+  const tick = () => {
+    const t = now();
+    hrS += (64 + 6 * Math.sin(t / 45) - hrS) * 0.25;                 // smoothed like the strap's
+    const hr = Math.round(hrS + (Math.random() - 0.5));
+    const rr = [];
+    if (Math.sin(t / 11) + Math.sin(t / 4.3) > -0.4) {                 // clean stretches come and go
+      const n = Math.random() < 0.15 ? 2 : 1;
+      for (let k = 0; k < n; k++) {
+        const ms = 60000 / hr + 45 * Math.sin((2 * Math.PI * (t - k)) / 4.6) + (Math.random() - 0.5) * 20;
+        rr.push(Math.round((ms * 1024) / 1000));
+      }
+      if (Math.random() < 0.04) rr.push(Math.round((330 * 1024) / 1000));   // an artefact
+    }
+    const buf = new DataView(new ArrayBuffer(2 + 2 * rr.length));
+    buf.setUint8(0, rr.length ? 0x10 : 0x00);
+    buf.setUint8(1, hr);
+    rr.forEach((v, k) => buf.setUint16(2 + 2 * k, v, true));
+    onHRM({ target: { value: buf }, timeStamp: performance.now() });
+    S.sim = setTimeout(tick, 1000 + (Math.random() - 0.5) * 60);
+  };
+  S.sim = setTimeout(tick, 300);
+}
+
+function stopSim() { clearTimeout(S.sim); S.sim = null; }
+
+// ---- UI state ----------------------------------------------------------------------
+const MODE_TEXT = { idle: 'Not connected', connecting: 'Connecting…', live: 'Live', lost: 'Link lost, retrying…' };
+
+function setMode(mode) {
+  S.mode = mode;
+  updateStatus();
+  updateButtons();
+}
+
+function updateStatus() {
+  let state = S.mode, text = MODE_TEXT[S.mode];
+  if (S.mode === 'live' && performance.now() - S.lastAt > STALE_MS) {
+    state = 'stale';
+    text = `No update for ${Math.round((performance.now() - S.lastAt) / 1000)} s`;
+  }
+  if (S.mode === 'idle' && S.samples.length) text = 'Stopped';
+  els.status.dataset.state = state;
+  els.statusText.textContent = text;
+  els.devName.textContent = SIM ? 'simulated' : S.device?.name || '';
+}
+
+function updateButtons() {
+  const running = S.wanted;
+  els.startStop.textContent = running ? 'Stop' : 'Start';
+  els.startStop.classList.toggle('stop', running);
+  els.changeDev.hidden = running || !S.device || SIM;
+  els.markBtn.disabled = S.t0 == null;
+  els.saveBtn.disabled = !S.samples.length && !S.marks.length;
+  els.clearBtn.disabled = running || S.t0 == null;
+}
+
+function setHint(text) { els.hint.textContent = text; }
+
+// ---- numbers ------------------------------------------------------------------------
+const fmtT = (s) => {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
+const setV = (el, value, unit) => { el.innerHTML = `${value}${unit ? `<small>${unit}</small>` : ''}`; };
+const adjacent = (a, b) => Math.abs(b.t - a.t - b.rr / 1000) < 0.25;
+
+function windowStats(tn) {
+  const from = tn - 60;
+  const first = S.samples.length ? S.samples[0].t : tn;
+  const span = Math.max(1, Math.min(60, tn - first));
+  const win = S.beats.filter((b) => b.t > from && b.t <= tn);
+  const clean = win.filter((b) => !b.bad);
+  const covered = clean.reduce((s, b) => s + b.rr / 1000, 0);
+  const d = [];
+  for (let i = 1; i < win.length; i++) {
+    const a = win[i - 1], b = win[i];
+    if (!a.bad && !b.bad && adjacent(a, b)) d.push(b.rr - a.rr);
+  }
+  const rmssd = d.length >= 10 ? Math.sqrt(d.reduce((s, x) => s + x * x, 0) / d.length) : null;
+  return { cov: Math.min(100, (100 * covered) / span), beats: win.length, rejected: win.length - clean.length, pairs: d.length, rmssd };
+}
+
+function updateTiles() {
+  const tn = S.wanted ? now() : S.endT;
+  const last = S.samples[S.samples.length - 1];
+  if (last) {
+    setV(els.vHr, last.hr, 'bpm');
+    const ago = S.wanted ? (performance.now() - S.lastAt) / 1000 : null;
+    const contact = last.contact ? `contact ${last.contact}` : 'contact not reported';
+    els.sHr.textContent = ago != null ? `${contact} · ${ago.toFixed(1)} s ago` : contact;
+  }
+  const lb = S.beats[S.beats.length - 1];
+  if (lb) {
+    setV(els.vRr, Math.round(lb.rr), 'ms');
+    els.sRr.innerHTML = `= ${(60000 / lb.rr).toFixed(0)} bpm${lb.bad ? ' <span class="tag-bad">rejected</span>' : ''} · ${fmtT(tn - lb.t)} ago`;
+  }
+  if (S.samples.length) {
+    const w = windowStats(tn);
+    setV(els.vCov, w.cov.toFixed(0), '%');
+    els.sCov.textContent = `${w.beats} beats, ${w.rejected} rejected`;
+    if (w.rmssd != null) { setV(els.vHrv, w.rmssd.toFixed(0), 'ms'); els.sHrv.textContent = `from ${w.pairs} beat pairs`; }
+    else { setV(els.vHrv, '--', 'ms'); els.sHrv.textContent = `needs 10 beat pairs (has ${w.pairs})`; }
+    const recent = S.samples.filter((s) => s.t > tn - 10);
+    const segA = S.segs.length ? S.segs[S.segs.length - 1].a : 0;
+    const span = Math.min(10, Math.max(1, tn - Math.max(segA, tn - 10)));
+    setV(els.vRate, S.wanted ? (recent.length / span).toFixed(2) : '--', '/s');
+    els.sRate.textContent = last?.dt != null ? `last gap ${Math.round(last.dt)} ms` : '';
+  }
+  if (S.battery != null) {
+    setV(els.vBat, S.battery, '%');
+    els.sBat.textContent = `read ${S.batteryAt.toLocaleTimeString()}`;
+  }
+  els.vSess.textContent = fmtT(tn);
+  els.sSess.textContent = `${S.samples.length} updates · ${S.beats.length} beats · ${S.marks.length} marks`;
+}
+
+// ---- charts -------------------------------------------------------------------------
+function canvas2d(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function niceStep(span, n) {
+  const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+
+function niceTimeStep(span) {
+  for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]) if (span / s <= 8) return s;
+  return 14400;
+}
+
+function offBands(x0, x1) {
+  // Stretches of the session with no link (stopped, or reconnecting).
+  const out = [];
+  let from = 0;
+  for (const s of S.segs) {
+    if (s.a > from + 0.5) out.push([from, s.a]);
+    from = s.b ?? Infinity;
+  }
+  if (from < x1) out.push([from, x1]);
+  return out.map(([a, b]) => [Math.max(a, x0), Math.min(b, x1)]).filter(([a, b]) => b > a);
+}
+
+function dot(ctx, x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); }
+function ring(ctx, x, y, r, color) { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke(); }
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function plot(cv, x0, x1, y0, y1, fmtY, draw, opt = {}) {
+  const { ctx, w, h } = canvas2d(cv);
+  const L = 46, R = 22, T = 8, B = 20;   // R leaves room for the last time label
+  const pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B);
+  const X = (x) => L + ((x - x0) / (x1 - x0)) * pw;
+  const Y = (y) => T + (1 - (y - y0) / (y1 - y0)) * ph;
+  ctx.font = `11px ${MONO}`;
+  ctx.lineWidth = 1;
+  for (const [a, b] of offBands(x0, x1)) {
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fillRect(X(a), T, X(b) - X(a), ph);
+  }
+  const ys = niceStep(y1 - y0, opt.yTicks || 4);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let y = Math.ceil(y0 / ys) * ys; y <= y1 + ys * 1e-6; y += ys) {
+    const py = Math.round(Y(y)) + 0.5;
+    ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
+    ctx.fillStyle = COL.muted; ctx.fillText(fmtY(y), L - 6, py);
+  }
+  const xs = niceTimeStep(x1 - x0);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let x = Math.ceil(x0 / xs) * xs; x <= x1 + 1e-6; x += xs) {
+    const px = Math.round(X(x)) + 0.5;
+    ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.stroke();
+    ctx.fillStyle = COL.muted; ctx.fillText(fmtT(x), px, T + ph + 5);
+  }
+  ctx.strokeStyle = COL.line; ctx.strokeRect(L + 0.5, T + 0.5, pw - 1, ph - 1);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+  draw(ctx, X, Y, { T, ph });
+  ctx.setLineDash([4, 4]); ctx.strokeStyle = COL.mark; ctx.lineWidth = 1;
+  for (const m of S.marks) {
+    if (m.t < x0 || m.t > x1) continue;
+    const px = Math.round(X(m.t)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.stroke();
+    if (opt.markLabels) { ctx.fillStyle = COL.mark; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(m.note, px + 4, T + 3); }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function range(vals, pad, minSpan, fallback) {
+  if (!vals.length) return fallback;
+  let lo = Math.min(...vals) - pad, hi = Math.max(...vals) + pad;
+  if (hi - lo < minSpan) { const c = (hi + lo) / 2; lo = c - minSpan / 2; hi = c + minSpan / 2; }
+  return [lo, hi];
+}
+
+function render() {
+  const tn = S.wanted ? now() : S.endT;
+  const win = Number(els.win.value);
+  let x0, x1;
+  if (!win) { x0 = 0; x1 = Math.max(tn, 30); }
+  else if (tn < win) { x0 = 0; x1 = win; }
+  else { x0 = tn - win; x1 = tn; }
+  const vis = S.samples.filter((s) => s.t >= x0 - GAP_S && s.t <= x1 + 1);
+  const vb = S.beats.filter((b) => b.t >= x0 - 2 && b.t <= x1 + 1);
+  const clean = vb.filter((b) => !b.bad);
+
+  // heart rate
+  const [hLo, hHi] = range(vis.map((s) => s.hr).concat(clean.map((b) => 60000 / b.rr)), 4, 20, [50, 90]);
+  plot(els.hrChart, x0, x1, hLo, hHi, (v) => v.toFixed(0), (ctx, X, Y) => {
+    for (const b of vb) {
+      const v = 60000 / b.rr;
+      if (b.bad) ring(ctx, X(b.t), Y(clamp(v, hLo, hHi)), 3, COL.bad);
+      else dot(ctx, X(b.t), Y(v), 2.2, COL.beat);
+    }
+    ctx.strokeStyle = COL.hr; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    let prev = null;
+    for (const s of vis) {
+      if (!prev || s.t - prev.t > GAP_S) ctx.moveTo(X(s.t), Y(s.hr)); else ctx.lineTo(X(s.t), Y(s.hr));
+      prev = s;
+    }
+    ctx.stroke();
+    if (prev) dot(ctx, X(prev.t), Y(prev.hr), 3.5, COL.hr);
+  }, { markLabels: true });
+
+  // beat intervals
+  const [rLo, rHi] = range(clean.map((b) => b.rr), 50, 250, [600, 1200]);
+  plot(els.rrChart, x0, x1, rLo, rHi, (v) => v.toFixed(0), (ctx, X, Y, { T, ph }) => {
+    const yb = T + ph - 6;
+    for (const b of vb) {
+      const a = X(b.t - b.rr / 1000), e = X(b.t);
+      ctx.fillStyle = b.bad ? COL.bad : COL.live;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(a, yb, Math.max(1, e - a - 0.5), 4);
+    }
+    ctx.globalAlpha = 0.45; ctx.strokeStyle = COL.beat; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < vb.length; i++) {
+      const a = vb[i - 1], b = vb[i];
+      if (!a.bad && !b.bad && adjacent(a, b)) { ctx.moveTo(X(a.t), Y(a.rr)); ctx.lineTo(X(b.t), Y(b.rr)); }
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (const b of vb) {
+      if (b.bad) ring(ctx, X(b.t), Y(clamp(b.rr, rLo, rHi)), 3, COL.bad);
+      else dot(ctx, X(b.t), Y(b.rr), 2.6, COL.beat);
+    }
+  });
+
+  // update timing
+  plot(els.dtChart, x0, x1, 0, 2000, (v) => v.toFixed(0), (ctx, X, Y) => {
+    ctx.setLineDash([3, 3]); ctx.strokeStyle = COL.off; ctx.lineWidth = 1;
+    const py = Math.round(Y(1000)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(ctx.canvas.width, py); ctx.stroke();
+    ctx.setLineDash([]);
+    for (const s of vis) {
+      if (s.dt == null) continue;
+      dot(ctx, X(s.t), Y(Math.min(2000, s.dt)), 2, s.dt > 1500 || s.dt < 500 ? COL.warn : COL.muted);
+    }
+  }, { yTicks: 2 });
+}
+
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+// ---- lists ---------------------------------------------------------------------------
+function renderInfo() {
+  const rows = Object.entries(S.info);
+  els.info.innerHTML = '';
+  for (const [k, v] of rows.length ? rows : [['Name', '--']]) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    els.info.append(dt, dd);
+  }
+}
+
+function renderRaw() {
+  const lines = S.samples.slice(-40).reverse().map((s) => {
+    const rr = s.rr.length ? s.rr.map((v, k) => `${Math.round(v)}${s.bad[k] ? '!' : ''}`).join(',') : '-';
+    const gap = s.dt != null ? `+${String(Math.round(s.dt)).padStart(4)}` : '     ';
+    return `<span class="m">${fmtT(s.t).padStart(6)} ${gap}</span>  0x${s.flags.toString(16).padStart(2, '0')}  ` +
+           `HR ${String(s.hr).padStart(3)}  RR ${rr.padEnd(12)} <span class="m">${s.hex}</span>`;
+  });
+  els.raw.innerHTML = lines.join('\n');
+}
+
+function renderMarks() {
+  els.marks.innerHTML = '';
+  for (const m of [...S.marks].reverse()) {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.className = 't'; t.textContent = fmtT(m.t);
+    li.append(t, document.createTextNode(m.note));
+    els.marks.append(li);
+  }
+  els.marksEmpty.hidden = S.marks.length > 0;
+}
+
+function addMark() {
+  if (S.t0 == null) return;
+  const note = els.markNote.value.trim() || `mark ${S.marks.length + 1}`;
+  S.marks.push({ t: S.wanted ? now() : S.endT, unix: Date.now(), note });
+  S.saved = false;
+  els.markNote.value = '';
+  renderMarks();
+  updateTiles();
+  updateButtons();
+  requestRender();
+}
+
+// ---- CSV -----------------------------------------------------------------------------
+function toCsv() {
+  const q = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const head = [
+    `# heart rate monitor export`,
+    `# session_start_utc,${new Date(performance.timeOrigin + S.t0).toISOString()}`,
+    ...Object.entries(S.info).map(([k, v]) => `# ${k.toLowerCase()},${q(v)}`),
+    `# rr_ms: beat intervals in this update (1/1024 s converted to ms); rr_rejected: 1 = outside 300-2000 ms or >30% from hr_bpm`,
+    `# t_s: seconds since session start, at arrival on this computer`,
+    'unix_ms,t_s,type,hr_bpm,rr_ms,rr_rejected,flags,contact,value,note,raw_hex',
+  ];
+  const rows = [];
+  for (const s of S.samples) {
+    rows.push([s.unix.toFixed(1), s.t.toFixed(3), 'hr', s.hr, s.rr.map((v) => v.toFixed(1)).join(';'),
+               s.bad.map((b) => (b ? 1 : 0)).join(';'), `0x${s.flags.toString(16).padStart(2, '0')}`, s.contact ?? '', s.energy ?? '', '', s.hex]);
+  }
+  for (const m of S.marks) rows.push([m.unix.toFixed(1), m.t.toFixed(3), 'mark', '', '', '', '', '', '', q(m.note), '']);
+  for (const e of S.events) rows.push([e.unix.toFixed(1), e.t.toFixed(3), e.what === 'battery' ? 'battery' : 'link', '', '', '', '', '', e.value ?? '', e.what === 'battery' ? '' : e.what, '']);
+  rows.sort((a, b) => Number(a[1]) - Number(b[1]));
+  return head.concat(rows.map((r) => r.join(','))).join('\n') + '\n';
+}
+
+function saveCsv() {
+  const d = new Date(performance.timeOrigin + S.t0);
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-` +
+                `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+  const who = (SIM ? 'sim' : S.device?.name || 'hr').replace(/[^\w-]+/g, '_');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toCsv()], { type: 'text/csv' }));
+  a.download = `hr_${who}_${stamp}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  S.saved = true;
+}
+
+let clearArmed = null;
+function clearSession() {
+  if (!clearArmed) {
+    els.clearBtn.textContent = S.saved ? 'Click to confirm' : 'Unsaved! Click again';
+    els.clearBtn.classList.add('danger');
+    clearArmed = setTimeout(disarmClear, 3000);
+    return;
+  }
+  disarmClear();
+  Object.assign(S, { t0: null, endT: 0, samples: [], beats: [], marks: [], events: [], segs: [], saved: true });
+  for (const [v, s, unit] of [['vHr', 'sHr', 'bpm'], ['vRr', 'sRr', 'ms'], ['vCov', 'sCov', '%'], ['vHrv', 'sHrv', 'ms'], ['vRate', 'sRate', '/s']]) {
+    setV(els[v], '--', unit);
+    els[s].innerHTML = '&nbsp;';
+  }
+  els.raw.textContent = '';
+  renderMarks();
+  updateTiles();
+  updateStatus();
+  updateButtons();
+  requestRender();
+}
+function disarmClear() {
+  clearTimeout(clearArmed); clearArmed = null;
+  els.clearBtn.textContent = 'Clear';
+  els.clearBtn.classList.remove('danger');
+}
+
+// ---- wiring --------------------------------------------------------------------------
+els.startStop.addEventListener('click', () => (S.wanted ? stop() : start()));
+els.changeDev.addEventListener('click', () => {
+  if (S.device?.gatt.connected) S.device.gatt.disconnect();
+  S.device = null;
+  S.info = {};
+  renderInfo();
+  updateStatus();
+  updateButtons();
+});
+els.markBtn.addEventListener('click', addMark);
+els.markNote.addEventListener('keydown', (e) => { if (e.key === 'Enter') addMark(); });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey && document.activeElement !== els.markNote) addMark();
+});
+els.win.addEventListener('change', requestRender);
+els.saveBtn.addEventListener('click', saveCsv);
+els.clearBtn.addEventListener('click', clearSession);
+window.addEventListener('beforeunload', (e) => {
+  if (!SIM && !S.saved && S.samples.length) { e.preventDefault(); e.returnValue = ''; }
+});
+new ResizeObserver(requestRender).observe(document.querySelector('main'));
+setInterval(() => {
+  if (!S.wanted) return;
+  updateStatus();
+  updateTiles();
+  requestRender();
+}, 250);
+
+if (!SIM && !('bluetooth' in navigator)) {
+  els.startStop.disabled = true;
+  setHint('This browser has no Web Bluetooth. Open this page in Chrome or Edge on desktop.');
+}
+renderInfo();
+renderMarks();
+updateStatus();
+updateButtons();
+requestRender();
+</script>
+</body>
+</html>
