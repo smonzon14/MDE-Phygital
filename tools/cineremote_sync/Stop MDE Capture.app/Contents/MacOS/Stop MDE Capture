@@ -1,0 +1,10 @@
+#!/bin/bash
+ROOT="/Users/you/MDE/phygital/MDE-Phygital-main/tools/cineremote_sync"
+CINE_ROOT="$ROOT/cineremote_onebutton_source"
+for f in "$ROOT/.mde_capture_cine.pid" "$ROOT/.mde_capture_server.pid"; do
+ if [ -f "$f" ]; then PID=$(cat "$f" 2>/dev/null); if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then kill "$PID" 2>/dev/null; fi; rm -f "$f"; fi
+done
+/usr/bin/pkill -f "$CINE_ROOT/cineremote.py" >/dev/null 2>&1 || true
+/usr/bin/pkill -f 'CineRemote.app/Contents/MacOS' >/dev/null 2>&1 || true
+if /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN >/dev/null 2>&1; then /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN | /usr/bin/xargs kill >/dev/null 2>&1 || true; fi
+/usr/bin/osascript -e 'display notification "MDE Capture stopped" with title "MDE Capture"' >/dev/null 2>&1

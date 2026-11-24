@@ -19,3 +19,17 @@ compile_commands.json
 
 # clangd index caches
 .cache/
+
+# MDE capture local runtime / private experiment data
+tools/cineremote_sync/.venv/
+tools/cineremote_sync/venv/
+tools/cineremote_sync/cineremote_onebutton_source/
+tools/cineremote_sync/sessions/
+tools/cineremote_sync/logs/
+tools/cineremote_sync/*.pid
+tools/cineremote_sync/.mde_capture_*.pid
+**/__pycache__/
+*.pyc
+*.mov
+*.mp4
+*.m4v

@@ -1,0 +1,1130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pressure Matrix Viewer</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f13;
+    --panel: #151820;
+    --line: #262b36;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --cell-empty: #1b1f28;
+    --live: #3ccf91;
+    --warn: #f2b84b;
+    --off: #5b6275;
+    --sim: #a78bfa;
+    --accent: #fca50a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header, footer {
+    display: flex;
+    align-items: center;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    background: var(--panel);
+    border-color: var(--line);
+    border-style: solid;
+    border-width: 0;
+  }
+  header { border-bottom-width: 1px; }
+  footer { border-top-width: 1px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
+  h1 .dims { color: var(--muted); font-weight: 400; margin-left: 6px; font-family: var(--mono); font-size: 13px; }
+  .spacer { flex: 1; }
+
+  .status { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .status[data-state="live"] .dot { background: var(--live); box-shadow: 0 0 8px var(--live); }
+  .status[data-state="sim"] .dot { background: var(--sim); box-shadow: 0 0 8px var(--sim); }
+  .status[data-state="waiting"] .dot,
+  .status[data-state="stale"] .dot,
+  .status[data-state="lost"] .dot,
+  .status[data-state="connecting"] .dot { background: var(--warn); }
+  .status .fps { font-family: var(--mono); color: var(--text); }
+  .env { font-family: var(--mono); font-size: 13px; color: var(--text); }
+  .env[hidden] { display: none; }
+
+  button {
+    font: inherit;
+    color: var(--text);
+    background: #222734;
+    border: 1px solid #323848;
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #2a3040; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #ffb733; }
+
+  .hint {
+    width: 100%;
+    margin: 0;
+    color: var(--warn);
+    font-size: 13px;
+  }
+  .hint:empty { display: none; }
+
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 28px 16px;
+  }
+
+  .matrix {
+    --cell: 96px;
+    display: grid;
+    gap: var(--gap, 10px);
+    grid-template-columns: auto repeat(var(--cols, 6), var(--cell));
+    grid-template-rows: auto;          /* column labels */
+    grid-auto-rows: var(--cell);       /* matrix rows */
+    align-items: center;
+  }
+  .matrix .corner { grid-row: 1; }
+  .matrix .col-label, .matrix .row-label {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+  .matrix .col-label { align-self: end; padding-bottom: 2px; }
+  .matrix.compact .col-label { font-size: 9px; letter-spacing: -0.04em; }
+  .matrix .row-label { padding-right: 6px; text-align: right; }
+
+  .cell {
+    width: var(--cell);
+    height: var(--cell);
+    border-radius: calc(var(--cell) * 0.12);
+    background: var(--cell-empty);
+    outline: 1px solid var(--line);
+    outline-offset: -1px;
+    display: grid;
+    place-items: center;
+    font-family: var(--mono);
+    font-size: clamp(10px, calc(var(--cell) * 0.17), 16px);
+    color: rgba(230, 232, 238, 0.85);
+    font-variant-numeric: tabular-nums;
+    transition: box-shadow 60ms linear;
+  }
+  .cell.hot { color: #14161c; outline-color: transparent; }
+  .cell.sat { outline: 2px dashed var(--warn); outline-offset: -2px; }
+  .matrix.no-values .cell span { visibility: hidden; }
+
+  .legend { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .legend .bar { width: min(320px, 60vw); height: 10px; border-radius: 5px; outline: 1px solid var(--line); }
+
+  .readout { font-family: var(--mono); font-size: 13px; color: var(--muted); min-height: 1.45em; text-align: center; }
+  .readout b { color: var(--text); font-weight: 500; }
+  .readout .warn { color: var(--warn); }
+
+  .control { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+  .control input[type="range"] { width: 180px; accent-color: var(--accent); }
+  .control output { font-family: var(--mono); color: var(--text); min-width: 7ch; }
+  .control input[type="checkbox"] { accent-color: var(--accent); }
+  .control.mode { color: var(--text); font-weight: 600; }
+
+  .params { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; }
+  .params[hidden] { display: none; }
+  .params .control { gap: 6px; }
+  .params input[type="number"], #floor {
+    width: 6.5ch;
+    font: 13px var(--mono);
+    color: var(--text);
+    background: #0f1218;
+    border: 1px solid #323848;
+    border-radius: 6px;
+    padding: 4px 6px;
+  }
+  .params .note { color: var(--muted); }
+
+  @media (max-width: 560px) {
+    header, footer { padding: 12px 16px; }
+    .control input[type="range"] { width: 120px; }
+  }
+
+  /* Session controls: additional styling only; original matrix and controls retained. */
+  .session-strip { display:flex;align-items:center;flex-wrap:wrap;gap:9px 12px;
+    padding:10px 20px;background:#191d27;border-bottom:1px solid var(--line); }
+  .session-strip .session-title {font-weight:600; margin-right:2px;}
+  .session-strip .record-dot {height:9px;width:9px;border-radius:50%;background:#777d8a;display:inline-block;}
+  .session-strip.recording .record-dot {background:#e65c5c;box-shadow:0 0 0 4px rgba(230,92,92,.18);}
+  .session-strip #session-status {font:12px var(--mono);color:var(--muted);}
+  .session-strip .note {width:100%;color:var(--muted);font-size:12px;line-height:1.4;}
+  .session-strip .session-error {color:#f2b84b;}
+  body.bridge #connect, body.bridge #connect-ble {display:none;}
+  body:not(.bridge) .session-strip {display:none;}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pressure matrix<span class="dims" id="dims"></span></h1>
+  <span class="status" id="status" data-state="idle"><span class="dot"></span><span id="status-text">Not connected</span><span class="fps" id="fps"></span></span>
+  <span class="env" id="env" title="Room temperature and humidity from the board's BME280" hidden></span>
+  <span class="spacer"></span>
+  <button class="primary" id="connect" title="Web Serial: the board's native USB port">Connect USB</button>
+  <button id="connect-ble" title="Web Bluetooth: firmware that advertises as BedMat-XXXX (mat18x64)">Connect Bluetooth</button>
+  <p class="hint" id="hint"></p>
+</header>
+
+<section class="session-strip" id="session-strip" aria-label="Pressure and two-camera recording">
+  <span class="record-dot" aria-hidden="true"></span><span class="session-title">Session recording</span>
+  <button id="session-start" class="primary">Manual fallback: Start pressure</button>
+  <button id="session-mark" disabled>Mark event</button>
+  <button id="session-stop" disabled>Stop pressure session</button>
+  <span id="session-status" role="status">Connecting to ESP32…</span>
+  <span class="note"><strong>MDE one-button mode:</strong> In the patched CineRemote launched by MDE Capture, <strong>Record all</strong> starts both iPhones <em>and</em> the pressure session; <strong>Stop all</strong> stops all three streams. The web Start/Stop buttons are manual fallback only. Live pressure grid: <strong>18 rows × 64 columns (1,152 cells)</strong>. Videos remain on the iPhones. Mark visible physical contact at start and end for alignment. Original <strong>Decouple</strong>, <strong>Tare</strong> and noise-floor controls remain available.</span>
+</section>
+
+
+<main>
+  <div class="matrix" id="matrix" aria-label="Pressure matrix"></div>
+  <div class="legend"><span id="legend-min">0 mV</span><span class="bar" id="legend-bar"></span><span id="legend-max">3100 mV</span></div>
+  <div class="readout" id="readout"></div>
+</main>
+
+<footer>
+  <label class="control mode" title="Solve the resistor network to show each cell's own resistance instead of its column voltage"><input type="checkbox" id="decouple"> Decouple</label>
+  <label class="control">Full scale
+    <input type="range" id="fullscale">
+    <output id="fullscale-out"></output>
+  </label>
+  <label class="control" title="Readings below this count as not pressed, so at-rest noise doesn't show as a peak. Applies in Decouple mode too.">Noise floor <input type="number" id="floor" min="0" max="1000" step="5"> mV <output id="floor-eq"></output></label>
+  <button id="tare" title="Subtract the current readings from every future frame">Tare</button>
+  <button id="clear-tare" disabled>Clear tare</button>
+  <label class="control"><input type="checkbox" id="show-values" checked> Show values</label>
+  <div class="params" id="params" hidden>
+    <label class="control">Row drive <input type="number" id="p-vdd" min="1" max="5.5" step="0.01"> V</label>
+    <label class="control">Pulldown <input type="number" id="p-rpd" min="0.1" max="1000" step="0.1"> kΩ</label>
+    <label class="control">Row resistor <input type="number" id="p-rs" min="0" max="10000" step="1"> Ω</label>
+    <span class="note" id="params-note"></span>
+  </div>
+</footer>
+
+<script>
+'use strict';
+
+// ---- Frame formats (one line per frame, row-major) -------------------------
+//   M,<rows>,<cols>,<sat_mV>,<r0c0>,...   column voltages in mV (current firmware)
+//   F,<rows>,<cols>,<r0c0>,...            12-bit ADC counts (older firmware)
+//   C,<row_V>,<pulldown_ohms>,<row_ohms>  the board's circuit values, for Decouple
+//   T,<deg_C>                             room temperature (BME280), shown in the header
+//   H,<%RH>                               relative humidity (BME280), shown in the header
+// sat_mV is what a saturated ADC reading converts to. Any other line is ignored.
+//
+// Bluetooth LE (mat18x64 firmware, see its include/ble_link.h) carries the same
+// lines, plus frames in a compact binary form. Notifications are chunks
+// [seq][index mod 128 | 0x80 on the last][payload]; a whole message is 'L' + one text line
+// or 'Z' rows cols satLo satHi + cells (0x00-0x7F: run of 1-128 zeros; 0x80|hi lo:
+// one cell in mV).
+
+const ESPRESSIF_USB_VID = 0x303a;   // native USB on every ESP32-S3
+const BLE_SERVICE = '368f51f3-f23b-4a9c-988e-73f4248b1334';
+const BLE_STREAM = '7026fdfb-1429-4648-9998-fca6ddc347ae';
+const BLE_RETRY_MS = 2000;
+const STALE_AFTER_MS = 1500;
+const LEGACY_FULL_MV = 3100;        // approx. 11 dB full scale, for F frames
+
+// Decoupled full-scale slider: log scale from 100 kΩ (10 µS) to 100 Ω (10 mS).
+const G_SLIDER_MIN = 1e-5, G_SLIDER_MAX = 1e-2, G_SLIDER_STEPS = 1000;
+const G_OPEN = 5e-7;                // below this (above 2 MΩ) a cell shows as open
+
+// Dark surface -> violet -> red -> orange -> pale yellow (inferno-like).
+const RAMP = [
+  [0.00, 27, 31, 40],
+  [0.08, 40, 16, 72],
+  [0.25, 87, 16, 110],
+  [0.42, 140, 35, 105],
+  [0.58, 199, 63, 75],
+  [0.72, 239, 108, 35],
+  [0.86, 252, 165, 10],
+  [1.00, 252, 246, 176],
+];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  matrix: $('matrix'), dims: $('dims'), status: $('status'), statusText: $('status-text'),
+  fps: $('fps'), connect: $('connect'), connectBle: $('connect-ble'), hint: $('hint'), readout: $('readout'),
+  fullscale: $('fullscale'), fullscaleOut: $('fullscale-out'), legendBar: $('legend-bar'),
+  legendMin: $('legend-min'), legendMax: $('legend-max'), tare: $('tare'), clearTare: $('clear-tare'),
+  showValues: $('show-values'), decouple: $('decouple'), params: $('params'),
+  pVdd: $('p-vdd'), pRpd: $('p-rpd'), pRs: $('p-rs'), paramsNote: $('params-note'),
+  floor: $('floor'), floorEq: $('floor-eq'), env: $('env'),
+};
+
+const view = {
+  rows: 0, cols: 0, cells: [], latest: null, dirty: false,
+  decouple: false,
+  fullScaleMv: 3100,          // raw mode: column voltage at the brightest color
+  fullScaleG: 1 / 2000,       // decoupled mode: conductance at the brightest color (2 kΩ)
+  floorMv: 50,                // below this a cell counts as not pressed (see floorG). The 18x64
+                              // breadboard's mat read up to 25 mV at rest (lead pickup spikes).
+  tempC: NaN, tempAt: 0,      // last T line
+  humidity: NaN, humAt: 0,    // last H line
+  tare: { raw: null, dec: null },
+  circuit: { vdd: 3.3, rpd: 10e3, rs: 245 },   // what Decouple uses
+  savedCircuit: { vdd: 3.3, rpd: 10e3, rs: 245 },  // typed in the footer; persisted
+  circuitFromBoard: false,    // circuit came from the board's C line
+  cellPx: 96,
+  solved: null,               // { frame, G, converged } for view.latest
+  warmG: null,                // last solution, used to start the next solve
+  showValues: true,
+  frameTimes: [], lastFrameAt: 0,
+};
+
+// One link at a time. link.via says which one owns link.mode: 'usb' or 'ble'.
+const link = { port: null, reader: null, wanted: false, mode: 'idle', via: null, circuitLine: null };
+const ble = { device: null, wanted: false, retry: 0, seq: -1, parts: [], len: 0 };
+const query = new URLSearchParams(location.search);
+const simMode = query.has('sim');
+
+// ---- Settings (per-browser convenience only) ------------------------------
+const SETTINGS_KEY = 'pressure-viewer-v2';
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (Number.isFinite(s.fullScaleMv)) view.fullScaleMv = clamp(s.fullScaleMv, 50, 3300);
+    if (Number.isFinite(s.fullScaleG)) view.fullScaleG = clamp(s.fullScaleG, G_SLIDER_MIN, G_SLIDER_MAX);
+    if (typeof s.showValues === 'boolean') view.showValues = s.showValues;
+    if (Number.isFinite(s.floorMv)) view.floorMv = clamp(s.floorMv, 0, 1000);
+    if (typeof s.decouple === 'boolean') view.decouple = s.decouple;
+    if (s.circuit && [s.circuit.vdd, s.circuit.rpd, s.circuit.rs].every(Number.isFinite)) {
+      view.circuit = view.savedCircuit = s.circuit;
+    }
+  } catch { /* storage unavailable */ }
+}
+// Saves the typed circuit, never one a board announced: a board that doesn't
+// send C lines (the demo) keeps using what was typed for it.
+function saveSettings() {
+  try {
+    const { fullScaleMv, fullScaleG, floorMv, showValues, decouple } = view;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fullScaleMv, fullScaleG, floorMv, showValues, decouple, circuit: view.savedCircuit }));
+  } catch { /* storage unavailable */ }
+}
+
+// ---- Color ----------------------------------------------------------------
+function ramp(t) {
+  for (let i = 1; i < RAMP.length; i++) {
+    const [t1, r1, g1, b1] = RAMP[i];
+    if (t <= t1) {
+      const [t0, r0, g0, b0] = RAMP[i - 1];
+      const k = (t - t0) / (t1 - t0);
+      return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k].map(Math.round);
+    }
+  }
+  return RAMP[RAMP.length - 1].slice(1);
+}
+function paintLegend() {
+  const stops = RAMP.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${t * 100}%`).join(',');
+  els.legendBar.style.background = `linear-gradient(to right, ${stops})`;
+}
+
+// Resistance for display: "680", "4.7k", "47k", "1.2M"; units optional.
+function fmtOhms(ohms, units = false) {
+  if (!Number.isFinite(ohms)) return units ? 'open' : '–';
+  const [n, u] = ohms < 1e3 ? [String(Math.round(ohms)), ' Ω']
+    : ohms < 9.95e3 ? [(ohms / 1e3).toFixed(1), units ? ' kΩ' : 'k']
+    : ohms < 999.5e3 ? [String(Math.round(ohms / 1e3)), units ? ' kΩ' : 'k']
+    : [(ohms / 1e6).toFixed(1), units ? ' MΩ' : 'M'];
+  return units ? n + u : (u === ' Ω' ? n : n + u);
+}
+
+// ---- Decoupling -----------------------------------------------------------
+// A raw reading is not a cell's own value. While row s is driven, column c
+// settles where the current in through cell (s,c) equals the current out
+// through the pulldown plus every other pressed cell in that column: the idle
+// rows sit near 0 V, so those cells act as extra pulldowns. The row resistors
+// also let the driven row sag and the idle rows rise. Pressing anywhere in a
+// column therefore dims every other reading in it.
+//
+// A frame measures every column in every scan state, which pins down every
+// cell's conductance G[r][c]. Alternate two steps until G stops changing:
+//   1. Every row's voltage in every scan state, from KCL at the row (known row
+//      resistor, measured column voltages, current G).
+//   2. With those fixed, KCL at column c over the R scan states is linear in
+//      that column's R conductances: solve it.
+// With no row resistor, step 1 is exact and this reduces to the closed form
+//   G = Gpd * v / (1 - sum of v down the column),   v = Vcol / Vrow.
+// The next frame starts from the last solution, so it converges in a few passes.
+
+const SOLVE_MAX_PASSES = 60;
+const G_MAX = 0.1;   // 10 Ω: anything stiffer is a short, not a sensel
+
+// Gaussian elimination with partial pivoting; A (n*n, row-major) and b are
+// overwritten, and b ends up holding the solution. Returns false if singular.
+function solveLinear(A, b, n) {
+  for (let k = 0; k < n; k++) {
+    let p = k, best = Math.abs(A[k * n + k]);
+    for (let i = k + 1; i < n; i++) {
+      const a = Math.abs(A[i * n + k]);
+      if (a > best) { best = a; p = i; }
+    }
+    if (!(best > 1e-15)) return false;
+    if (p !== k) {
+      for (let j = k; j < n; j++) { const t = A[k * n + j]; A[k * n + j] = A[p * n + j]; A[p * n + j] = t; }
+      const t = b[k]; b[k] = b[p]; b[p] = t;
+    }
+    const akk = A[k * n + k];
+    for (let i = k + 1; i < n; i++) {
+      const f = A[i * n + k] / akk;
+      if (f === 0) continue;
+      for (let j = k + 1; j < n; j++) A[i * n + j] -= f * A[k * n + j];
+      b[i] -= f * b[k];
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let j = i + 1; j < n; j++) s -= A[i * n + j] * b[j];
+    b[i] = s / A[i * n + i];
+  }
+  return true;
+}
+
+// mv: column voltages (row-major, scan state = row). Returns { G, converged }.
+function decouple(mv, R, C, circuit, warmG) {
+  const N = R * C, { vdd, rs } = circuit, gpd = 1 / circuit.rpd;
+  const V = Float64Array.from(mv, (x) => x / 1000);
+  const G = new Float64Array(N);
+
+  if (warmG && warmG.length === N) {
+    G.set(warmG);
+  } else {
+    for (let c = 0; c < C; c++) {
+      let m = 0;
+      for (let r = 0; r < R; r++) m += V[r * C + c] / vdd;
+      m = Math.min(m, 0.99);
+      for (let r = 0; r < R; r++) G[r * C + c] = Math.min(G_MAX, gpd * (V[r * C + c] / vdd) / (1 - m));
+    }
+    if (!(rs > 0)) return { G, converged: true };
+  }
+
+  const U = new Float64Array(R * R);   // U[s*R + k]: row k's voltage while row s is driven
+  const rowG = new Float64Array(R);
+  const A = new Float64Array(R * R), b = new Float64Array(R), next = new Float64Array(N);
+  const gs = rs > 0 ? 1 / rs : 1e9;    // 0 Ω row resistor: rows are ideal sources
+  for (let pass = 0; pass < SOLVE_MAX_PASSES; pass++) {
+    for (let k = 0; k < R; k++) {
+      let s = 0;
+      for (let c = 0; c < C; c++) s += G[k * C + c];
+      rowG[k] = s;
+    }
+    for (let s = 0; s < R; s++) {
+      for (let k = 0; k < R; k++) {
+        let num = k === s ? vdd * gs : 0;
+        for (let c = 0; c < C; c++) num += G[k * C + c] * V[s * C + c];
+        U[s * R + k] = num / (gs + rowG[k]);
+      }
+    }
+    for (let c = 0; c < C; c++) {
+      for (let s = 0; s < R; s++) {
+        const vc = V[s * C + c];
+        for (let k = 0; k < R; k++) A[s * R + k] = U[s * R + k] - vc;
+        b[s] = gpd * vc;
+      }
+      if (!solveLinear(A, b, R)) return { G, converged: false };
+      for (let k = 0; k < R; k++) {
+        const g = b[k];
+        if (!Number.isFinite(g)) return { G, converged: false };
+        next[k * C + c] = clamp(g, 0, G_MAX);
+      }
+    }
+    let maxG = 0, maxDelta = 0;
+    for (let i = 0; i < N; i++) {
+      maxG = Math.max(maxG, next[i]);
+      maxDelta = Math.max(maxDelta, Math.abs(next[i] - G[i]));
+    }
+    G.set(next);
+    if (maxDelta <= 1e-7 * maxG + 1e-10) return { G, converged: true };
+  }
+  return { G, converged: false };
+}
+
+// Column voltages (volts, row-major) for a known G: the circuit the solve inverts.
+// Used by ?sim, and handy for checking the solver.
+function forwardModel(G, R, C, circuit) {
+  const n = R + C, gs = 1 / circuit.rs, gpd = 1 / circuit.rpd;
+  const Y = new Float64Array(n * n);
+  for (let r = 0; r < R; r++) {
+    Y[r * n + r] += gs;
+    for (let c = 0; c < C; c++) {
+      const g = G[r * C + c], j = R + c;
+      Y[r * n + r] += g; Y[j * n + j] += g; Y[r * n + j] -= g; Y[j * n + r] -= g;
+    }
+  }
+  for (let c = 0; c < C; c++) Y[(R + c) * n + R + c] += gpd;
+  const out = new Float64Array(R * C);
+  for (let s = 0; s < R; s++) {
+    const A = Float64Array.from(Y), b = new Float64Array(n);
+    b[s] = circuit.vdd * gs;
+    solveLinear(A, b, n);
+    for (let c = 0; c < C; c++) out[s * C + c] = b[R + c];
+  }
+  return out;
+}
+
+function solvedFor(frame) {
+  if (!view.solved || view.solved.frame !== frame) {
+    const { G, converged } = decouple(frame.mv, frame.rows, frame.cols, view.circuit, view.warmG);
+    view.warmG = converged ? G : null;
+    view.solved = { frame, G, converged };
+  }
+  return view.solved;
+}
+
+// ---- Grid -----------------------------------------------------------------
+const rowLabel = (r, rows) => (rows <= 8 ? 'Q' + 'ABCDEFGH'[r] : 'R' + (r + 1));
+const colLabel = (c, cols) => (cols <= 16 ? 'I' + c : 'C' + (c + 1));
+
+function buildGrid(rows, cols) {
+  view.rows = rows;
+  view.cols = cols;
+  view.tare = { raw: null, dec: null };
+  view.warmG = null;
+  view.solved = null;
+  updateTareButton();
+  els.dims.textContent = `${rows} × ${cols}`;
+  els.matrix.style.setProperty('--cols', cols);
+  els.matrix.replaceChildren();
+
+  const corner = document.createElement('span');
+  corner.className = 'corner';
+  els.matrix.append(corner);
+  for (let c = 0; c < cols; c++) {
+    const l = document.createElement('span');
+    l.className = 'col-label';
+    l.textContent = cols > 16 ? String(c + 1) : colLabel(c, cols);   // "C" dropped to fit narrow cells
+    els.matrix.append(l);
+  }
+  view.cells = [];
+  for (let r = 0; r < rows; r++) {
+    const l = document.createElement('span');
+    l.className = 'row-label';
+    l.textContent = rowLabel(r, rows);
+    els.matrix.append(l);
+    for (let c = 0; c < cols; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.title = `${rowLabel(r, rows)} × ${colLabel(c, cols)}`;
+      cell.append(document.createElement('span'));
+      els.matrix.append(cell);
+      view.cells.push(cell);
+    }
+  }
+  sizeGrid();
+}
+
+function sizeGrid() {
+  if (!view.cols) return;
+  const compact = view.cols > 16 || view.rows > 16;
+  const gap = compact ? 3 : 10;
+  const labelW = 44;
+  const chrome = document.querySelector('header').offsetHeight + document.querySelector('footer').offsetHeight + 150;
+  const byWidth = (window.innerWidth - 32 - labelW - gap * view.cols) / view.cols;
+  const byHeight = (window.innerHeight - chrome - gap * view.rows) / view.rows;
+  const cell = Math.max(8, Math.min(120, byWidth, byHeight));
+  view.cellPx = Math.floor(cell);
+  els.matrix.style.setProperty('--cell', `${view.cellPx}px`);
+  els.matrix.style.setProperty('--gap', `${gap}px`);
+  els.matrix.classList.toggle('compact', compact);
+  els.matrix.classList.toggle('no-values', !view.showValues || cell < 34);
+  view.dirty = true;
+}
+
+// ---- Frames ---------------------------------------------------------------
+function handleLine(line) {
+  const tag = line.slice(0, 2);
+  if (tag === 'C,') { onCircuitLine(line); return; }
+  if (tag === 'T,' || tag === 'H,') {
+    const v = Number(line.slice(2));
+    if (!Number.isFinite(v)) return;
+    if (tag === 'T,') { view.tempC = v; view.tempAt = performance.now(); }
+    else { view.humidity = v; view.humAt = performance.now(); }
+    return;
+  }
+  if (tag !== 'M,' && tag !== 'F,') return;
+  const parts = line.split(',');
+  const rows = Number(parts[1]);
+  const cols = Number(parts[2]);
+  if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 128 || cols > 128) return;
+  const first = tag === 'M,' ? 4 : 3;
+  if (parts.length !== first + rows * cols) return;
+  for (let i = 3; i < parts.length; i++) {
+    if (!/^\d+$/.test(parts[i])) return;   // torn or corrupted line
+  }
+  const scale = tag === 'M,' ? 1 : LEGACY_FULL_MV / 4095;
+  const satMv = tag === 'M,' ? Number(parts[3]) : LEGACY_FULL_MV;
+  const mv = new Float64Array(rows * cols);
+  for (let i = 0; i < mv.length; i++) mv[i] = Number(parts[first + i]) * scale;
+  onFrame({ rows, cols, mv, satMv });
+}
+
+// Firmware that knows its own circuit (mat18x64) repeats a C line every second.
+// It takes over when it first arrives on a connection or when its values change;
+// a value typed in the footer wins until then.
+function onCircuitLine(line) {
+  if (line === link.circuitLine) return;
+  const parts = line.split(',');
+  if (parts.length !== 4) return;
+  const [vdd, rpd, rs] = parts.slice(1).map(Number);
+  if (!(vdd > 0 && vdd < 6 && rpd > 0 && rs >= 0)) return;
+  link.circuitLine = line;
+  applyCircuit({ vdd, rpd, rs }, true);
+}
+
+function applyCircuit(circuit, fromBoard) {
+  view.circuit = circuit;
+  view.circuitFromBoard = fromBoard;
+  view.warmG = null;
+  view.solved = null;
+  view.tare.dec = null;
+  syncMode();
+}
+
+function onFrame(frame) {
+  if (frame.rows !== view.rows || frame.cols !== view.cols) buildGrid(frame.rows, frame.cols);
+  view.latest = frame;
+  view.dirty = true;
+  const now = performance.now();
+  view.lastFrameAt = now;
+  view.frameTimes.push(now);
+}
+
+// What the cells show before tare: mV in raw mode, conductance when decoupled.
+function displayValues(frame) {
+  return view.decouple ? solvedFor(frame).G : frame.mv;
+}
+
+// Noise floor. A cell whose raw reading (after a raw tare) is under floorMv counts
+// as not pressed. Decouple amplifies noise, so its solved value must also clear
+// the conductance a lone cell would need to read floorMv: G = Gpd * V / (Vdd - V).
+function floorG() {
+  const f = view.floorMv / 1000, { vdd, rpd } = view.circuit;
+  return f > 0 && f < vdd ? f / (vdd - f) / rpd : 0;
+}
+
+function paint() {
+  const frame = view.latest;
+  if (!frame) return;
+  const dec = view.decouple;
+  const vals = displayValues(frame);
+  const tare = dec ? view.tare.dec : view.tare.raw;
+  const rawTare = view.tare.raw, gMin = dec ? floorG() : 0;
+  const fs = dec ? view.fullScaleG : view.fullScaleMv;
+  const glow = Math.min(1, view.cellPx / 60);   // keep small cells' glow off their neighbours
+  let peak = -1, peakAt = 0, saturated = 0;
+  for (let i = 0; i < vals.length; i++) {
+    let v = Math.max(0, vals[i] - (tare ? tare[i] : 0));
+    const quiet = frame.mv[i] - (rawTare ? rawTare[i] : 0) < view.floorMv || (dec && v < gMin);
+    if (quiet) v = 0;
+    const t = Math.min(1, v / fs);
+    const [r, g, b] = ramp(t);
+    const cell = view.cells[i];
+    const sat = frame.mv[i] >= frame.satMv - 5;
+    if (sat) saturated++;
+    cell.style.backgroundColor = `rgb(${r},${g},${b})`;
+    cell.style.boxShadow = t > 0.02
+      ? `0 0 ${Math.round((6 + t * 30) * glow)}px ${Math.round(t * 5 * glow)}px rgba(${r},${g},${b},${(0.2 + t * 0.5).toFixed(2)})`
+      : 'none';
+    cell.classList.toggle('hot', t > 0.66);
+    cell.classList.toggle('sat', sat);
+    cell.firstChild.textContent = dec ? fmtOhms(v > G_OPEN ? 1 / v : Infinity) : Math.round(v);
+    if (!quiet && v > peak) { peak = v; peakAt = i; }
+  }
+  const r = Math.floor(peakAt / view.cols), c = peakAt % view.cols;
+  const pct = Math.round(Math.min(1, peak / fs) * 100);
+  const value = dec ? fmtOhms(peak > G_OPEN ? 1 / peak : Infinity, true) : `${Math.round(peak)} mV`;
+  let html = peak < 0
+    ? `Nothing above the noise floor (${view.floorMv} mV${dec && gMin ? ` ≈ ${fmtOhms(1 / gMin, true)}` : ''})`
+    : `Peak <b>${rowLabel(r, view.rows)} × ${colLabel(c, view.cols)}</b> · <b>${value}</b> · ${pct}% of full scale`;
+  if (saturated) {
+    html += ` · <span class="warn">${saturated} cell${saturated > 1 ? 's' : ''} at the ADC ceiling${dec ? ', so those columns are unreliable' : ''}</span>`;
+  }
+  if (dec && !view.solved.converged) html += ' · <span class="warn">solve did not converge: check the circuit values</span>';
+  els.readout.innerHTML = html;
+}
+
+// ---- Status ---------------------------------------------------------------
+const STATUS_TEXT = {
+  idle: 'Not connected',
+  connecting: 'Connecting…',
+  waiting: 'Connected · waiting for frames',
+  live: 'Live',
+  stale: 'Connected · no frames',
+  lost: 'Board disconnected · reconnects when it reappears',
+  sim: 'Simulated data',
+};
+
+function updateStatus() {
+  const now = performance.now();
+  while (view.frameTimes.length && now - view.frameTimes[0] > 1000) view.frameTimes.shift();
+
+  let state = link.mode;
+  if (state === 'connected') {
+    if (!view.lastFrameAt) state = 'waiting';
+    else state = now - view.lastFrameAt > STALE_AFTER_MS ? 'stale' : 'live';
+  }
+  const viaBle = link.via === 'ble' && state !== 'idle' && state !== 'sim';
+  const key = `${state}|${viaBle}`;
+  if (els.status.dataset.key !== key) {
+    els.status.dataset.key = key;
+    els.status.dataset.state = state;
+    els.statusText.textContent = state === 'lost' && viaBle ? 'Bluetooth link lost · retrying'
+      : STATUS_TEXT[state] + (viaBle ? ' · Bluetooth' : '');
+    if (state === 'stale' || state === 'waiting') {
+      setHint(state === 'stale' ? (viaBle
+        ? 'No frames for a moment. Is the board still powered and within range?'
+        : 'No frames for a moment. Is the firmware running? Try the board’s RST button.') : '');
+    }
+    if (state === 'live') setHint('');
+  }
+  els.fps.textContent = (state === 'live' || state === 'sim') ? `${view.frameTimes.length} fps` : '';
+  const tempFresh = view.tempAt > 0 && now - view.tempAt < 6000;
+  const humFresh = view.humAt > 0 && now - view.humAt < 6000;
+  els.env.hidden = !tempFresh && !humFresh;
+  els.env.textContent = [tempFresh && `${view.tempC.toFixed(1)} °C`, humFresh && `${Math.round(view.humidity)}% RH`]
+    .filter(Boolean).join(' · ');
+  els.connect.textContent = link.wanted ? 'Disconnect USB' : 'Connect USB';
+  els.connectBle.textContent = ble.wanted ? 'Disconnect Bluetooth' : 'Connect Bluetooth';
+}
+
+function setHint(text) { els.hint.textContent = text; }
+
+function tick() {
+  if (view.dirty) { paint(); view.dirty = false; }
+  updateStatus();
+  requestAnimationFrame(tick);
+}
+
+// ---- Web Serial -----------------------------------------------------------
+async function connect() {
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF_USB_VID }] });
+    if (ble.wanted) await disconnectBle();
+    link.wanted = true;
+    await openPort(port);
+  } catch (e) {
+    if (e.name !== 'NotFoundError') setHint(`Could not connect: ${e.message}`);
+  }
+}
+
+async function openPort(port) {
+  link.via = 'usb';
+  link.mode = 'connecting';
+  setHint('');
+  try {
+    await port.open({ baudRate: 115200 });   // baud is ignored by native USB
+  } catch (e) {
+    link.mode = 'idle';
+    link.wanted = false;
+    setHint('Could not open the port. Close any other serial monitor (e.g. pio device monitor) and try again.');
+    return;
+  }
+  link.port = port;
+  link.mode = 'connected';
+  link.circuitLine = null;   // let this connection's board announce its circuit again
+  view.lastFrameAt = 0;
+  readLoop(port);
+}
+
+async function readLoop(port) {
+  const decoder = new TextDecoderStream();
+  const piped = port.readable.pipeTo(decoder.writable).catch(() => {});
+  const reader = decoder.readable.getReader();
+  link.reader = reader;
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        handleLine(buf.slice(0, nl).trim());
+        buf = buf.slice(nl + 1);
+      }
+      if (buf.length > 65536) buf = '';
+    }
+  } catch {
+    // Device reset or unplugged.
+  } finally {
+    reader.releaseLock();
+    await piped;
+    try { await port.close(); } catch { /* already gone */ }
+    if (link.port === port) link.port = null;
+    link.reader = null;
+    if (link.via === 'usb') link.mode = link.wanted ? 'lost' : 'idle';
+  }
+}
+
+async function disconnect() {
+  link.wanted = false;
+  if (link.reader) await link.reader.cancel().catch(() => {});
+  if (link.via === 'usb') link.mode = 'idle';
+}
+
+function initSerial() {
+  if (!('serial' in navigator)) {
+    els.connect.disabled = true;
+    els.connect.title = 'This browser has no Web Serial. Use Chrome or Edge (desktop).';
+    return;
+  }
+  els.connect.addEventListener('click', () => (link.wanted ? disconnect() : connect()));
+  // A reset or replug re-enumerates the USB device; pick it back up automatically.
+  navigator.serial.addEventListener('connect', (e) => {
+    if (link.wanted && !link.port) openPort(e.target);
+  });
+  // Reopen a previously-approved board on page load.
+  navigator.serial.getPorts().then((ports) => {
+    const esp = ports.filter((p) => p.getInfo().usbVendorId === ESPRESSIF_USB_VID);
+    if (esp.length === 1 && !link.port) {
+      link.wanted = true;
+      openPort(esp[0]);
+    }
+  });
+}
+
+// ---- Web Bluetooth ----------------------------------------------------------
+// The browser shows its own device picker; after that, a dropped link is retried
+// every BLE_RETRY_MS for as long as this page stays open.
+async function connectBle() {
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [BLE_SERVICE] }, { namePrefix: 'BedMat' }],
+      optionalServices: [BLE_SERVICE],
+    });
+  } catch (e) {
+    if (e.name !== 'NotFoundError') setHint(`Bluetooth: ${e.message}`);
+    return;
+  }
+  if (link.wanted) await disconnect();
+  if (ble.device && ble.device !== device && ble.device.gatt.connected) ble.device.gatt.disconnect();
+  if (ble.device !== device) device.addEventListener('gattserverdisconnected', onBleDisconnected);
+  ble.device = device;
+  ble.wanted = true;
+  openBle();
+}
+
+async function openBle() {
+  clearTimeout(ble.retry);
+  link.via = 'ble';
+  link.mode = 'connecting';
+  setHint('');
+  try {
+    const server = await ble.device.gatt.connect();
+    const service = await server.getPrimaryService(BLE_SERVICE);
+    const stream = await service.getCharacteristic(BLE_STREAM);
+    stream.oncharacteristicvaluechanged = onBlePacket;   // assignment, so reconnects never add a second handler
+    await stream.startNotifications();
+    if (!ble.wanted) { ble.device.gatt.disconnect(); return; }
+    ble.seq = -1;
+    link.mode = 'connected';
+    link.circuitLine = null;   // let the board announce its circuit again
+    view.lastFrameAt = 0;
+  } catch (e) {
+    if (!ble.wanted || link.via !== 'ble') return;
+    link.mode = 'lost';
+    if (e.name === 'NotFoundError') setHint('This board has no Bluetooth stream. Flash the mat18x64 firmware.');
+    ble.retry = setTimeout(retryBle, BLE_RETRY_MS);
+  }
+}
+
+function retryBle() {
+  if (ble.wanted && link.via === 'ble' && !ble.device.gatt.connected) openBle();
+}
+
+function onBleDisconnected() {
+  if (link.via !== 'ble') return;
+  if (!ble.wanted) { link.mode = 'idle'; return; }
+  link.mode = 'lost';
+  clearTimeout(ble.retry);
+  ble.retry = setTimeout(retryBle, BLE_RETRY_MS);
+}
+
+async function disconnectBle() {
+  ble.wanted = false;
+  clearTimeout(ble.retry);
+  if (ble.device?.gatt.connected) ble.device.gatt.disconnect();
+  if (link.via === 'ble') link.mode = 'idle';
+}
+
+// Reassemble one message from its chunks; a gap drops the message.
+function onBlePacket(e) {
+  const d = e.target.value;
+  if (d.byteLength < 2) return;
+  const seq = d.getUint8(0), index = d.getUint8(1) & 0x7f, last = d.getUint8(1) & 0x80;
+  if (seq === ble.seq && index === (ble.parts.length & 0x7f)) {
+    // next chunk of the current message (the index wraps after 128)
+  } else if (index === 0) {
+    ble.seq = seq;
+    ble.parts = [];
+    ble.len = 0;
+  } else {
+    ble.seq = -1;
+    return;
+  }
+  const part = new Uint8Array(d.buffer.slice(d.byteOffset + 2, d.byteOffset + d.byteLength));
+  ble.parts.push(part);
+  ble.len += part.length;
+  if (!last) return;
+  const msg = new Uint8Array(ble.len);
+  let at = 0;
+  for (const p of ble.parts) { msg.set(p, at); at += p.length; }
+  ble.seq = -1;
+  ble.parts = [];
+  if (msg[0] === 0x4c) handleLine(new TextDecoder().decode(msg.subarray(1)).trim());   // 'L'
+  else if (msg[0] === 0x5a) { const f = decodeBleFrame(msg); if (f) onFrame(f); }    // 'Z'
+}
+
+function decodeBleFrame(m) {
+  if (m.length < 5) return null;
+  const rows = m[1], cols = m[2], satMv = m[3] | (m[4] << 8), n = rows * cols;
+  if (rows < 1 || cols < 1 || rows > 128 || cols > 128) return null;
+  const mv = new Float64Array(n);   // zero runs need no writes
+  let i = 0;
+  for (let p = 5; p < m.length && i <= n;) {
+    const b = m[p++];
+    if (b < 0x80) { i += b + 1; continue; }
+    if (p >= m.length || i >= n) return null;
+    mv[i++] = ((b & 0x7f) << 8) | m[p++];
+  }
+  return i === n ? { rows, cols, mv, satMv } : null;
+}
+
+function initBle() {
+  if (!navigator.bluetooth) {
+    els.connectBle.disabled = true;
+    els.connectBle.title = 'This browser has no Web Bluetooth. Use Chrome or Edge (desktop).';
+    if (!('serial' in navigator)) setHint('This browser can’t reach the board. Open this page in Chrome or Edge (desktop).');
+    return;
+  }
+  els.connectBle.addEventListener('click', () => (ble.wanted ? disconnectBle() : connectBle()));
+}
+
+// ---- Simulation (?sim): two fingers on the demo circuit ---------------------
+// Fingers set each cell's conductance; forwardModel() turns that into the column
+// voltages the board would measure (same 10k / 245 Ω circuit, ADC noise and
+// ceiling), so Decouple has real crosstalk to undo.
+function startSim() {
+  link.mode = 'sim';
+  els.connect.disabled = true;
+  els.connectBle.disabled = true;
+  const rows = 3, cols = 5, t0 = performance.now();
+  const circuit = { vdd: 3.3, rpd: 10e3, rs: 245 }, satMv = 3191, noiseMv = 3;
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  setInterval(() => {
+    const t = (performance.now() - t0) / 1000;
+    const fingers = [
+      [(Math.sin(t * 0.50) * 0.5 + 0.5) * (cols - 1), (Math.sin(t * 0.83 + 1) * 0.5 + 0.5) * (rows - 1), 0.65 + 0.35 * Math.sin(t * 2.1)],
+      [(Math.sin(t * 0.37 + 2) * 0.5 + 0.5) * (cols - 1), (Math.sin(t * 0.61 + 3) * 0.5 + 0.5) * (rows - 1), 0.65 + 0.35 * Math.sin(t * 1.7 + 1)],
+    ];
+    const G = new Float64Array(rows * cols).fill(1e-9);
+    for (const [fx, fy, press] of fingers) {
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const w = press * Math.exp(-((c - fx) ** 2 + (r - fy) ** 2) / (2 * 0.55 ** 2));
+          if (w > 0.02) G[r * cols + c] += w / 1500;   // ~1.5 kΩ under a firm press
+        }
+      }
+    }
+    const V = forwardModel(G, rows, cols, circuit);
+    const mv = Array.from(V, (v) => Math.round(clamp(v * 1000 + gauss() * noiseMv, 0, satMv)));
+    handleLine(`M,${rows},${cols},${satMv},${mv.join(',')}`);
+  }, 1000 / 60);
+}
+
+// ---- Controls -------------------------------------------------------------
+const gToSlider = (g) => Math.round(Math.log(g / G_SLIDER_MIN) / Math.log(G_SLIDER_MAX / G_SLIDER_MIN) * G_SLIDER_STEPS);
+const sliderToG = (s) => G_SLIDER_MIN * (G_SLIDER_MAX / G_SLIDER_MIN) ** (s / G_SLIDER_STEPS);
+
+function syncFullScale() {
+  const s = els.fullscale;
+  if (view.decouple) {
+    Object.assign(s, { min: 0, max: G_SLIDER_STEPS, step: 1 });
+    s.value = gToSlider(view.fullScaleG);
+    els.fullscaleOut.textContent = fmtOhms(1 / view.fullScaleG, true);
+    els.legendMin.textContent = 'open';
+    els.legendMax.textContent = fmtOhms(1 / view.fullScaleG, true);
+    s.title = 'Resistance that shows as the brightest color';
+  } else {
+    Object.assign(s, { min: 50, max: 3300, step: 10 });
+    s.value = view.fullScaleMv;
+    els.fullscaleOut.textContent = `${view.fullScaleMv} mV`;
+    els.legendMin.textContent = '0 mV';
+    els.legendMax.textContent = `${view.fullScaleMv} mV`;
+    s.title = 'Column voltage that shows as the brightest color';
+  }
+  view.dirty = true;
+}
+
+function updateTareButton() {
+  els.clearTare.disabled = !(view.decouple ? view.tare.dec : view.tare.raw);
+}
+
+function syncMode() {
+  els.decouple.checked = view.decouple;
+  els.params.hidden = !view.decouple;
+  els.pVdd.value = view.circuit.vdd;
+  els.pRpd.value = +(view.circuit.rpd / 1e3).toFixed(3);
+  els.pRs.value = view.circuit.rs;
+  els.floor.value = view.floorMv;
+  els.floorEq.textContent = view.decouple && floorG() ? `≈ ${fmtOhms(1 / floorG(), true)}` : '';
+  els.paramsNote.textContent = view.circuitFromBoard
+    ? 'Sent by the board’s firmware.'
+    : 'Match the hardware. Row resistor = 220 Ω + the 595’s output (~25 Ω for a 74LVC595, ~50 Ω for a 74HC595).';
+  syncFullScale();
+  updateTareButton();
+  sizeGrid();
+}
+
+els.decouple.addEventListener('change', () => { view.decouple = els.decouple.checked; saveSettings(); syncMode(); });
+els.fullscale.addEventListener('input', () => {
+  const v = Number(els.fullscale.value);
+  if (view.decouple) view.fullScaleG = sliderToG(v); else view.fullScaleMv = v;
+  syncFullScale();
+  saveSettings();
+});
+for (const [input, key, scale] of [[els.pVdd, 'vdd', 1], [els.pRpd, 'rpd', 1e3], [els.pRs, 'rs', 1]]) {
+  input.addEventListener('change', () => {
+    const v = Number(input.value) * scale;
+    const ok = Number.isFinite(v) && (key === 'rs' ? v >= 0 : v > 0);
+    if (ok) {
+      view.savedCircuit = { ...view.circuit, [key]: v };
+      applyCircuit(view.savedCircuit, false);
+      saveSettings();
+    }
+    input.value = view.circuit[key] / scale;
+  });
+}
+els.floor.addEventListener('change', () => {
+  const v = Number(els.floor.value);
+  if (Number.isFinite(v) && v >= 0) { view.floorMv = Math.round(clamp(v, 0, 1000)); saveSettings(); }
+  syncMode();
+});
+els.tare.addEventListener('click', () => {
+  if (!view.latest) return;
+  const snap = Float64Array.from(displayValues(view.latest));
+  if (view.decouple) view.tare.dec = snap; else view.tare.raw = snap;
+  updateTareButton();
+  view.dirty = true;
+});
+els.clearTare.addEventListener('click', () => {
+  if (view.decouple) view.tare.dec = null; else view.tare.raw = null;
+  updateTareButton();
+  view.dirty = true;
+});
+els.showValues.addEventListener('change', () => { view.showValues = els.showValues.checked; saveSettings(); sizeGrid(); });
+window.addEventListener('resize', sizeGrid);
+
+
+// ---- Mac session bridge --------------------------------------------------
+// When served by session_server.py?bridge=1, this ORIGINAL viewer uses the
+// already-active Python serial reader rather than opening the port twice.
+// Standalone original viewer behavior is untouched when opened without bridge.
+function initBridge() {
+  document.body.classList.add('bridge');
+  link.via = 'mac-bridge';
+  link.mode = 'connecting';
+  let lastReceipt = null;
+  let pollStopped = false;
+  const startBtn = $('session-start'), stopBtn = $('session-stop'), markBtn = $('session-mark');
+  const display = $('session-status'), strip = $('session-strip');
+  async function command(action, data = {}) {
+    try {
+      const resp = await fetch(`/api/${action}`, {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
+      });
+      const result = await resp.json();
+      if (!resp.ok || !result.ok) throw Error(result.message || `HTTP ${resp.status}`);
+      display.classList.remove('session-error');
+      display.textContent = `${action.toUpperCase()}: ${result.message}`;
+    } catch (e) {
+      display.textContent = `${action} failed: ${e.message}`;
+      display.classList.add('session-error');
+    }
+  }
+  startBtn.addEventListener('click', () => command('start', {source:'original_viewer'}));
+  stopBtn.addEventListener('click', () => command('stop', {source:'original_viewer'}));
+  markBtn.addEventListener('click', () => {
+    const label = prompt('Event label', 'visible_mat_press');
+    if (label !== null) command('mark', {label:label || 'visible_mat_press'});
+  });
+  async function poll() {
+    try {
+      const r = await fetch('/api/latest', {cache:'no-store'});
+      if (!r.ok) throw Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const pressureLive = !!j.pressure_live;
+      link.mode = pressureLive ? 'connected' : 'lost';
+      if (j.last_circuit) onCircuitLine(j.last_circuit);
+      if (Number.isFinite(j.last_temp_c)) {view.tempC=j.last_temp_c;view.tempAt=performance.now();}
+      if (Number.isFinite(j.last_humidity_pct)) {view.humidity=j.last_humidity_pct;view.humAt=performance.now();}
+      if (j.latest_frame && j.latest_received_ns !== lastReceipt) {
+        lastReceipt = j.latest_received_ns;
+        const f = j.latest_frame;
+        const scale = f.units === 'raw_adc' ? LEGACY_FULL_MV/4095 : 1;
+        const mv = Float64Array.from(f.values, v => v*scale);
+        onFrame({rows:f.rows, cols:f.cols, mv, satMv:f.saturation_mv || LEGACY_FULL_MV});
+      }
+      strip.classList.toggle('recording',!!j.active);
+      startBtn.disabled = j.active || !pressureLive;
+      stopBtn.disabled = !j.active;  // ALWAYS let users stop, even after USB unplug.
+
+      markBtn.disabled = !j.active;
+      if (!display.classList.contains('session-error')) {
+        const shape = j.matrix_shape || [];
+        const gridLabel = shape.length === 2 ? `${shape[0]} × ${shape[1]}` : '—';
+        display.textContent = j.active
+          ? `Recording • ${j.take_id || 'Take'} • ${j.frame_count} pressure frames • ${gridLabel}`
+          : (pressureLive ? `Live ${gridLabel} sensor • ready to record` : 'Waiting for LIVE pressure frames…');
+      }
+      setHint(pressureLive ? '' : (`ESP32 offline or stale: ${j.serial_error || 'no recent frames'}. Pressure Stop stays available if a session is active. Check the USB cable and port; restart with --serial auto if needed.`));
+    } catch (e) {
+      link.mode = 'lost';
+      setHint(`Mac recorder unavailable: ${e.message}. Keep session_server.py running and check the ESP32 USB cable.`);
+      display.textContent = `Recorder connection lost: ${e.message}`;
+      startBtn.disabled = true; stopBtn.disabled = true; markBtn.disabled = true;
+    } finally {
+      if (!pollStopped) setTimeout(poll, 85);
+    }
+  }
+  window.addEventListener('pagehide',()=>{pollStopped=true;});
+  poll();
+}
+
+// ---- Start ----------------------------------------------------------------
+loadSettings();
+if (query.has('decouple')) view.decouple = query.get('decouple') !== '0';
+els.showValues.checked = view.showValues;
+paintLegend();
+// The Mac bridge is dedicated to the current 18 × 64 ESP32-S3 mat.
+// Initialize the 1,152-cell layout immediately instead of briefly showing
+// the legacy 3 × 5 demo layout. Live frame headers still determine dimensions.
+buildGrid(query.has('bridge') ? 18 : 3, query.has('bridge') ? 64 : 5);
+syncMode();
+if (query.has('bridge')) initBridge(); else if (simMode) startSim(); else { initSerial(); initBle(); }
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

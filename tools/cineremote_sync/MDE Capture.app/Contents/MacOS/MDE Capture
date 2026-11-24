@@ -1,0 +1,58 @@
+#!/bin/bash
+ROOT="/Users/you/MDE/phygital/MDE-Phygital-main/tools/cineremote_sync"
+SERVER_PY="$ROOT/.venv/bin/python"
+SERVER_SCRIPT="$ROOT/session_server.py"
+VIEWER="$ROOT/original_viewer.html"
+CINE_ROOT="$ROOT/cineremote_onebutton_source"
+RES_DIR="$(cd "$(dirname "$0")/../Resources" && pwd)"
+PATCHER="$RES_DIR/ensure_onebutton_patch.py"
+LOG_DIR="$ROOT/logs"; LOG="$LOG_DIR/mde_capture.log"
+SERVER_PID_FILE="$ROOT/.mde_capture_server.pid"; CINE_PID_FILE="$ROOT/.mde_capture_cine.pid"
+mkdir -p "$LOG_DIR"
+notify(){ /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button \"OK\" with title \"MDE Capture\"" >/dev/null 2>&1; }
+
+if [ ! -x "$SERVER_PY" ] || [ ! -f "$SERVER_SCRIPT" ]; then notify "Pressure recorder setup is missing at $ROOT"; exit 1; fi
+if [ ! -d "$CINE_ROOT" ] || [ ! -f "$CINE_ROOT/cineremote/gui.py" ]; then notify "Patched CineRemote source folder is missing: $CINE_ROOT"; exit 1; fi
+
+# Stop all stale pressure servers and ALL CineRemote variants so the user cannot accidentally click the wrong window.
+if /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN >/dev/null 2>&1; then /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN | /usr/bin/xargs kill >/dev/null 2>&1 || true; fi
+/usr/bin/pkill -f "$CINE_ROOT/cineremote.py" >/dev/null 2>&1 || true
+/usr/bin/pkill -f 'CineRemote.app/Contents/MacOS' >/dev/null 2>&1 || true
+sleep 0.7
+
+# Ensure the actual CineRemote source is patched. Abort rather than silently fall back to separate controls.
+PATCH_OUT=$(/usr/bin/python3 "$PATCHER" "$CINE_ROOT" 2>&1)
+PATCH_RC=$?
+if [ $PATCH_RC -ne 0 ]; then notify "MDE one-button patch is not active. $PATCH_OUT"; exit 1; fi
+
+PORT=$(/bin/ls /dev/cu.usbmodem* 2>/dev/null | /usr/bin/head -n 1)
+if [ -z "$PORT" ]; then notify "ESP32-S3 was not detected. Plug in/reset the board, wait 2 seconds, then open MDE Capture again."; exit 1; fi
+: > "$LOG"; echo "$(date) MDE Capture v4 unified" >> "$LOG"; echo "ESP32: $PORT" >> "$LOG"; echo "$PATCH_OUT" >> "$LOG"
+cd "$ROOT" || exit 1
+"$SERVER_PY" "$SERVER_SCRIPT" --serial "$PORT" >> "$LOG" 2>&1 &
+SERVER_PID=$!; echo "$SERVER_PID" > "$SERVER_PID_FILE"; echo "Pressure PID: $SERVER_PID" >> "$LOG"
+
+READY=0
+for _ in {1..50}; do if /usr/bin/curl -fsS --max-time 0.5 http://127.0.0.1:8765/api/status >/dev/null 2>&1; then READY=1; break; fi; sleep 0.2; done
+if [ "$READY" -ne 1 ]; then notify "Pressure server did not start. See $LOG"; exit 1; fi
+LIVE=0
+for _ in {1..75}; do STATUS=$(/usr/bin/curl -fsS --max-time 0.5 http://127.0.0.1:8765/api/status 2>/dev/null || true); if echo "$STATUS" | /usr/bin/grep -q '"pressure_live"[[:space:]]*:[[:space:]]*true'; then LIVE=1; break; fi; sleep 0.2; done
+/usr/bin/open "http://127.0.0.1:8765/?bridge=1"
+if [ "$LIVE" -ne 1 ]; then notify "Pressure server is running but no LIVE frames arrived. Reset/replug ESP32 and relaunch MDE Capture."; exit 1; fi
+
+# Launch ONLY the patched source CineRemote.
+CINE_PY=""
+for candidate in "$CINE_ROOT/venv/bin/python" "$CINE_ROOT/.venv/bin/python"; do if [ -x "$candidate" ]; then CINE_PY="$candidate"; break; fi; done
+if [ -n "$CINE_PY" ] && [ -f "$CINE_ROOT/cineremote.py" ]; then
+  cd "$CINE_ROOT" || exit 1
+  "$CINE_PY" "$CINE_ROOT/cineremote.py" >> "$LOG" 2>&1 &
+  CINE_PID=$!; echo "$CINE_PID" > "$CINE_PID_FILE"; echo "Patched CineRemote PID: $CINE_PID" >> "$LOG"
+elif [ -f "$CINE_ROOT/run_mac.command" ]; then
+  cd "$CINE_ROOT" || exit 1
+  /bin/bash "$CINE_ROOT/run_mac.command" >> "$LOG" 2>&1 &
+  CINE_PID=$!; echo "$CINE_PID" > "$CINE_PID_FILE"; echo "Patched CineRemote launcher PID: $CINE_PID" >> "$LOG"
+else
+  notify "Patched CineRemote source exists, but its Python environment/launcher is missing. See $LOG"; exit 1
+fi
+/usr/bin/osascript -e 'display notification "LIVE pressure + patched CineRemote launched. Use Record all / Stop all." with title "MDE Capture"' >/dev/null 2>&1
+exit 0
