@@ -1,25 +1,161 @@
 #!/usr/bin/env python3
-"""Mac-side 18x64 pressure recorder and localhost session-control bridge.
+"""MDE Capture recorder and dashboard: the 18x64 pressure mat, a Bluetooth heart-rate strap
+(optional) and two Blackmagic Camera iPhones, with one Record all / Stop all.
 
-Reads EXISTING M,<rows>,<cols>,<sat_mV>,<values...> firmware lines over USB.
-CineRemote remains the ONLY controller of both Blackmagic iPhones.
+- Mat: reads the firmware's text lines over USB serial (firmware/mat18x64/README.md):
+  M frames, C circuit, I status, T/H environment (legacy F frames too).
+- Heart rate (--hr-name): connects to the strap whose advertised name is EXACTLY that
+  name and subscribes to Heart Rate Measurement (0x2A37). It runs in its own thread with
+  its own asyncio loop and reconnects by itself; nothing it does can stop the mat recording.
+- Cameras (cameras.py): the phones are controlled from here, through CineRemote's session code
+  used as a library. The dashboard at / shows both previews and does Record all (POST
+  /api/record_all: mat + HR take, then slate and start both phones) and Stop all (POST
+  /api/stop_all: phones, then the take about 1 s later). --no-cameras leaves the phones alone,
+  e.g. for CineRemote's own window with patch_cineremote_onebutton.py, whose Record all /
+  Stop all call POST /api/start and /api/stop here.
 
-Only listens on localhost by default; no remote camera password is needed.
+Every stream is live all the time (/api/status, /api/latest) and written to disk only
+while a take is active, into sessions/<take_id>/. The folder format (take.json manifest,
+pressure.bin, CSVs) is documented in docs/session_format.md; load_take.py reads it.
+
+Listens on 127.0.0.1 only. Dependencies: stdlib + pyserial (+ bleak with --hr-name; + the
+camera packages in requirements.txt and the CineRemote clone from setup.sh for the phones).
 """
+from __future__ import annotations
+
 import argparse
+import asyncio
+from collections import deque
 import csv
-from datetime import datetime, timezone
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import re
+import logging
+import math
+import os
 from pathlib import Path
+import platform
+import random
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
 import threading
 import time
-from urllib.parse import urlparse
+import traceback
+from urllib.parse import parse_qs, unquote, urlparse
 
+FORMAT = 'mde-take'
+SCHEMA_VERSION = 1
+
+PRESSURE_LIVE_NS = 3_000_000_000   # no valid frame for this long = pressure not live
+HR_LIVE_NS = 5_000_000_000         # no HR notification for this long = HR not live (strap sends ~1/s)
+FSYNC_EVERY_NS = 5_000_000_000     # take files are fsynced this often (and at stop)
+HR_HISTORY = 1200                  # HR notifications kept for the dashboard (~20 min at 1/s)
+MAX_TEXT_LINE = 400                # longer non-frame lines are frame fragments, not status lines
+MAX_PENDING_BYTES = 1 << 16        # serial bytes without a newline before we give up on them
+
+FILES = {
+    'manifest': 'take.json',
+    'pressure': 'pressure.bin',
+    'hr': 'hr.csv',
+    'env': 'env.csv',
+    'mat_status': 'mat_status.csv',
+    'events': 'events.csv',
+}
+COLUMNS = {
+    'hr': ['t_ns', 'bpm', 'rr_ms', 'rr_rejected', 'flags', 'contact', 'energy_kj', 'raw_hex'],
+    'env': ['t_ns', 'temp_c', 'humidity_pct'],
+    'mat_status': ['t_ns', 'line'],
+    'events': ['t_ns', 'event', 'source', 'label'],
+}
+T_NS_DOC = {'name': 't_ns', 'type': 'int64', 'units': 'ns', 'description': 'host receipt time, ns since take start (see clock)'}
+COLUMN_DOCS = {
+    'hr': [
+        T_NS_DOC,
+        {'name': 'bpm', 'type': 'int', 'units': '1/min', 'description': "the strap's own heart-rate value"},
+        {'name': 'rr_ms', 'type': 'float list, ;-separated', 'units': 'ms',
+         'description': 'beat-to-beat intervals in this notification, oldest first (1/1024 s ticks in ms, '
+                        '1 decimal; exact ticks are in raw_hex). Empty when the strap sent none'},
+        {'name': 'rr_rejected', 'type': '0/1 list, ;-separated',
+         'description': '1 per rr_ms value outside 300-2000 ms or more than 30% away from bpm '
+                        '(the tools/hr_monitor rule)'},
+        {'name': 'flags', 'type': 'hex byte', 'description': 'Heart Rate Measurement flags byte'},
+        {'name': 'contact', 'type': 'yes / no / empty', 'description': 'sensor contact, if reported (WHOOP does not)'},
+        {'name': 'energy_kj', 'type': 'int or empty', 'units': 'kJ', 'description': 'energy expended, if sent'},
+        {'name': 'raw_hex', 'type': 'hex string', 'description': 'the notification bytes, lossless'},
+    ],
+    'env': [
+        T_NS_DOC,
+        {'name': 'temp_c', 'type': 'float or empty', 'units': 'degC', 'description': 'BME280 temperature (T line)'},
+        {'name': 'humidity_pct', 'type': 'float or empty', 'units': '%RH', 'description': 'BME280 humidity (H line)'},
+    ],
+    'mat_status': [
+        T_NS_DOC,
+        {'name': 'line', 'type': 'text', 'description': 'the line exactly as received: I (status), C (circuit), '
+                                                        'P (radio power) and any other non-frame, non-T/H line'},
+    ],
+    'events': [
+        T_NS_DOC,
+        {'name': 'event', 'type': 'text', 'description': 'start, stop, marker, hr_not_live, hr_connected, '
+                                                         'hr_disconnected, hr_battery, serial_connected, '
+                                                         'serial_disconnected, pressure_shape_changed, '
+                                                         'camera_slate, camera_start, camera_stop, '
+                                                         'camera_recording, camera_connected, '
+                                                         'camera_disconnected, camera_error, '
+                                                         'camera_frames_dropped'},
+        {'name': 'source', 'type': 'text', 'description': 'who caused it: the API caller for start/stop/marker '
+                                                          '(e.g. "dashboard"), else mat, hr, or the camera slot '
+                                                          '(camA / camB) for camera_* events'},
+        {'name': 'label', 'type': 'text', 'description': 'marker text, take id for start, or detail'},
+    ],
+}
+STREAM_DESCRIPTIONS = {
+    'hr': 'one row per Heart Rate Measurement (0x2A37) notification from the strap',
+    'env': 'one row per T or H line from the mat board (BME280, about every 2 s); the other column is empty',
+    'mat_status': 'every non-frame text line from the mat board except T/H, verbatim (I and C about every 1 s)',
+    'events': 'take start/stop, markers, link changes, and camera commands (result and latency) and '
+              'recording-state changes',
+}
+
+HRM_UUID = '00002a37-0000-1000-8000-00805f9b34fb'       # Heart Rate Measurement (service 0x180D)
+BATTERY_UUID = '00002a19-0000-1000-8000-00805f9b34fb'   # Battery Level (service 0x180F)
+DIS_UUIDS = {                                           # Device Information (service 0x180A)
+    'manufacturer': '00002a29-0000-1000-8000-00805f9b34fb',
+    'model': '00002a24-0000-1000-8000-00805f9b34fb',
+    'firmware': '00002a26-0000-1000-8000-00805f9b34fb',
+    'hardware': '00002a27-0000-1000-8000-00805f9b34fb',
+    'software': '00002a28-0000-1000-8000-00805f9b34fb',
+}
+
+
+VERBOSE = True   # tests turn this off
+
+
+def log(message):
+    if VERBOSE:
+        print(f'{datetime.now().strftime("%H:%M:%S")} {message}', flush=True)
+
+
+def _short(exc):
+    return f'{type(exc).__name__}: {exc}'[:200]
+
+
+def _clean(text, limit=80):
+    """One-line text for CSV labels: no control characters, bounded length."""
+    return re.sub(r'[\x00-\x1f\x7f]', ' ', str(text))[:limit]
+
+
+def iso_local(unix_ns):
+    return datetime.fromtimestamp(unix_ns / 1e9).astimezone().isoformat(timespec='microseconds')
+
+
+# ---- Mat protocol ---------------------------------------------------------------------
 
 def parse_frame(line):
-    """Existing firmware protocol, 18x64 M lines or 3x5 legacy F lines."""
+    """Firmware frame line -> dict, or None. 18x64 M lines (mV) or legacy 3x5 F lines (raw counts)."""
     fields = line.strip().split(',')
     if not fields or fields[0] not in ('M', 'F') or len(fields) < 5:
         return None
@@ -31,7 +167,7 @@ def parse_frame(line):
         if len(fields) != first + rows * cols:
             return None
         nums = [int(x) for x in fields[first:]]
-        if any(v < 0 for v in nums):
+        if any(v < 0 or v > 65535 for v in nums):
             return None
         return {
             'rows': rows, 'cols': cols, 'values': nums,
@@ -43,34 +179,295 @@ def parse_frame(line):
         return None
 
 
-def now():
-    return {'host_unix_ns': time.time_ns(), 'host_monotonic_ns': time.monotonic_ns()}
+def parse_info_line(line):
+    """'I,scan_ms=66.0,fps=14.2,sensor=BME280@0x76' -> {'scan_ms': 66.0, 'fps': 14.2, 'sensor': 'BME280@0x76'}."""
+    out = {}
+    for item in (line or '').split(',')[1:]:
+        key, sep, value = item.partition('=')
+        if sep:
+            out[key] = float(value) if re.fullmatch(r'-?\d+(\.\d+)?', value) else value
+    return out
 
+
+def parse_circuit_line(line):
+    """'C,3.30,4700,270' -> row drive V, pulldown ohms, row ohms (None if malformed)."""
+    try:
+        _, volts, pulldown, row = (line or '').split(',')
+        return {'row_drive_v': float(volts), 'pulldown_ohms': float(pulldown), 'row_ohms': float(row)}
+    except ValueError:
+        return None
+
+
+# ---- Heart Rate Measurement (0x2A37), same rules as tools/hr_monitor -------------------
+
+def rr_rejected(rr_ms, bpm):
+    """A beat interval is rejected if outside 300-2000 ms or more than 30% away from the strap's bpm."""
+    return rr_ms < 300 or rr_ms > 2000 or (bpm > 0 and abs(60000 / rr_ms - bpm) / bpm > 0.3)
+
+
+def parse_hrm(data):
+    """Heart Rate Measurement payload -> dict. Raises ValueError if too short."""
+    data = bytes(data)
+    if len(data) < 2:
+        raise ValueError('Heart Rate Measurement shorter than 2 bytes')
+    flags = data[0]
+    if flags & 0x01:
+        if len(data) < 3:
+            raise ValueError('Heart Rate Measurement truncated (16-bit value)')
+        bpm, i = int.from_bytes(data[1:3], 'little'), 3
+    else:
+        bpm, i = data[1], 2
+    contact = ('yes' if flags & 0x02 else 'no') if flags & 0x04 else None
+    energy = None
+    if flags & 0x08:
+        if i + 2 <= len(data):
+            energy = int.from_bytes(data[i:i + 2], 'little')
+        i += 2
+    rr = []
+    if flags & 0x10:
+        while i + 1 < len(data):
+            rr.append(int.from_bytes(data[i:i + 2], 'little') * 1000 / 1024)
+            i += 2
+    return {'flags': flags, 'bpm': bpm, 'contact': contact, 'energy_kj': energy, 'rr_ms': rr,
+            'rr_rejected': [rr_rejected(v, bpm) for v in rr], 'raw_hex': data.hex()}
+
+
+def hr_name_matches(wanted, local_name, device_name):
+    """Exact advertised-name match only: never a prefix, never 'the strongest WHOOP'."""
+    if local_name:
+        return local_name == wanted
+    return device_name == wanted
+
+
+# ---- One take on disk -----------------------------------------------------------------
+
+class TakeWriter:
+    """The open files of one take. Callers hold Capture.lock for every call.
+
+    pressure.bin: fixed-size little-endian records (int64 t_ns, uint16[rows*cols]),
+    written unbuffered, one write per record, so a crash can lose at most the record
+    being written; CSVs are line-buffered. Everything is fsynced every few seconds.
+    """
+
+    def __init__(self, folder, anchor_mono_ns, rows, cols, units, with_hr):
+        self.folder = Path(folder)
+        self.anchor_mono_ns = anchor_mono_ns
+        self.rows, self.cols, self.units = rows, cols, units
+        self.saturation_mv = None
+        self._record = struct.Struct(f'<q{rows * cols}H')
+        self.record_bytes = self._record.size
+        self.streams = ['pressure', 'env', 'mat_status', 'events'] + (['hr'] if with_hr else [])
+        self.counts = {name: 0 for name in self.streams}
+        self.errors = {}                 # stream -> first write error
+        self.rejected_lines = 0          # malformed M/F lines and over-long text lines
+        self.shape_mismatch = 0          # frames whose shape/units differ from the take's
+        self.link_losses = {'mat': 0, 'hr': 0}
+        self.warnings = []
+        self._files, self._writers = {}, {}
+        self._last_sync_ns = anchor_mono_ns
+        try:
+            self._files['pressure'] = open(self.folder / FILES['pressure'], 'xb', buffering=0)
+            for name in self.streams[1:]:
+                f = open(self.folder / FILES[name], 'x', newline='', encoding='utf-8', buffering=1)
+                self._files[name] = f
+                self._writers[name] = csv.writer(f, lineterminator='\n')
+                self._writers[name].writerow(COLUMNS[name])
+        except BaseException:
+            self.close()
+            raise
+
+    def t(self, mono_ns):
+        return mono_ns - self.anchor_mono_ns
+
+    def _guard(self, stream, write):
+        f = self._files.get(stream)
+        if f is None or f.closed:
+            return False
+        try:
+            write(f)
+        except (OSError, ValueError, struct.error) as e:
+            if stream not in self.errors:
+                self.errors[stream] = _short(e)
+                log(f'WRITE ERROR in {FILES[stream]}: {e}')
+            return False
+        self.counts[stream] += 1
+        return True
+
+    def pressure(self, mono_ns, values):
+        def write(f):
+            data = self._record.pack(self.t(mono_ns), *values)
+            n = f.write(data)
+            if n != len(data):
+                # Never leave a torn record behind: every later record would be misaligned.
+                f.truncate(self.counts['pressure'] * len(data))
+                f.seek(0, os.SEEK_END)
+                raise OSError(f'short write ({n} of {len(data)} bytes); disk full?')
+        ok = self._guard('pressure', write)
+        if mono_ns - self._last_sync_ns >= FSYNC_EVERY_NS:
+            self._last_sync_ns = mono_ns
+            self.sync()
+        return ok
+
+    def row(self, stream, mono_ns, *fields):
+        writer = self._writers.get(stream)
+        if writer is None:
+            return False
+        return self._guard(stream, lambda f: writer.writerow((self.t(mono_ns),) + fields))
+
+    def event(self, mono_ns, event, source='', label=''):
+        return self.row('events', mono_ns, event, _clean(source, 60), _clean(label, 200))
+
+    def sync(self):
+        for name, f in self._files.items():
+            if f.closed:
+                continue
+            try:
+                f.flush()
+                os.fsync(f.fileno())
+            except (OSError, ValueError) as e:
+                self.errors.setdefault(name, _short(e))
+
+    def close(self):
+        self.sync()
+        for f in self._files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+
+    def write_manifest(self, manifest):
+        path = self.folder / FILES['manifest']
+        tmp = path.with_name(path.name + '.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(manifest, f, indent=2)
+            f.write('\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)   # atomic: take.json is always a complete file
+
+
+def stream_entries(take):
+    rows, cols = take.rows, take.cols
+    entries = [{
+        'name': 'pressure', 'file': FILES['pressure'], 'format': 'binary-records',
+        'description': 'one record per mat frame (M line) received during the take',
+        'byte_order': 'little-endian', 'header_bytes': 0, 'record_bytes': take.record_bytes,
+        'fields': [
+            dict(T_NS_DOC, offset=0),
+            {'name': 'values', 'type': 'uint16', 'offset': 8, 'shape': [rows, cols],
+             'order': 'row-major: row 1 col 1, row 1 col 2, ... row 1 col N, row 2 col 1, ...',
+             'units': take.units},
+        ],
+        'numpy_dtype': [['t_ns', '<i8'], ['values', '<u2', [rows, cols]]],
+        'rows': rows, 'cols': cols, 'units': take.units, 'saturation_mv': take.saturation_mv,
+        'count': None, 'rejected_lines': 0, 'shape_mismatch': 0,
+    }]
+    for name in ('hr', 'env', 'mat_status', 'events'):
+        if name in take.streams:
+            entries.append({'name': name, 'file': FILES[name], 'format': 'csv', 'header_rows': 1,
+                            'description': STREAM_DESCRIPTIONS[name], 'columns': COLUMN_DOCS[name],
+                            'count': None})
+    return entries
+
+
+def _merge(dst, src):
+    """Recursive dict update: nested dicts are merged, everything else replaced."""
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge(dst[k], v)
+        else:
+            dst[k] = v
+    return dst
+
+
+CAMERA_NOTE = ("The phones keep their own clips. After the take, copy each slot's clip into this folder "
+               "under 'file' (<take_id>_camA.mov) and record its original name in 'original_name'.")
+
+
+def camera_slots(take_id, cameras=None, control=None):
+    """take.json 'cameras': one entry per slot. Without recorder control (/api/start) only file names."""
+    out = {'note': CAMERA_NOTE, 'control': control}
+    for slot in ('camA', 'camB'):
+        entry = {'file': f'{take_id}_{slot}.mov', 'original_name': None}
+        if cameras and slot in cameras:
+            _merge(entry, cameras[slot])
+        out[slot] = entry
+    return out
+
+
+# ---- Recorder -------------------------------------------------------------------------
 
 class Capture:
-    def __init__(self, output, port=None, baud=115200, demo=False):
+    """Live mat + HR state, and the active take (if any). Thread-safe through self.lock."""
+
+    def __init__(self, output, port=None, baud=115200, demo=False, hr_name=None):
         self.output = Path(output).expanduser().resolve()
         self.port, self.baud, self.demo = port, baud, demo
+        self.hr_name = hr_name or None
         self.lock = threading.RLock()
-        self.active = False
-        self.folder = None
-        self.nframes = 0
-        self.latest = None
-        self.serial_error = None
+        self._take = None            # TakeWriter while recording
+        self._manifest = None        # manifest of the current / last take
+        self._last_counts = None     # counts of the last finished take
+        self.folder = None           # current / last take folder
+        self.take_id = None
         self._stop_thread = threading.Event()
-        self._files = {}
-        self._session = None
         self._thread = None
-        self.last_serial_line_ns = None
+        self._hr_source = None
+        # mat, live
+        self.latest = None           # last valid frame dict
+        self.latest_mono = None      # its host receipt time (monotonic ns)
+        self.last_serial_line_ns = None   # same, unix ns (kept for /api/latest compatibility)
+        self.serial_error = None
         self.connected_port = None
         self.last_circuit = None
         self.last_info = None
         self.last_temp_c = None
         self.last_humidity_pct = None
+        self.rejected_lines = 0
+        # heart rate, live
+        self.hr_state = 'starting' if self.hr_name else 'off'
+        self.hr_error = None
+        self.hr_simulated = bool(self.hr_name) and demo
+        self.hr_device = {}
+        self.hr_battery_pct = None
+        self.hr_last = None          # last parsed notification
+        self.hr_last_mono = None
+        self.hr_connected_mono = None
+        self.hr_bad_payloads = 0
+        self._hr_logged = None
+        self.hr_history = deque(maxlen=HR_HISTORY)   # (seq, mono_ns, bpm, rr_ms, rr_rejected) for the dashboard
+        self.hr_seq = 0
+
+    @property
+    def active(self):
+        return self._take is not None
+
+    # -- threads --
 
     def run_serial(self):
-        self._thread = threading.Thread(target=self._serial_worker, daemon=True)
+        self._thread = threading.Thread(target=self._serial_worker, name='mat-serial', daemon=True)
         self._thread.start()
+
+    def run_hr(self, source=None):
+        """Start the HR source (a simulated one in demo mode). No-op without --hr-name."""
+        if not self.hr_name:
+            return
+        if source is None:
+            source = SimulatedHRSource(self, self.hr_name) if self.demo else BleakHRSource(self, self.hr_name)
+        self._hr_source = source
+        source.start()
+
+    def close(self):
+        """Stop the take (if any), then the serial and HR threads."""
+        if self.active:
+            self.stop('server_exit')
+        self._stop_thread.set()
+        if self._hr_source is not None:
+            self._hr_source.stop()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+    # -- mat --
 
     def _auto_port(self):
         """Find the most likely ESP32-S3 native USB serial port on macOS."""
@@ -80,234 +477,1163 @@ class Capture:
         if not usb:
             raise OSError('No /dev/cu.usbmodem* device detected; reconnect ESP32-S3 USB')
 
-        # Prefer ports that identify as Espressif / ESP32 / USB JTAG-Serial.
         def score(p):
             text = ' '.join(str(x or '') for x in
                             (p.manufacturer, p.product, p.description, p.interface, p.hwid)).lower()
-            points = 0
-            for token, weight in (('espressif', 20), ('esp32', 20),
-                                  ('jtag', 8), ('serial', 3), ('usb', 1)):
-                if token in text:
-                    points += weight
-            return points
+            return sum(weight for token, weight in (('espressif', 20), ('esp32', 20), ('jtag', 8),
+                                                    ('serial', 3), ('usb', 1)) if token in text)
 
         ranked = sorted(usb, key=lambda p: (score(p), p.device), reverse=True)
         if len(ranked) == 1 or score(ranked[0]) > score(ranked[1]):
             return ranked[0].device
-
-        # If macOS exposes several generic usbmodem devices, use the first but
-        # include all candidates in the log through connected_port/status.
-        # This keeps the launcher usable without a Terminal while remaining
-        # easy to diagnose from the dashboard.
         return sorted(p.device for p in usb)[0]
 
     def _serial_worker(self):
-        i = 0
         while not self._stop_thread.is_set():
             reader = None
             try:
-                if not self.demo:
+                if self.demo:
+                    self._demo_loop()
+                else:
                     import serial
-                    # In normal launcher use we pass the exact working /dev/cu.usbmodem* path.
-                    # If macOS renumbers that port after an ESP32 reset/replug, fall back to
-                    # auto-discovery on the next retry rather than remaining stuck on a stale path.
-                    if self.port == 'auto':
-                        path = self._auto_port()
-                    elif self.port and 'usbmodem' in self.port and not Path(self.port).exists():
+                    # An exact /dev/cu.usbmodem* path can change after an ESP32 reset/replug:
+                    # fall back to auto-discovery rather than stay stuck on a stale path.
+                    if self.port == 'auto' or (self.port and 'usbmodem' in self.port
+                                               and not Path(self.port).exists()):
                         path = self._auto_port()
                     else:
                         path = self.port
+                    # pyserial's default open asserts DTR/RTS, which is right for the ESP32-S3
+                    # (clearing DTR while RTS is set resets the chip): don't touch them.
                     reader = serial.Serial(path, self.baud, timeout=0.25)
                     with self.lock:
+                        was_down = self.serial_error is not None
                         self.connected_port = path
                         self.serial_error = None
-                while not self._stop_thread.is_set():
-                    if self.demo:
-                        # Software validation only; NOT genuine bed pressure.
-                        self._stop_thread.wait(0.07)
-                        if self._stop_thread.is_set():
-                            break
-                        values = [0] * (18 * 64)
-                        k = (i // 20) % 64
-                        for row in range(6, 12):
-                            values[row * 64 + k] = 800
-                        frame = {'rows': 18, 'cols': 64, 'saturation_mv': 3200,
-                                 'values': values, 'units': 'mV', 'tag': 'M'}
-                        i += 1
-                    else:
-                        raw = reader.readline()
-                        if not raw:
-                            continue
-                        line = raw.decode('ascii', errors='replace').strip()
-                        if line.startswith('C,'):
-                            self.last_circuit = line
-                        elif line.startswith('I,'):
-                            self.last_info = line
-                        elif line.startswith('T,'):
-                            try: self.last_temp_c = float(line[2:])
-                            except ValueError: pass
-                        elif line.startswith('H,'):
-                            try: self.last_humidity_pct = float(line[2:])
-                            except ValueError: pass
-                        frame = parse_frame(line)
-                        if frame is None:
-                            continue
-                    stamp = now()  # HOST RECEIPT, not ESP32 ADC sampling time.
-                    with self.lock:
-                        self.serial_error = None
-                        self.last_serial_line_ns = stamp['host_unix_ns']
-                        self.latest = frame
-                        if not self.active:
-                            continue
-                        index = self.nframes
-                        self.nframes += 1
-                        item = {'frame_index': index, **stamp, **frame}
-                        self._files['frames'].write(json.dumps(item, separators=(',', ':')) + '\n')
-                        w = self._files['summary']
-                        peak = max(frame['values']) if frame['values'] else 0
-                        w.writerow([index, stamp['host_unix_ns'], stamp['host_monotonic_ns'],
-                                    frame['rows'], frame['cols'], frame['units'],
-                                    sum(frame['values']), sum(v > 50 for v in frame['values']), peak])
-                        if index % 10 == 0:
-                            self._files['frames'].flush()
-                            self._files['summary_file'].flush()
+                        if self._take is not None and was_down:
+                            self._take.event(time.monotonic_ns(), 'serial_connected', 'mat', path)
+                    log(f'mat: reading {path}')
+                    self._read_lines(reader)
             except Exception as e:
                 with self.lock:
+                    was_ok = self.serial_error is None
                     self.serial_error = repr(e)
                     self.connected_port = None
-                    if self.active:
-                        self._write_event('serial_disconnected', str(e)[:180])
+                    if self._take is not None and was_ok:
+                        self._take.link_losses['mat'] += 1
+                        self._take.event(time.monotonic_ns(), 'serial_disconnected', 'mat', str(e))
+                if was_ok:
+                    log(f'mat: serial error: {e!r}')
             finally:
                 if reader is not None:
-                    reader.close()
+                    try:
+                        reader.close()
+                    except Exception:
+                        pass
             if not self._stop_thread.is_set():
-                self._stop_thread.wait(0.8)  # Retry even if the macOS port name changes.
+                self._stop_thread.wait(0.8)   # retry, even if the macOS port name changes
 
-    def _write_event(self, kind, detail=''):
-        record = {'event': kind, 'detail': detail, **now()}
-        if 'events' in self._files:
-            self._files['events'].write(json.dumps(record) + '\n')
-            self._files['events'].flush()
-        return record
+    def _read_lines(self, reader):
+        """Read whatever has arrived and hand complete lines to handle_line.
+        Lines that complete in the same read share its receipt time."""
+        pending = bytearray()
+        while not self._stop_thread.is_set():
+            chunk = reader.read(reader.in_waiting or 1)   # blocks up to the 0.25 s timeout
+            if not chunk:
+                continue
+            mono = time.monotonic_ns()
+            pending += chunk
+            start = 0
+            while True:
+                end = pending.find(b'\n', start)
+                if end < 0:
+                    break
+                self._safe_handle(pending[start:end].decode('ascii', errors='replace'), mono)
+                start = end + 1
+            if start:
+                del pending[:start]
+            if len(pending) > MAX_PENDING_BYTES:
+                pending.clear()
+                with self.lock:
+                    self.rejected_lines += 1
 
-    def _write_metadata(self):
-        if self.folder is not None and self._session is not None:
-            (self.folder / 'session.json').write_text(json.dumps(self._session, indent=2) + '\n')
+    def _safe_handle(self, line, mono):
+        try:
+            self.handle_line(line, mono)
+        except Exception:
+            # A bug in line handling must not look like a serial failure (which reopens the port).
+            log('mat: error handling a line:\n' + traceback.format_exc(limit=3))
 
-    def _next_take_id(self):
+    def _demo_loop(self):
+        """Software validation only; NOT genuine bed pressure. Sends the same lines as the firmware."""
+        with self.lock:
+            self.connected_port = 'demo'
+            self.serial_error = None
+        i = 0
+        next_status = next_env = time.monotonic_ns()
+        while not self._stop_thread.wait(0.07):
+            values = [0] * (18 * 64)
+            k = (i // 20) % 64
+            for row in range(6, 12):
+                values[row * 64 + k] = 800
+            self.handle_line('M,18,64,3200,' + ','.join(map(str, values)))
+            mono = time.monotonic_ns()
+            if mono >= next_status:
+                next_status += 1_000_000_000
+                self.handle_line('C,3.30,4700,270')
+                self.handle_line('I,scan_ms=66.0,fps=14.3,dropped=0,sensor=BME280@0x76,ble=off,'
+                                 'ble_fps=0.0,ble_dropped=0,ble_kBps=0.0,mtu=23,ble_dbm=-12,demo=1')
+            if mono >= next_env:
+                next_env += 2_000_000_000
+                self.handle_line(f'T,{22.5 + 0.2 * math.sin(i / 60):.2f}')
+                self.handle_line(f'H,{41.0 + 0.5 * math.sin(i / 90):.1f}')
+            i += 1
+
+    def handle_line(self, line, mono_ns=None):
+        """One text line from the mat, without its newline. Called by the serial thread (and tests)."""
+        if mono_ns is None:
+            mono_ns = time.monotonic_ns()
+        line = line.strip()
+        if not line:
+            return
+        tag = line[:2]
+        if tag in ('M,', 'F,'):
+            frame = parse_frame(line)
+            with self.lock:
+                if frame is None:
+                    self.rejected_lines += 1
+                    if self._take is not None:
+                        self._take.rejected_lines += 1
+                    return
+                self.serial_error = None
+                self.latest = frame
+                self.latest_mono = mono_ns
+                self.last_serial_line_ns = time.time_ns()
+                if self._take is not None:
+                    self._record_frame(self._take, frame, mono_ns)
+            return
+        with self.lock:
+            if tag in ('T,', 'H,'):
+                try:
+                    value = float(line[2:])
+                except ValueError:
+                    value = None
+                if value is not None and math.isfinite(value):
+                    if tag == 'T,':
+                        self.last_temp_c = value
+                    else:
+                        self.last_humidity_pct = value
+                    if self._take is not None:
+                        self._take.row('env', mono_ns, *((value, '') if tag == 'T,' else ('', value)))
+                    return
+            if len(line) > MAX_TEXT_LINE:
+                self.rejected_lines += 1
+                if self._take is not None:
+                    self._take.rejected_lines += 1
+                return
+            if tag == 'C,':
+                self.last_circuit = line
+            elif tag == 'I,':
+                self.last_info = line
+            if self._take is not None:
+                self._take.row('mat_status', mono_ns, _clean(line, MAX_TEXT_LINE))
+
+    def _record_frame(self, take, frame, mono_ns):
+        if (frame['rows'], frame['cols'], frame['units']) != (take.rows, take.cols, take.units):
+            take.shape_mismatch += 1
+            if take.shape_mismatch == 1:
+                take.event(mono_ns, 'pressure_shape_changed', 'mat',
+                           f"{frame['rows']}x{frame['cols']} {frame['units']}: these frames are not recorded")
+            return
+        take.pressure(mono_ns, frame['values'])
+
+    # -- heart rate: called by the HR source's thread --
+
+    def hr_link(self, state, detail=''):
+        """HR source state: scanning, not_found, connecting, connected, disconnected or error."""
+        mono = time.monotonic_ns()
+        with self.lock:
+            prev = self.hr_state
+            self.hr_state = state
+            if state in ('error', 'not_found'):
+                self.hr_error = detail or state
+            elif state == 'connected':
+                self.hr_error = None
+                if prev != 'connected':
+                    self.hr_connected_mono = mono
+            take = self._take
+            if take is not None and prev != state:
+                if state == 'connected':
+                    take.event(mono, 'hr_connected', 'hr', detail)
+                elif prev == 'connected':
+                    take.link_losses['hr'] += 1
+                    take.event(mono, 'hr_disconnected', 'hr', f'{state}: {detail}' if detail else state)
+        if state != 'scanning' and (state, detail) != self._hr_logged:
+            self._hr_logged = (state, detail)
+            log(f'hr: {state}' + (f' ({detail})' if detail else ''))
+
+    def hr_info(self, info):
+        with self.lock:
+            self.hr_device.update({k: v for k, v in info.items() if v not in (None, '')})
+
+    def hr_battery(self, pct):
+        mono = time.monotonic_ns()
+        with self.lock:
+            changed = pct != self.hr_battery_pct
+            self.hr_battery_pct = pct
+            if changed and self._take is not None:
+                self._take.event(mono, 'hr_battery', 'hr', str(pct))
+
+    def hr_notification(self, data, mono_ns=None):
+        """One Heart Rate Measurement notification (raw bytes), stamped on arrival."""
+        if mono_ns is None:
+            mono_ns = time.monotonic_ns()
+        try:
+            m = parse_hrm(data)
+        except ValueError:
+            with self.lock:
+                self.hr_bad_payloads += 1
+            return
+        with self.lock:
+            self.hr_last = m
+            self.hr_last_mono = mono_ns
+            self.hr_seq += 1
+            self.hr_history.append((self.hr_seq, mono_ns, m['bpm'], m['rr_ms'], m['rr_rejected']))
+            take = self._take
+            if take is not None and 'hr' in take.counts:
+                take.row('hr', mono_ns, m['bpm'],
+                         ';'.join(f'{v:.1f}' for v in m['rr_ms']),
+                         ';'.join('1' if r else '0' for r in m['rr_rejected']),
+                         f"0x{m['flags']:02x}", m['contact'] or '',
+                         '' if m['energy_kj'] is None else m['energy_kj'], m['raw_hex'])
+
+    def hr_history_since(self, since=0):
+        """HR notifications after `since` (all of them if the caller is ahead, e.g. after a restart).
+        Times are seconds on this process's monotonic clock; now_s is the same clock now."""
+        with self.lock:
+            items = list(self.hr_history)
+            seq = self.hr_seq
+        if since > seq:
+            since = 0
+        return {'seq': seq, 'now_s': time.monotonic_ns() / 1e9,
+                'items': [{'seq': n, 't_s': t / 1e9, 'bpm': bpm, 'rr_ms': [round(v, 1) for v in rr],
+                           'rr_rejected': [bool(x) for x in rej]}
+                          for n, t, bpm, rr, rej in items if n > since]}
+
+    def _hr_live_locked(self, mono=None):
+        mono = time.monotonic_ns() if mono is None else mono
+        return (bool(self.hr_name) and self.hr_state == 'connected' and self.hr_last_mono is not None
+                and mono - self.hr_last_mono < HR_LIVE_NS)
+
+    # -- takes --
+
+    def _next_take_id(self, unix_ns):
         """Generate a stable experiment ID such as T0001_20261124_131113."""
         self.output.mkdir(parents=True, exist_ok=True)
         highest = 0
         for child in self.output.iterdir():
-            if not child.is_dir():
-                continue
             match = re.match(r'^T(\d{4})_', child.name)
-            if match:
+            if child.is_dir() and match:
                 highest = max(highest, int(match.group(1)))
-        stamp = datetime.now().astimezone().strftime('%Y%m%d_%H%M%S')
+        stamp = datetime.fromtimestamp(unix_ns / 1e9).astimezone().strftime('%Y%m%d_%H%M%S')
         return f'T{highest + 1:04d}_{stamp}'
 
-    def start(self, source='manual', take_id=None):
+    def _devices_locked(self, at):
+        info = parse_info_line(self.last_info) if self.last_info else {}
+        mat = {
+            'kind': 'ESP32-S3 18x64 mat scanner (firmware/mat18x64)',
+            'demo': self.demo,
+            'serial_port': self.connected_port, 'requested_port': self.port or ('demo' if self.demo else None),
+            'baud': self.baud,
+            'protocol': 'M,<rows>,<cols>,<sat_mV>,<row-major mV>; C,<V>,<pulldown ohm>,<row ohm>; '
+                        'I,key=value,...; T,<degC>; H,<%RH>; legacy F,<rows>,<cols>,<raw counts>',
+            'info_line': self.last_info, 'circuit_line': self.last_circuit,
+            'circuit': parse_circuit_line(self.last_circuit) if self.last_circuit else None,
+            'sensor': info.get('sensor'),
+        }
+        hr = None
+        if self.hr_name:
+            hr = {
+                'requested_name': self.hr_name, 'match': 'exact advertised name',
+                'simulated': self.hr_simulated,
+                'gatt': 'Heart Rate 0x180D / Heart Rate Measurement 0x2A37 (notify)',
+                **{k: v for k, v in self.hr_device.items()},
+                f'state_at_{at}': self.hr_state, f'live_at_{at}': self._hr_live_locked(),
+                f'battery_pct_at_{at}': self.hr_battery_pct,
+            }
+        return mat, hr
+
+    def _host_info(self):
+        def version(dist):
+            try:
+                from importlib.metadata import version as v
+                return v(dist)
+            except Exception:
+                return None
+        return {'recorder': 'tools/cineremote_sync/session_server.py', 'platform': platform.platform(),
+                'python': platform.python_version(), 'pyserial': version('pyserial'),
+                'bleak': version('bleak') if self.hr_name and not self.demo else None}
+
+    def start(self, source='manual', take_id=None, cameras=None, camera_control=None):
+        """Start a take. `cameras` (slot -> dict) and `camera_control` fill take.json's camera slots when
+        the recorder itself drives the phones (Orchestrator.record_all)."""
         with self.lock:
+            if self._take is not None:
+                return False, 'Already recording; no second session started'
             if self.serial_error:
                 return False, f'Pressure serial error: {self.serial_error}'
-            if self.last_serial_line_ns is None or time.time_ns() - self.last_serial_line_ns > 3_000_000_000:
-                return False, 'No recent pressure frames (last frame older than 3 seconds)'
-            if self.active:
-                return False, 'Already recording; no second session started'
             if self.latest is None:
                 return False, 'No pressure frames received yet; check USB and firmware'
+            if time.monotonic_ns() - self.latest_mono > PRESSURE_LIVE_NS:
+                return False, 'No recent pressure frames (last frame older than 3 seconds)'
             if take_id:
                 take_id = str(take_id).strip()[:80]
-                if not re.fullmatch(r'[A-Za-z0-9_.-]+', take_id):
+                if not re.fullmatch(r'[A-Za-z0-9_.-]+', take_id) or take_id in ('.', '..'):
                     return False, 'Invalid take_id: use letters, numbers, underscore, dash or period only'
-            else:
-                take_id = self._next_take_id()
+            anchor_unix = time.time_ns()
+            anchor_mono = time.monotonic_ns()
+            if not take_id:
+                take_id = self._next_take_id(anchor_unix)
             folder = self.output / take_id
             if folder.exists():
                 return False, f'Take folder already exists: {folder}'
-            folder.mkdir(parents=True, exist_ok=False)
-            self.folder = folder
-            frames_f = (folder / 'pressure_frames.jsonl').open('w', buffering=1024 * 1024)
-            summary_f = (folder / 'pressure_summary.csv').open('w', newline='', buffering=1)
-            summary_w = csv.writer(summary_f)
-            summary_w.writerow(['pressure_frame_index','host_unix_ns','host_monotonic_ns',
-                                'rows','cols','units','sum_values','cells_gt_50','peak_value'])
-            events_f = (folder / 'events.jsonl').open('w', buffering=1)
-            self._files = {'frames': frames_f, 'summary_file': summary_f,
-                           'summary': summary_w, 'events': events_f}
-            self.nframes = 0
-            self._session = {
-                'session_id': folder.name, 'take_id': take_id, 'pressure_protocol': 'M,<rows>,<cols>,<sat_mv>,<row-major mV values>',
-                'serial_port': self.port or 'demo', 'baud': self.baud, 'record_source': source,
-                'timing_warning': 'host timestamps mark USB reception; not exact ADC sample time',
-                'camera_note': 'Copy both original iPhone clips into this take folder after recording.',
-                'camera_pairing': {
-                    'camera_A_original': None, 'camera_B_original': None,
-                    'camera_A_paired_name': f'{take_id}_camA.mov',
-                    'camera_B_paired_name': f'{take_id}_camB.mov'
+            frame = self.latest
+            try:
+                folder.mkdir(parents=True)
+                take = TakeWriter(folder, anchor_mono, frame['rows'], frame['cols'], frame['units'],
+                                  with_hr=bool(self.hr_name))
+            except OSError as e:
+                return False, f'Could not create take files in {folder}: {e}'
+            take.saturation_mv = frame['saturation_mv']
+            take.event(anchor_mono, 'start', source, take_id)
+            if self.hr_name and not self._hr_live_locked(anchor_mono):
+                if self.hr_state == 'connected':
+                    if self.hr_last_mono is None or self.hr_last_mono < (self.hr_connected_mono or 0):
+                        why = 'connected, no heart-rate update yet'
+                    else:
+                        why = 'connected, but no heart-rate update in the last 5 s'
+                else:
+                    why = self.hr_state + (f': {self.hr_error}' if self.hr_error else '')
+                take.warnings.append(f'Heart rate not live at start ({self.hr_name}: {why}). '
+                                     'Pressure is recording; HR rows are added if the strap connects.')
+                take.event(anchor_mono, 'hr_not_live', 'hr', why)
+            mat, hr = self._devices_locked('start')
+            manifest = {
+                'format': FORMAT, 'schema_version': SCHEMA_VERSION,
+                'take_id': take_id,
+                'record_source': source, 'stop_source': None,
+                'started_at': iso_local(anchor_unix), 'stopped_at': None, 'duration_s': None,
+                'clock': {
+                    'column': 't_ns', 'type': 'int64', 'units': 'ns',
+                    'definition': 'host receipt time: time.monotonic_ns() on the recording computer '
+                                  'minus anchor_monotonic_ns, i.e. ns since take start',
+                    'anchor_unix_ns': anchor_unix, 'anchor_monotonic_ns': anchor_mono,
+                    'monotonic_clock': time.get_clock_info('monotonic').implementation,
+                    'to_unix_ns': 'anchor_unix_ns + t_ns',
+                    'stop_t_ns': None,
+                    'caveat': 'Times are when each line or notification reached this computer, not when '
+                              'the sensor sampled it: mat frames are about one USB transfer late, HR updates '
+                              'one Bluetooth connection interval or more. The monotonic clock does not '
+                              'jump with clock changes, and does not run while the Mac sleeps.',
                 },
-                'start': now(), 'stop': None, 'pressure_frames': None,
+                'host': self._host_info(),
+                'devices': {'mat': mat, 'hr': hr},
+                'streams': stream_entries(take),
+                'cameras': camera_slots(take_id, cameras, camera_control),
+                'warnings': list(take.warnings),
             }
-            (folder / 'TAKE_ID.txt').write_text(take_id + '\n')
-            self.active = True
-            self._write_event('start', source)
-            self._write_metadata()
-            return True, str(folder)
+            try:
+                take.write_manifest(manifest)
+            except OSError as e:
+                take.close()
+                return False, f'Could not write {FILES["manifest"]} in {folder}: {e}'
+            self._take, self._manifest = take, manifest
+            self.folder, self.take_id = folder, take_id
+            log(f'take {take_id} started by {source}' + (f' WARNING: {take.warnings}' if take.warnings else ''))
+            message = str(folder)
+            if take.warnings:
+                message += ' | WARNING: ' + ' '.join(take.warnings)
+            return True, message
 
     def stop(self, source='manual'):
         with self.lock:
-            if not self.active:
+            take = self._take
+            if take is None:
                 return False, 'No active session'
-            self._write_event('stop', source)
-            self.active = False
-            self._session['stop'] = now()
-            self._session['pressure_frames'] = self.nframes
-            self._write_metadata()
-            folder = self.folder
-            for key in ('frames','summary_file','events'):
-                self._files[key].flush()
-                self._files[key].close()
-            self._files = {}
-            return True, str(folder)
+            mono = time.monotonic_ns()
+            take.event(mono, 'stop', source, '')
+            self._take = None
+            take.close()
+            m = self._manifest
+            stop_t = take.t(mono)
+            m['stop_source'] = source
+            m['clock']['stop_t_ns'] = stop_t
+            m['stopped_at'] = iso_local(m['clock']['anchor_unix_ns'] + stop_t)
+            m['duration_s'] = round(stop_t / 1e9, 6)
+            mat, hr = self._devices_locked('stop')
+            for key, value in mat.items():   # keep the start snapshot; fill what was unknown then
+                if m['devices']['mat'].get(key) is None:
+                    m['devices']['mat'][key] = value
+            if hr is not None:
+                m['devices']['hr'] = {**m['devices']['hr'], **hr}
+            for entry in m['streams']:
+                entry['count'] = take.counts[entry['name']]
+                if entry['name'] == 'pressure':
+                    entry['rejected_lines'] = take.rejected_lines
+                    entry['shape_mismatch'] = take.shape_mismatch
+                if entry['name'] in ('pressure', 'hr') and stop_t > 0:
+                    entry['mean_rate_hz'] = round(entry['count'] / (stop_t / 1e9), 3)
+            warnings = list(take.warnings)
+            if take.link_losses['mat']:
+                warnings.append(f"Mat serial link lost {take.link_losses['mat']} time(s) during the take "
+                                '(see events.csv).')
+            if take.link_losses['hr']:
+                warnings.append(f"Heart-rate link lost {take.link_losses['hr']} time(s) during the take "
+                                '(see events.csv).')
+            if self.hr_name and take.counts.get('hr') == 0:
+                warnings.append('No heart-rate notifications were recorded in this take.')
+            if take.shape_mismatch:
+                warnings.append(f'{take.shape_mismatch} frame(s) with a different shape were not recorded.')
+            for stream, error in take.errors.items():
+                warnings.append(f'Write error in {FILES[stream]}: {error}')
+            m['warnings'] = warnings
+            self._last_counts = dict(take.counts)
+            message = str(take.folder)
+            try:
+                take.write_manifest(m)
+            except OSError as e:
+                message += f' | WARNING: {FILES["manifest"]} was not updated at stop: {e}'
+            log(f"take {m['take_id']} stopped by {source}: {take.counts}")
+            return True, message
 
-    def mark(self, label='tap'):
+    def log_event(self, event, source='', label=''):
+        """One events.csv row now, if a take is active (camera commands and state changes)."""
         with self.lock:
-            if not self.active:
+            take = self._take
+            if take is None:
+                return False
+            return take.event(time.monotonic_ns(), event, source, label)
+
+    def take_t_ns(self, mono_ns):
+        """A monotonic_ns time as the current take's t_ns (None without a take)."""
+        with self.lock:
+            return None if self._take is None or mono_ns is None else mono_ns - self._take.anchor_mono_ns
+
+    def update_take(self, cameras=None, warnings=()):
+        """Merge camera-slot details into the active take's take.json and add warnings; rewrites the
+        manifest (atomically) so it is current even if the recorder dies mid-take."""
+        with self.lock:
+            take, m = self._take, self._manifest
+            if take is None:
+                return False
+            for slot, info in (cameras or {}).items():
+                _merge(m['cameras'].setdefault(slot, {}), info)
+            for w in warnings or ():
+                if w not in take.warnings:
+                    take.warnings.append(w)
+            m['warnings'] = list(take.warnings)
+            try:
+                take.write_manifest(m)
+            except OSError as e:
+                take.errors.setdefault('manifest', _short(e))
+                return False
+            return True
+
+    def mark(self, label='tap', source='api'):
+        with self.lock:
+            take = self._take
+            if take is None:
                 return False, 'Start recording first'
-            return True, self._write_event('marker', label)
+            mono = time.monotonic_ns()
+            take.event(mono, 'marker', source, label)
+            return True, f'Marker "{_clean(label)}" at {take.t(mono) / 1e9:.3f} s'
 
     def status(self, include_frame=False):
         with self.lock:
-            age_ms = (time.time_ns() - self.last_serial_line_ns) / 1e6 if self.last_serial_line_ns else None
-            live = age_ms is not None and age_ms < 3000 and self.serial_error is None
-            obj = {'active': self.active, 'frame_count': self.nframes,
-                   'pressure_live': live, 'last_pressure_age_ms': age_ms,
-                   'connected_port': self.connected_port,
-                   'serial_error': self.serial_error, 'serial_port': self.port or 'demo',
-                   'received_pressure': self.latest is not None,
-                   'latest_received_ns': self.last_serial_line_ns,
-                   'session_folder': str(self.folder) if self.folder else None,
-                   'take_id': self._session.get('take_id') if self._session else None,
-                   'matrix_shape': [self.latest['rows'], self.latest['cols']] if self.latest else None,
-                   'last_info': self.last_info, 'last_circuit': self.last_circuit,
-                   'last_temp_c':self.last_temp_c, 'last_humidity_pct':self.last_humidity_pct}
+            mono = time.monotonic_ns()
+            age_ms = (mono - self.latest_mono) / 1e6 if self.latest_mono is not None else None
+            live = age_ms is not None and age_ms < PRESSURE_LIVE_NS / 1e6 and self.serial_error is None
+            take = self._take
+            counts = dict(take.counts) if take is not None else self._last_counts
+            hr_age_ms = (mono - self.hr_last_mono) / 1e6 if self.hr_last_mono is not None else None
+            obj = {
+                'active': take is not None,
+                'frame_count': counts['pressure'] if counts else 0,
+                'pressure_live': live, 'last_pressure_age_ms': age_ms,
+                'connected_port': self.connected_port,
+                'serial_error': self.serial_error, 'serial_port': self.port or 'demo',
+                'received_pressure': self.latest is not None,
+                'latest_received_ns': self.last_serial_line_ns,
+                'session_folder': str(self.folder) if self.folder else None,
+                'take_id': self.take_id,
+                'take_elapsed_s': take.t(mono) / 1e9 if take is not None else None,
+                'take_counts': counts,
+                'take_warnings': list(take.warnings) if take is not None else [],
+                'write_errors': dict(take.errors) if take is not None else {},
+                'rejected_lines': self.rejected_lines,
+                'matrix_shape': [self.latest['rows'], self.latest['cols']] if self.latest else None,
+                'last_info': self.last_info, 'last_circuit': self.last_circuit,
+                'last_temp_c': self.last_temp_c, 'last_humidity_pct': self.last_humidity_pct,
+                'hr_enabled': bool(self.hr_name),
+                'hr_live': self._hr_live_locked(mono),
+                'hr_state': self.hr_state,
+                'hr_bpm': self.hr_last['bpm'] if self.hr_last else None,
+                'hr_age_ms': hr_age_ms,
+                'hr_name': self.hr_name,
+                'hr_address': self.hr_device.get('address'),
+                'hr_battery_pct': self.hr_battery_pct,
+                'hr_model': self.hr_device.get('model'),
+                'hr_firmware': self.hr_device.get('firmware'),
+                'hr_simulated': self.hr_simulated,
+                'hr_error': self.hr_error,
+                'hr_count': counts.get('hr', 0) if counts else 0,
+            }
             if include_frame:
                 obj['latest_frame'] = self.latest
             return obj
 
 
-PAGE = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pressure + CineRemote session</title>
+# ---- Heart-rate sources ---------------------------------------------------------------
+
+class BleakHRSource:
+    """Real strap over Bluetooth LE (bleak), in its own thread and asyncio loop.
+
+    Scans for the EXACT advertised name, connects, subscribes to 0x2A37, reads Device
+    Information and battery, and starts over whenever the link drops. Reports through the
+    sink's hr_link / hr_info / hr_battery / hr_notification; every error is caught here.
+    """
+    SCAN_TIMEOUT_S = 10.0
+    RETRY_S = 2.0
+    ERROR_RETRY_S = 10.0
+    BATTERY_POLL_S = 60.0
+
+    def __init__(self, sink, name):
+        self.sink, self.name = sink, name
+        self._stopping = threading.Event()
+        self._thread = self._loop = self._task = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self._thread_main, name='hr-bleak', daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout=3.0):
+        self._stopping.set()
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass   # loop already closed
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def _thread_main(self):
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        try:
+            self._task = loop.create_task(self._run())
+            if self._stopping.is_set():
+                self._task.cancel()
+            loop.run_until_complete(self._task)
+        except asyncio.CancelledError:
+            pass
+        except BaseException as e:   # never let the HR thread die silently
+            self._sink('hr_link', 'error', f'HR thread stopped: {_short(e)}')
+        finally:
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            loop.close()
+
+    def _sink(self, method, *args):
+        try:
+            getattr(self.sink, method)(*args)
+        except Exception:
+            log(f'hr: error in {method}:\n' + traceback.format_exc(limit=3))
+
+    async def _run(self):
+        try:
+            from bleak import BleakClient, BleakScanner
+        except ImportError:
+            self._sink('hr_link', 'error', 'bleak is not installed (pip install -r requirements.txt)')
+            return
+        while not self._stopping.is_set():
+            try:
+                delay = await self._session(BleakScanner, BleakClient)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self._sink('hr_link', 'error', _short(e))
+                delay = self.ERROR_RETRY_S
+            if not self._stopping.is_set():
+                await asyncio.sleep(delay)
+
+    async def _session(self, BleakScanner, BleakClient):
+        self._sink('hr_link', 'scanning', f'looking for "{self.name}"')
+        prefix = self.name.split(' ')[0]
+        others = set()
+
+        def match(device, adv):
+            if hr_name_matches(self.name, adv.local_name, device.name):
+                return True
+            seen = adv.local_name or device.name or ''
+            if prefix and seen.startswith(prefix):
+                others.add(device.address)
+            return False
+
+        device = await BleakScanner.find_device_by_filter(match, timeout=self.SCAN_TIMEOUT_S)
+        if device is None:
+            extra = f'; {len(others)} other "{prefix} ..." device(s) nearby' if others else ''
+            self._sink('hr_link', 'not_found', f'"{self.name}" not seen in a {self.SCAN_TIMEOUT_S:.0f} s scan'
+                                               f'{extra}. Is Broadcast Heart Rate on?')
+            return self.RETRY_S
+
+        self._sink('hr_link', 'connecting', device.address)
+        loop = asyncio.get_running_loop()
+        lost = asyncio.Event()
+
+        def on_hrm(_char, data):
+            self._sink('hr_notification', bytes(data), time.monotonic_ns())
+
+        connected = False
+        try:
+            async with BleakClient(device, disconnected_callback=lambda _c: loop.call_soon_threadsafe(lost.set),
+                                   timeout=20.0) as client:
+                connected = True
+                self._sink('hr_info', {'name': self.name, 'address': device.address})
+                await client.start_notify(HRM_UUID, on_hrm)
+                self._sink('hr_link', 'connected', device.address)
+                self._sink('hr_info', await self._read_info(client))
+                battery = await self._battery(client)
+                next_poll = loop.time() + self.BATTERY_POLL_S
+                while not self._stopping.is_set() and not lost.is_set() and client.is_connected:
+                    try:
+                        await asyncio.wait_for(lost.wait(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        pass
+                    if battery == 'poll' and loop.time() >= next_poll and client.is_connected:
+                        next_poll = loop.time() + self.BATTERY_POLL_S
+                        await self._read_battery(client)
+        finally:
+            if connected:
+                self._sink('hr_link', 'disconnected', 'link lost' if lost.is_set() else 'closed')
+        return self.RETRY_S
+
+    async def _read_info(self, client):
+        info = {}
+        for key, uuid in DIS_UUIDS.items():
+            try:
+                raw = await client.read_gatt_char(uuid)
+                info[key] = bytes(raw).decode('utf-8', errors='replace').rstrip('\x00').strip()
+            except Exception:
+                pass   # not offered
+        return info
+
+    async def _read_battery(self, client):
+        try:
+            raw = await client.read_gatt_char(BATTERY_UUID)
+        except Exception:
+            return False
+        if raw:
+            self._sink('hr_battery', int(raw[0]))
+        return True
+
+    async def _battery(self, client):
+        """'notify', 'poll' (every BATTERY_POLL_S) or 'none'."""
+        if not await self._read_battery(client):
+            return 'none'
+        try:
+            await client.start_notify(BATTERY_UUID, lambda _c, d: d and self._sink('hr_battery', int(d[0])))
+            return 'notify'
+        except Exception:
+            return 'poll'
+
+
+class SimulatedHRSource:
+    """Fake strap for --demo and tests: the same sink calls as BleakHRSource, no Bluetooth.
+    Sends 0x2A37 payloads like tools/hr_monitor's ?sim (RR intervals come and go, rare artefacts)."""
+
+    def __init__(self, sink, name='SIM HR', period_s=1.0, connect_delay_s=0.2, battery_pct=77, seed=None):
+        self.sink, self.name = sink, name
+        self.period_s, self.connect_delay_s, self.battery_pct = period_s, connect_delay_s, battery_pct
+        self._rng = random.Random(seed)
+        self._stopping = threading.Event()
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, name='hr-sim', daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout=2.0):
+        self._stopping.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def payload(self, t):
+        rng = self._rng
+        self._hr = getattr(self, '_hr', 66.0)
+        self._hr += (64 + 6 * math.sin(t / 45) - self._hr) * 0.25
+        bpm = max(30, min(220, round(self._hr + rng.uniform(-0.5, 0.5))))
+        rr = []
+        if math.sin(t / 11) + math.sin(t / 4.3) > -0.4:
+            for k in range(2 if rng.random() < 0.15 else 1):
+                ms = 60000 / bpm + 45 * math.sin(2 * math.pi * (t - k) / 4.6) + rng.uniform(-10, 10)
+                rr.append(round(ms * 1024 / 1000))
+            if rng.random() < 0.04:
+                rr.append(round(330 * 1024 / 1000))   # an artefact, rejected by the rule
+        return bytes([0x10 if rr else 0x00, bpm]) + b''.join(v.to_bytes(2, 'little') for v in rr)
+
+    def _run(self):
+        self.sink.hr_link('scanning', f'looking for "{self.name}" (simulated)')
+        if self._stopping.wait(self.connect_delay_s):
+            return
+        self.sink.hr_link('connected', 'SIMULATED')
+        self.sink.hr_info({'name': self.name, 'address': 'SIMULATED', 'manufacturer': 'simulated',
+                           'model': 'sim', 'firmware': '--'})
+        self.sink.hr_battery(self.battery_pct)
+        t0 = time.monotonic()
+        while not self._stopping.wait(self.period_s):
+            self.sink.hr_notification(self.payload(time.monotonic() - t0))
+        self.sink.hr_link('disconnected', 'stopped')
+
+
+# ---- Record all / Stop all ------------------------------------------------------------
+
+SLOT_NAMES = ('camA', 'camB')
+TAKE_ID_RE = re.compile(r'[A-Za-z0-9_.-]{1,80}')
+DISK_WARN_BYTES = 5e9
+
+
+def open_in_finder(path):
+    """Show a folder in Finder (xdg-open elsewhere). Doesn't wait for it."""
+    cmd = ['open', path] if sys.platform == 'darwin' else ['xdg-open', path]
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     close_fds=True)
+DISK_ERROR_BYTES = 1e9
+
+
+class Orchestrator:
+    """One take across the mat (+ HR) and the phones.
+
+    Record all: refuse unless the mat is live and every enabled slot's phone is connected and idle
+    (fail closed); start the take; set each phone's slate (scene = take id); start the phones at once;
+    log every command's result and latency, and the phones' recording-state changes, to events.csv;
+    record the phones in take.json's camera slots. HR never blocks a take (Capture.start warns).
+    Stop all: stop the phones, then the take about stop_delay_s later.
+    """
+
+    def __init__(self, capture, cameras=None, stop_delay_s=1.0, cameras_off_reason=None, opener=None):
+        self.capture, self.cameras = capture, cameras
+        self.opener = opener or open_in_finder
+        self.stop_delay_s = stop_delay_s
+        self.cameras_off_reason = cameras_off_reason or 'Camera control is off (--no-cameras)'
+        self.stopping = threading.Event()        # set at exit: preview streams end
+        self._op_lock = threading.Lock()
+        self.op = None
+        self.last_op = None
+        self._take_slots = {}       # slot -> camera key, for the take this orchestrator started
+        self._seen_recording = set()
+        self._phone_start = {}      # slot -> camera_recording extra (system_timecode...)
+        self._start_sent_unix = {}  # slot -> host unix ns when the start command was sent
+        self._starting = False
+        self._disk = (0.0, None, None)
+        if cameras is not None:
+            cameras.listener = self.on_camera_event
+
+    # -- camera events (camera thread)
+    def on_camera_event(self, slot, key, event, label, extra):
+        if slot is None:
+            return
+        self.capture.log_event(event, slot, label)
+        if event == 'camera_recording' and extra.get('recording') and slot in self._take_slots \
+                and self.capture.active:
+            self._seen_recording.add(slot)
+            if slot not in self._phone_start and 'system_timecode' in extra:
+                self._phone_start[slot] = extra
+                if not self._starting:
+                    self._write_phone_start(slot)
+
+    def _write_phone_start(self, slot):
+        e = self._phone_start.get(slot)
+        if not e:
+            return
+        info = {'system_timecode': e['system_timecode'], 'unix_s': e.get('phone_start_unix_s')}
+        if e.get('phone_start_unix_s'):
+            info['local'] = datetime.fromtimestamp(e['phone_start_unix_s']).astimezone().isoformat(
+                timespec='milliseconds')
+            sent = self._start_sent_unix.get(slot)
+            if sent:
+                info['minus_start_command_s'] = round(e['phone_start_unix_s'] - sent / 1e9, 3)
+        self.capture.update_take(cameras={slot: {'phone_start': info}})
+
+    # -- readiness and warnings
+    def readiness(self, status=None):
+        st = status or self.capture.status()
+        reasons = []
+        if not st['pressure_live']:
+            reasons.append('Mat offline: ' + (st['serial_error'] or 'no recent frames'))
+        if self.cameras is not None:
+            reasons += [why for ok, why in self.cameras.readiness().values() if not ok]
+        return {'ok': not reasons, 'reasons': reasons}
+
+    def disk(self):
+        now = time.monotonic()
+        if now - self._disk[0] > 2.0:
+            path = self.capture.output
+            while not path.exists() and path != path.parent:
+                path = path.parent
+            try:
+                usage = shutil.disk_usage(path)
+                self._disk = (now, usage.free, usage.total)
+            except OSError:
+                self._disk = (now, None, None)
+        return self._disk[1], self._disk[2]
+
+    def camera_snapshot(self):
+        if self.cameras is not None:
+            return self.cameras.snapshot()
+        return {'available': False, 'off': True, 'loading': False, 'error': self.cameras_off_reason,
+                'demo': False, 'discovery': {'state': 'off', 'error': None, 'found': 0, 'since_s': 0},
+                'slots': {s: {'slot': s, 'enabled': False, 'assigned_name': None, 'assigned_key': None,
+                              'key': None} for s in SLOT_NAMES},
+                'list': []}
+
+    def live_warnings(self, st, snap):
+        out = []
+        if not st['pressure_live']:
+            out.append({'level': 'error', 'code': 'mat_offline', 'slot': None,
+                        'text': 'Mat offline: ' + (st['serial_error'] or 'no recent frames')})
+        if st['hr_enabled'] and not st['hr_live']:
+            why = st['hr_state'] + (f": {st['hr_error']}" if st['hr_error'] else '')
+            out.append({'level': 'warn', 'code': 'hr_not_live', 'slot': None, 'text': f'Heart rate not live ({why})'})
+        for stream, err in (st.get('write_errors') or {}).items():
+            out.append({'level': 'error', 'code': 'write_error', 'slot': None, 'text': f'Write error ({stream}): {err}'})
+        if self.cameras is None:
+            out.append({'level': 'info', 'code': 'cameras_off', 'slot': None, 'text': self.cameras_off_reason})
+        else:
+            import cameras as cameras_mod
+            out += cameras_mod.camera_warnings(snap, st['active'], tuple(self._take_slots))
+        free, _ = self.disk()
+        if free is not None and free < DISK_WARN_BYTES:
+            out.append({'level': 'error' if free < DISK_ERROR_BYTES else 'warn', 'code': 'disk_low', 'slot': None,
+                        'text': f'Mac disk almost full: {free / 1e9:.1f} GB free'})
+        return out
+
+    def status(self, include_frame=False):
+        """Capture.status plus the dashboard's view of the cameras, warnings and readiness."""
+        st = self.capture.status(include_frame)
+        snap = self.camera_snapshot()
+        free, total = self.disk()
+        op = self.op
+        st.update({
+            'server': {'demo': self.capture.demo, 'time_unix_ms': time.time_ns() // 1_000_000,
+                       'mono_s': time.monotonic_ns() / 1e9, 'output': str(self.capture.output),
+                       'disk_free_bytes': free, 'disk_total_bytes': total},
+            'op': None if op is None else {'kind': op['kind'], 'since_s': round(time.monotonic() - op['since'], 2)},
+            'last_op': self.last_op,
+            'warnings': self.live_warnings(st, snap),
+            'ready': self.readiness(st),
+            'hr_seq': self.capture.hr_seq,
+            'cameras': snap,
+        })
+        return st
+
+    # -- Record all
+    def record_all(self, source='dashboard'):
+        """(http code, reply)."""
+        return self._exclusive('starting', 'record_all', lambda: self._record_all(source))
+
+    def stop_all(self, source='dashboard'):
+        return self._exclusive('stopping', 'stop_all', lambda: self._stop_all(source))
+
+    def _exclusive(self, kind, name, fn):
+        if not self._op_lock.acquire(blocking=False):
+            busy = self.op['kind'] if self.op else 'busy'
+            return 409, {'ok': False, 'message': f'Busy ({busy}); try again in a moment'}
+        try:
+            self.op = {'kind': kind, 'since': time.monotonic()}
+            try:
+                code, reply = fn()
+            except Exception as e:
+                log(f'{name} failed:\n' + traceback.format_exc(limit=5))
+                code, reply = 500, {'ok': False, 'message': f'{name} failed: {_short(e)}'}
+            self.last_op = {'kind': name, 'ok': bool(reply.get('ok')), 'message': reply.get('message', ''),
+                            'at_unix_ms': time.time_ns() // 1_000_000}
+            return code, reply
+        finally:
+            self.op = None
+            self._op_lock.release()
+
+    def _record_all(self, source):
+        cap, cams = self.capture, self.cameras
+        if cap.active:
+            return 409, {'ok': False, 'message': f'Already recording {cap.take_id}; press Stop all first',
+                         'reasons': []}
+        ready = self.readiness()
+        if not ready['ok']:
+            message = 'Not started: ' + '; '.join(ready['reasons'])
+            log(message)
+            return 409, {'ok': False, 'message': message, 'reasons': ready['reasons']}
+        slots = cams.enabled_slots() if cams is not None else []
+        initial = {}
+        if cams is not None:
+            for slot in SLOT_NAMES:
+                if slot in slots:
+                    d = cams.slot_details(slot) or {}
+                    initial[slot] = {'enabled': True, 'status': 'starting', 'device': d.get('device'),
+                                     'recording_format': d.get('recording_format'),
+                                     'frame_rate': d.get('frame_rate'),
+                                     'battery_pct_at_start': d.get('battery_pct'),
+                                     'storage_free_bytes_at_start': d.get('storage_free_bytes'),
+                                     'storage_runtime_s_at_start': d.get('storage_runtime_s')}
+                else:
+                    cfg = cams.config.slots[slot]
+                    initial[slot] = {'enabled': False, 'status': 'disabled',
+                                     'device': {'name': cfg['name']} if cfg['name'] else None}
+        self._take_slots = {s: getattr(cams._resolve(s), 'key', None) for s in slots} if cams is not None else {}
+        self._seen_recording, self._phone_start, self._start_sent_unix = set(), {}, {}
+        self._starting = True
+        try:
+            ok, message = cap.start(source, cameras=initial or None,
+                                    camera_control='session_server.py' if cams is not None else None)
+            if not ok:
+                self._take_slots = {}
+                return 409, {'ok': False, 'message': message, 'reasons': [message]}
+            take_id = cap.take_id
+            warnings = list(cap.status()['take_warnings'])
+            results = {}
+            if slots:
+                try:
+                    results = cams.start_recording(slots, take_id, source)
+                except Exception as e:
+                    results = {s: {'error': f'start failed: {_short(e)}'} for s in slots}
+                updates, warn = self._start_updates(results)
+                cap.update_take(cameras=updates, warnings=warn)
+                warnings += warn
+        finally:
+            self._starting = False
+        for slot in list(self._phone_start):
+            self._write_phone_start(slot)
+        started = [s for s in slots if results.get(s, {}).get('confirmed')]
+        message = f'Recording {take_id}' + (f" with {', '.join(started)}" if started else ' (mat only)' if not slots
+                                            else ' (no phone confirmed recording)')
+        log(message + (f" | WARNING: {' '.join(warnings)}" if warnings else ''))
+        return 200, {'ok': True, 'take_id': take_id, 'folder': str(cap.folder), 'message': message,
+                     'warnings': warnings, 'cameras': _plain(results)}
+
+    def _start_updates(self, results):
+        updates, warnings = {}, []
+        anchor_unix = self.capture._manifest['clock']['anchor_unix_ns']
+        for slot, r in results.items():
+            upd = {}
+            sl = r.get('slate')
+            if sl:
+                upd['slate'] = {'scene_sent': sl['scene'], 'status': sl['status'], 'latency_ms': sl['latency_ms']}
+                if not sl['status'].endswith('_OK'):
+                    warnings.append(f"{slot}: slate not set ({sl['status']}), so the clip doesn't carry the take id")
+            st = r.get('start')
+            if st:
+                sent_t = self.capture.take_t_ns(st['sent_mono_ns'])
+                upd['start'] = {'status': st['status'], 'sent_t_ns': sent_t,
+                                'answered_t_ns': self.capture.take_t_ns(st['answered_mono_ns']),
+                                'latency_ms': st['latency_ms'], 'confirmed': bool(r.get('confirmed'))}
+                if sent_t is not None:
+                    self._start_sent_unix[slot] = anchor_unix + sent_t
+            if r.get('confirmed'):
+                upd['status'] = 'recording'
+                self._seen_recording.add(slot)
+            else:
+                upd['status'] = 'start_failed'
+                why = st['status'] if st else r.get('error', 'no answer')
+                warnings.append(f'{slot} did not start recording ({why}). The take goes on without it; '
+                                'press Stop all to end the take.')
+            updates[slot] = upd
+        return updates, warnings
+
+    # -- Stop all
+    def _stop_all(self, source, stop_delay_s=None):
+        cap, cams = self.capture, self.cameras
+        delay = self.stop_delay_s if stop_delay_s is None else stop_delay_s
+        take_active = cap.active
+        slots = set(cams.recording_slots()) if cams is not None else set()
+        if take_active:
+            slots |= set(self._take_slots)
+        slots = sorted(slots)
+        if not take_active and not slots:
+            return 409, {'ok': False, 'message': 'Nothing is recording'}
+        results = {}
+        t_sent = time.monotonic()
+        if slots:
+            try:
+                results = cams.stop_recording(slots, source, confirm_s=delay)
+            except Exception as e:
+                results = {s: {'error': f'stop failed: {_short(e)}'} for s in slots}
+        remaining = delay - (time.monotonic() - t_sent)
+        if remaining > 0:
+            time.sleep(remaining)      # the take outlasts the phones' clips by about this much
+        warnings = []
+        still = [s for s in slots if (cams.slot_details(s) or {}).get('recording')] if cams is not None else []
+        for s in still:
+            warnings.append(f'{s} still reports recording after Stop all: stop it on the phone')
+        if not take_active:
+            message = f"Stopped {', '.join(slots)} (no take was running)"
+            return 200, {'ok': True, 'message': message, 'take_id': None, 'folder': None, 'warnings': warnings,
+                         'cameras': _plain(results)}
+        if cams is not None and self._take_slots:
+            updates = {}
+            for slot in self._take_slots:
+                d = cams.slot_details(slot) or {}
+                r = results.get(slot, {})
+                upd = {'battery_pct_at_stop': d.get('battery_pct'),
+                       'storage_free_bytes_at_stop': d.get('storage_free_bytes'),
+                       'storage_runtime_s_at_stop': d.get('storage_runtime_s'),
+                       'slate_scene_at_stop': d.get('slate_scene')}
+                if r.get('stop'):
+                    st = r['stop']
+                    upd['stop'] = {'status': st['status'], 'sent_t_ns': cap.take_t_ns(st['sent_mono_ns']),
+                                   'answered_t_ns': cap.take_t_ns(st['answered_mono_ns']),
+                                   'latency_ms': st['latency_ms'], 'confirmed': bool(r.get('confirmed'))}
+                elif r.get('error'):
+                    upd['stop'] = {'status': r['error']}
+                if slot in still:
+                    upd['status'] = 'still_recording'
+                elif slot in self._seen_recording:
+                    upd['status'] = 'recorded'
+                    upd['recorded_duration_s'] = d.get('recorded_duration_s')
+                else:
+                    upd['status'] = 'not_recorded'
+                updates[slot] = upd
+            cap.update_take(cameras=updates, warnings=warnings)
+        elif warnings:
+            cap.update_take(warnings=warnings)
+        ok, message = cap.stop(source)
+        take_id = cap.take_id
+        self._take_slots = {}
+        if ok:
+            message = f'Saved {take_id}' + (' (with warnings)' if warnings else '') + f' in {message}'
+        log(message)
+        return (200 if ok else 409), {'ok': ok, 'message': message, 'take_id': take_id,
+                                      'folder': str(cap.folder) if cap.folder else None,
+                                      'warnings': warnings, 'cameras': _plain(results)}
+
+    # -- Finder
+    def reveal(self, take_id=None):
+        """Open a take folder (or, without take_id, the sessions folder) in Finder. Only folders directly
+        inside the output folder, named like a take id: no paths, no '..', no symlinks out. (code, reply)"""
+        root = self.capture.output
+        if take_id is None:
+            target = root
+            if not target.is_dir():
+                return 404, {'ok': False, 'message': f'No sessions folder yet ({root})'}
+        else:
+            if not TAKE_ID_RE.fullmatch(take_id) or take_id in ('.', '..'):
+                return 400, {'ok': False, 'message': 'Invalid take id'}
+            target = root / take_id
+            try:
+                real = target.resolve(strict=True)
+            except (OSError, RuntimeError):
+                return 404, {'ok': False, 'message': f'No take folder {take_id}'}
+            if real.parent != root or not real.is_dir() or target.is_symlink():
+                return 404, {'ok': False, 'message': f'No take folder {take_id}'}
+        try:
+            self.opener(str(target))
+        except Exception as e:
+            return 500, {'ok': False, 'message': f'Could not open {target}: {_short(e)}'}
+        return 200, {'ok': True, 'message': f'Opened {target}'}
+
+    # -- exit
+    def shutdown(self):
+        """Stop the phones of a running take, close the take, then close every phone session cleanly."""
+        self.stopping.set()
+        got = self._op_lock.acquire(timeout=20)
+        try:
+            if self.cameras is not None and self.capture.active and self._take_slots:
+                try:
+                    self._stop_all('server_exit', stop_delay_s=0.5)
+                except Exception:
+                    log('exit: stopping the phones failed:\n' + traceback.format_exc(limit=3))
+            self.capture.close()
+            if self.cameras is not None:
+                self.cameras.close()
+        finally:
+            if got:
+                self._op_lock.release()
+
+
+def _plain(results):
+    """Command results without the monotonic stamps (for HTTP replies)."""
+    out = {}
+    for slot, r in (results or {}).items():
+        out[slot] = {k: ({kk: vv for kk, vv in v.items() if not kk.endswith('_mono_ns')} if isinstance(v, dict) else v)
+                     for k, v in r.items()}
+    return out
+
+
+def list_takes(output, limit=12, capture=None):
+    """The newest take folders (by take.json time), summarised for the dashboard."""
+    root = Path(output)
+    try:
+        folders = [p for p in root.iterdir() if p.is_dir() and (p / FILES['manifest']).is_file()]
+    except OSError:
+        return []
+    folders.sort(key=lambda p: (p / FILES['manifest']).stat().st_mtime, reverse=True)
+    live = capture.status() if capture is not None else None
+    out = []
+    for folder in folders[:max(1, min(limit, 100))]:
+        try:
+            m = json.loads((folder / FILES['manifest']).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            out.append({'take_id': folder.name, 'folder': str(folder), 'error': 'unreadable take.json'})
+            continue
+        take_id = m.get('take_id') or folder.name
+        active = bool(live and live['active'] and live['take_id'] == take_id
+                      and live['session_folder'] == str(folder))
+        counts = {s.get('name'): s.get('count') for s in m.get('streams') or []}
+        if active:
+            counts.update(live['take_counts'] or {})
+        cams = {}
+        for slot in SLOT_NAMES:
+            c = (m.get('cameras') or {}).get(slot) or {}
+            f = c.get('file') or f'{take_id}_{slot}.mov'
+            cams[slot] = {'enabled': c.get('enabled'), 'device_name': (c.get('device') or {}).get('name'),
+                          'status': c.get('status'), 'file': f, 'file_present': (folder / f).exists()}
+        out.append({'take_id': take_id, 'folder': str(folder), 'started_at': m.get('started_at'),
+                    'stopped_at': m.get('stopped_at'),
+                    'duration_s': live['take_elapsed_s'] if active else m.get('duration_s'),
+                    'active': active, 'complete': m.get('stopped_at') is not None,
+                    'record_source': m.get('record_source'),
+                    'counts': {k: counts.get(k) for k in ('pressure', 'hr', 'env', 'events')},
+                    'warnings': list(m.get('warnings') or []), 'cameras': cams})
+    return out
+
+
+# ---- HTTP -----------------------------------------------------------------------------
+
+PAGE = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pressure session (simple)</title>
 <style>body{max-width:1000px;margin:32px auto;padding:0 22px;background:#111823;color:#e9f1f5;font:15px system-ui}header{display:flex;justify-content:space-between;flex-wrap:wrap}button{border:0;border-radius:8px;padding:10px 16px;background:#6ca9a3;color:#071b20;font-size:15px;cursor:pointer}button.red{background:#e19b97}button:disabled{opacity:.4}#heat{width:100%;border:1px solid #4b6070;background:#091017;image-rendering:pixelated}pre{white-space:pre-wrap;background:#1a2532;padding:14px;border-radius:8px;font-size:12px}p{line-height:1.5;color:#bac8cf}strong{color:#f3fafb}</style>
-<header><div><h1>Pressure mat + CineRemote</h1><p>Mac logger for the existing ESP32-S3 / Blackmagic iPhone workflow</p></div><div><button id="start">Start pressure session</button> <button id="mark">Mark event</button> <button class="red" id="stop">Stop</button></div></header>
-<p><strong>Camera recording:</strong> use <b>Record all</b> / <b>Stop all</b> in CineRemote. Or apply the optional source hook to make those buttons also start and stop pressure logging. Videos remain on iPhones until transferred.</p><canvas id="heat" width="640" height="180"></canvas><pre id="status">Connecting…</pre>
+<header><div><h1>Pressure mat</h1><p>Simple fallback page: mat + heart rate only</p></div><div><button id="start">Start pressure session</button> <button id="mark">Mark event</button> <button class="red" id="stop">Stop</button></div></header>
+<p><strong>Camera recording:</strong> use <b>Record all</b> / <b>Stop all</b> on the <a href="/" style="color:#6ca9a3">dashboard</a>, which also starts both iPhones. These buttons record the mat (and heart rate) only. Videos remain on the iPhones until transferred.</p><canvas id="heat" width="640" height="180"></canvas><pre id="status">Connecting…</pre>
 <p><strong>Sync event:</strong> physically tap/press the mat in sight of BOTH cameras near the beginning and end of the take. Later match the pressure spike to a camera frame in each original clip. A computer button alone is not a shared physical sync event.</p>
 <script>async function post(route,body={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!j.ok)alert(j.message||'Operation failed');refresh()}
-start.onclick=()=>post('start',{source:'web'});stop.onclick=()=>post('stop',{source:'web'});mark.onclick=()=>post('mark',{label:prompt('Event label','mat_tap')||'mat_tap'});
+start.onclick=()=>post('start',{source:'web'});stop.onclick=()=>post('stop',{source:'web'});mark.onclick=()=>post('mark',{source:'web',label:prompt('Event label','mat_tap')||'mat_tap'});
 async function refresh(){try{const j=await (await fetch('/api/latest')).json();status.textContent=JSON.stringify({...j,latest_frame:j.latest_frame?{rows:j.latest_frame.rows,cols:j.latest_frame.cols,units:j.latest_frame.units}:null},null,2);start.disabled=j.active;stop.disabled=!j.active;mark.disabled=!j.active;const f=j.latest_frame;if(f){const c=document.querySelector('#heat');c.width=f.cols;c.height=f.rows;const x=c.getContext('2d');const data=x.createImageData(f.cols,f.rows);const hi=Math.max(300,Math.min(f.saturation_mv||3000,3300));for(let i=0;i<f.values.length;i++){let v=Math.min(1,f.values[i]/hi);let k=4*i;data.data[k]=Math.round(20+220*v);data.data[k+1]=Math.round(35+175*v);data.data[k+2]=Math.round(52+110*v);data.data[k+3]=255;}x.putImageData(data,0,0)}}catch(e){status.textContent=String(e)}}setInterval(refresh,300);refresh()</script></html>'''
 
 
-def make_handler(capture):
+HERE = Path(__file__).resolve().parent
+LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
+QUIET_PATHS = ('/api/latest', '/api/status', '/api/hr_history', '/api/takes', '/api/cameras', '/preview/')
+MJPEG_BOUNDARY = b'mdeframe'
+MJPEG_IDLE_S = 15.0       # end a preview stream after this long without a picture; the page reconnects
+
+
+def make_handler(capture, orch=None):
+    """HTTP handler class. `orch` (Orchestrator) adds the dashboard, cameras and Record all / Stop all;
+    without it the recorder serves the mat API only (tests, and the CineRemote patch path)."""
+    if orch is None:
+        orch = Orchestrator(capture, None)
+
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, code, obj, content_type='application/json'):
             blob = (obj if isinstance(obj, str) else json.dumps(obj)).encode('utf-8')
@@ -317,67 +1643,324 @@ def make_handler(capture):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(blob)
+
+        def _redirect(self, location):
+            self.send_response(302)
+            self.send_header('Location', location)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+        def _host_ok(self):
+            """Only pages served from this machine may talk to the recorder (DNS rebinding, CSRF)."""
+            host = self.headers.get('Host')
+            if host:
+                name = host[1:].split(']')[0] if host.startswith('[') else host.rsplit(':', 1)[0]
+                if name not in LOCAL_HOSTS:
+                    return False
+            origin = self.headers.get('Origin')
+            if origin is not None and self.command == 'POST':
+                try:
+                    return urlparse(origin).hostname in LOCAL_HOSTS
+                except ValueError:
+                    return False
+            return True
+
+        def _file(self, name):
+            path = HERE / name
+            if not path.exists():
+                return None
+            return path.read_text(encoding='utf-8')
+
         def do_GET(self):
-            path = urlparse(self.path).path
-            if path == '/':
-                viewer = Path(__file__).with_name('original_viewer.html')
-                if viewer.exists():
-                    html = viewer.read_text(encoding='utf-8')
-                    # Original viewer only uses Mac bridge when explicitly opened
-                    # from the recorder. Works without modifying original GitHub copy.
-                    if 'bridge=1' not in urlparse(self.path).query:
-                        self.send_response(302)
-                        self.send_header('Location', '/?bridge=1')
-                        self.send_header('Content-Length', '0')
-                        self.end_headers()
-                        return
-                    return self._reply(200, html, 'text/html')
+            if not self._host_ok():
+                return self._reply(403, {'ok': False, 'message': 'forbidden'})
+            url = urlparse(self.path)
+            query = parse_qs(url.query)
+            if url.path in ('/', '/dashboard'):
+                if 'bridge=1' in url.query:            # old bookmarks of the mat viewer
+                    return self._redirect('/viewer?bridge=1')
+                page = self._file('dashboard.html')
+                return self._reply(200, page if page is not None else PAGE, 'text/html')
+            if url.path == '/viewer':
+                # The original viewer uses the recorder only when opened with ?bridge=1.
+                if 'bridge=1' not in url.query:
+                    return self._redirect('/viewer?bridge=1')
+                page = self._file('original_viewer.html')
+                return self._reply(200, page if page is not None else PAGE, 'text/html')
+            if url.path == '/simple':
                 return self._reply(200, PAGE, 'text/html')
-            if path == '/simple': return self._reply(200,PAGE,'text/html')
-            if path == '/api/status': return self._reply(200,capture.status())
-            if path == '/api/latest': return self._reply(200,capture.status(include_frame=True))
-            return self._reply(404,{'error':'not_found'})
-        def do_POST(self):
-            path = urlparse(self.path).path
-            if path not in ['/api/start','/api/stop','/api/mark']:
-                return self._reply(404,{'ok':False,'message':'unknown_route'})
+            if url.path == '/api/status':
+                return self._reply(200, orch.status())
+            if url.path == '/api/latest':
+                return self._reply(200, orch.status(include_frame=True))
+            if url.path == '/api/cameras':
+                return self._reply(200, orch.camera_snapshot())
+            if url.path == '/api/hr_history':
+                try:
+                    since = int(query.get('since', ['0'])[0])
+                except ValueError:
+                    since = 0
+                return self._reply(200, capture.hr_history_since(since))
+            if url.path == '/api/takes':
+                try:
+                    limit = int(query.get('limit', ['12'])[0])
+                except ValueError:
+                    limit = 12
+                return self._reply(200, {'takes': list_takes(capture.output, limit, capture)})
+            m = re.fullmatch(r'/preview/(camA|camB)\.(mjpg|jpg)', url.path)
+            if m:
+                return self._preview(m.group(1), m.group(2) == 'mjpg')
+            return self._reply(404, {'error': 'not_found'})
+
+        def _preview(self, slot, stream):
+            cams = orch.cameras
+            if not stream:
+                enc = cams.preview(slot) if cams is not None else None
+                jpeg = enc.latest()[1] if enc is not None else None
+                if jpeg is None:
+                    self.send_response(204)
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/jpeg')
+                self.send_header('Content-Length', str(len(jpeg)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(jpeg)
+                return
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=' + MJPEG_BOUNDARY.decode())
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            enc_seen, seq, last_sent = None, None, time.monotonic()
             try:
-                length = int(self.headers.get('Content-Length','0'))
-                if length > 4096: return self._reply(413,{'ok':False,'message':'request too large'})
+                while not orch.stopping.is_set():
+                    enc = cams.preview(slot) if cams is not None else None   # follows slot reassignment
+                    if enc is None:
+                        if time.monotonic() - last_sent > MJPEG_IDLE_S:
+                            return
+                        orch.stopping.wait(0.5)
+                        continue
+                    if enc is not enc_seen:
+                        enc_seen, seq = enc, None
+                    new_seq, jpeg = enc.wait_newer(seq, 1.0) if seq is not None else enc.latest()
+                    if new_seq == seq or jpeg is None:
+                        seq = new_seq
+                        if time.monotonic() - last_sent > MJPEG_IDLE_S:
+                            return
+                        if jpeg is None:
+                            orch.stopping.wait(0.2)
+                        continue
+                    seq = new_seq
+                    self.wfile.write(b'--' + MJPEG_BOUNDARY + b'\r\nContent-Type: image/jpeg\r\nContent-Length: '
+                                     + str(len(jpeg)).encode() + b'\r\n\r\n' + jpeg + b'\r\n')
+                    self.wfile.flush()
+                    last_sent = time.monotonic()
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                return
+
+        def do_POST(self):
+            if not self._host_ok():
+                return self._reply(403, {'ok': False, 'message': 'forbidden'})
+            path = urlparse(self.path).path
+            known = ('/api/start', '/api/stop', '/api/mark', '/api/record_all', '/api/stop_all',
+                     '/api/sessions/reveal')
+            reveal = re.fullmatch(r'/api/takes/([^/]+)/reveal', path)
+            if path not in known and not reveal and not path.startswith('/api/cameras/'):
+                return self._reply(404, {'ok': False, 'message': 'unknown_route'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if length > 4096:
+                    return self._reply(413, {'ok': False, 'message': 'request too large'})
                 body = json.loads(self.rfile.read(length) or b'{}')
-                if not isinstance(body,dict): raise ValueError('Expected JSON object')
-            except (ValueError,UnicodeDecodeError) as e:
-                return self._reply(400,{'ok':False,'message':str(e)})
-            if path == '/api/start': ok,msg = capture.start(str(body.get('source','api'))[:60], body.get('take_id'))
-            elif path == '/api/stop': ok,msg = capture.stop(str(body.get('source','api'))[:60])
-            else: ok,msg = capture.mark(str(body.get('label','mat_tap'))[:80])
-            return self._reply(200 if ok else 409,{'ok':ok,'message':msg,'take_id':capture.status().get('take_id'),'status':capture.status()})
-        def log_message(self,fmt,*args):
-            # Keep repetitive browser polling from flooding the console.
-            if not self.path.startswith('/api/latest'): super().log_message(fmt,*args)
+                if not isinstance(body, dict):
+                    raise ValueError('Expected JSON object')
+            except (ValueError, UnicodeDecodeError) as e:
+                return self._reply(400, {'ok': False, 'message': str(e)})
+            source = str(body.get('source', 'api'))[:60]
+            if reveal or path == '/api/sessions/reveal':
+                code, reply = orch.reveal(unquote(reveal.group(1)) if reveal else None)
+                return self._reply(code, reply)
+            if path == '/api/record_all':
+                code, reply = orch.record_all(source)
+                return self._reply(code, reply)
+            if path == '/api/stop_all':
+                code, reply = orch.stop_all(source)
+                return self._reply(code, reply)
+            if path.startswith('/api/cameras/'):
+                return self._camera_command(path.rsplit('/', 1)[1], body)
+            if path == '/api/start':
+                ok, msg = capture.start(source, body.get('take_id'))
+            elif path == '/api/stop':
+                ok, msg = capture.stop(source)
+            else:
+                ok, msg = capture.mark(str(body.get('label', 'mat_tap'))[:80], source)
+            status = capture.status()
+            warnings = status['take_warnings'] if path == '/api/start' and ok else []
+            return self._reply(200 if ok else 409, {
+                'ok': ok, 'message': msg, 'take_id': status.get('take_id'),
+                'folder': status.get('session_folder'), 'warnings': warnings, 'status': status})
+
+        def _camera_command(self, action, body):
+            cams = orch.cameras
+            if cams is None:
+                return self._reply(409, {'ok': False, 'message': orch.cameras_off_reason})
+            key = body.get('key')
+            key = str(key)[:200] if key not in (None, '') else None
+            extra = {}
+            try:
+                if action == 'connect':
+                    password = body.get('password')
+                    password = str(password) if password not in (None, '') else None
+                    ok, msg, needs = cams.connect(key, password, bool(body.get('remember', True)))
+                    extra['needs_password'] = needs
+                elif action == 'disconnect':
+                    ok, msg = cams.disconnect(key)
+                elif action == 'identify':
+                    ok, msg = cams.identify(key)
+                elif action == 'forget':
+                    ok, msg = cams.forget_password(key)
+                elif action == 'add':
+                    ok, msg, extra['key'] = cams.add_manual(str(body.get('host', ''))[:100])
+                elif action == 'remove':
+                    ok, msg = cams.remove(key)
+                elif action == 'assign':
+                    ok, msg = cams.assign(str(body.get('slot')), key)
+                elif action == 'enable':
+                    ok, msg = cams.set_enabled(str(body.get('slot')), bool(body.get('enabled')))
+                else:
+                    return self._reply(404, {'ok': False, 'message': 'unknown camera action'})
+            except Exception as e:
+                ok, msg = False, f'{action} failed: {_short(e) if str(e) else type(e).__name__}'
+            return self._reply(200 if ok else 409, {'ok': ok, 'message': msg, **extra})
+
+        def log_message(self, fmt, *args):
+            # Keep repetitive dashboard polling out of the log (request lines only: bodies are never logged).
+            if not self.path.startswith(QUIET_PATHS):
+                super().log_message(fmt, *args)
     return Handler
 
 
-def main():
-    p=argparse.ArgumentParser(description='Record existing ESP32 matrix frames alongside CineRemote')
-    p.add_argument('--serial',help='Use auto to find a single /dev/cu.usbmodem* ESP32, or specify an exact Mac device path')
-    p.add_argument('--baud',type=int,default=115200)
-    p.add_argument('--output',default='sessions')
-    p.add_argument('--http-port',type=int,default=8765)
-    p.add_argument('--demo',action='store_true',help='Only simulated matrix data')
-    args=p.parse_args()
-    if not args.serial and not args.demo:p.error('Specify --serial or --demo')
-    cap=Capture(output=args.output,port=args.serial,baud=args.baud,demo=args.demo)
-    cap.run_serial()
-    server=ThreadingHTTPServer(('127.0.0.1',args.http_port),make_handler(cap))
-    print(f'Open http://127.0.0.1:{args.http_port}  (original MDE pressure viewer + session controls)')
-    print('Keep CineRemote running; it remains the camera controller.')
-    try:server.serve_forever(poll_interval=0.1)
-    except KeyboardInterrupt:pass
-    finally:
-        server.server_close()
-        cap.stop('server_exit')
-        cap._stop_thread.set()
-        if cap._thread:cap._thread.join(timeout=2)
+def read_local_config(path):
+    """KEY="value" lines from capture.local.sh (a shell file; only simple assignments are understood).
+    A missing file gives {}; an unreadable one is reported and gives {}."""
+    settings = {}
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return settings
+    except OSError as e:
+        log(f'config: cannot read {path}: {e}')
+        return settings
+    for line in text.splitlines():
+        m = re.fullmatch(r'\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*?)\s*', line)
+        if not m or line.lstrip().startswith('#'):
+            continue
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        settings[m.group(1)] = value
+    return settings
 
-if __name__=='__main__':main()
+
+def setup_logging():
+    """Library logs (CineRemote's 'record: ...' lines, cameras.py) to stdout next to log()'s lines."""
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s: %(message)s', datefmt='%H:%M:%S',
+                        stream=sys.stdout)
+    # cineremote.signaling logs 'connecting ws://...' on every retry; cameras.py logs connect problems
+    # when they change instead.
+    for noisy in ('aiortc', 'aioice', 'websockets', 'zeroconf', 'cineremote.signaling'):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description='MDE Capture: record the 18x64 pressure mat, a Bluetooth heart-rate '
+                                            'strap and two Blackmagic Camera iPhones from one dashboard')
+    p.add_argument('--serial', help='auto to find the ESP32-S3 /dev/cu.usbmodem* port, or an exact device path')
+    p.add_argument('--baud', type=int, default=115200)
+    p.add_argument('--output', default='sessions', help='folder holding the take folders (default: sessions)')
+    p.add_argument('--http-port', type=int, default=8765)
+    p.add_argument('--demo', action='store_true',
+                   help='simulated mat, simulated phones (and, with --hr-name, a simulated strap): opens no serial '
+                        'port, no Bluetooth and no network connection')
+    p.add_argument('--hr-name', metavar='NAME',
+                   help='record the heart-rate strap advertising EXACTLY this Bluetooth name, '
+                        'e.g. "WHOOP 5C00012342". Omit (or pass "") to record without heart rate.')
+    p.add_argument('--config', type=Path, metavar='FILE',
+                   help='capture.local.sh: HR_NAME and SERIAL_PORT used when --hr-name / --serial are not given '
+                        '(read here, not by the launcher\'s shell, because macOS may block the shell from '
+                        'reading files in Downloads/Documents)')
+    cam = p.add_argument_group('cameras')
+    cam.add_argument('--no-cameras', action='store_true',
+                     help="don't control the phones (mat + HR only; e.g. when CineRemote's own window controls "
+                          'them through patch_cineremote_onebutton.py)')
+    cam.add_argument('--cineremote-root', type=Path, default=HERE / 'cineremote_onebutton_source',
+                     help='the CineRemote clone setup.sh made (default: cineremote_onebutton_source next to this file)')
+    cam.add_argument('--cameras-config', type=Path, metavar='FILE',
+                     help='slot assignments and phones added by IP (default: cameras.local.json next to this file; '
+                          'in --demo nothing is saved unless this is given)')
+    cam.add_argument('--preview-fps', type=float, default=12.0, help='dashboard preview frame rate (default 12)')
+    cam.add_argument('--preview-size', type=int, default=640, help='preview long side in pixels (default 640)')
+    cam.add_argument('--camera-debug', action='store_true',
+                     help="log what the phones send that the session doesn't handle (message kinds, extra data "
+                          'channels, undecodable messages) to logs/camera_<phone>.log')
+    args = p.parse_args(argv)
+    if args.config is not None:
+        settings = read_local_config(args.config)
+        if args.hr_name is None:
+            args.hr_name = settings.get('HR_NAME') or None
+        if args.serial is None and not args.demo:
+            args.serial = settings.get('SERIAL_PORT') or 'auto'
+    if not args.serial and not args.demo:
+        p.error('Specify --serial or --demo')
+    setup_logging()
+    cap = Capture(output=args.output, port=args.serial, baud=args.baud, demo=args.demo, hr_name=args.hr_name)
+    cams = None
+    if not args.no_cameras:
+        import cameras as cameras_mod
+        config = args.cameras_config or (None if args.demo else HERE / 'cameras.local.json')
+        cams = cameras_mod.CameraManager(
+            demo=args.demo, cineremote_root=args.cineremote_root, config_path=config,
+            preview_fps=args.preview_fps, preview_size=args.preview_size,
+            debug_dir=(HERE / 'logs') if args.camera_debug else None)
+    orch = Orchestrator(cap, cams)
+    try:
+        server = ThreadingHTTPServer(('127.0.0.1', args.http_port), make_handler(cap, orch))
+    except OSError as e:
+        print(f'Cannot listen on 127.0.0.1:{args.http_port}: {e}. Is MDE Capture already running?', flush=True)
+        return 1
+    cap.run_serial()
+    cap.run_hr()
+    if cams is not None:
+        cams.start()
+
+    def on_term(signum, frame):
+        raise KeyboardInterrupt   # Stop MDE Capture sends SIGTERM: close the take and the phones cleanly
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGHUP, on_term)
+    print(f'Open http://127.0.0.1:{args.http_port}  (MDE Capture dashboard; mat viewer at /viewer?bridge=1)',
+          flush=True)
+    if cap.hr_name:
+        print(f'Heart rate: {"simulated" if args.demo else "Bluetooth"} strap named exactly "{cap.hr_name}"', flush=True)
+    print('Cameras: ' + ('off (--no-cameras)' if cams is None else 'simulated phones' if args.demo
+                         else 'controlled from the dashboard; keep CineRemote closed'), flush=True)
+    try:
+        server.serve_forever(poll_interval=0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)   # let the take and the phone sessions close even if signalled again
+        orch.stopping.set()
+        server.server_close()
+        orch.shutdown()
+        log('stopped')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

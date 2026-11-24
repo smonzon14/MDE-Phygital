@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Load a take recorded by session_server.py. The format is in docs/session_format.md.
+
+    from load_take import load_take
+    take = load_take('sessions/T0001_20261124_145403')
+    take.pressure        # (frames, rows, cols) uint16, in take.units (mV)
+    take.t_s             # (frames,) seconds since take start; take.t_ns is the exact int64
+    take.hr              # dict of arrays, one entry per notification: t_ns, t_s, bpm, rr_ms, ...
+    take.beats           # dict of arrays, one entry per beat interval: t_ns, t_s, rr_ms, rejected
+    take.env             # dict of arrays: t_ns, t_s, temp_c, humidity_pct (NaN where not sent)
+    take.events          # list of dicts: t_ns, t_s, event, source, label
+    take.mat_info        # dict of arrays from the board's I lines: t_ns, t_s, fps, scan_ms, ...
+    take.manifest        # take.json
+    take.warnings        # from the manifest, plus anything odd found while loading
+
+All times share one clock: host receipt time, ns since take start. take.unix_ns(t_ns)
+converts to Unix time. pandas users: pd.DataFrame(take.hr), pd.DataFrame(take.events).
+
+Command line:
+    python load_take.py sessions/T0001_...                       # summary
+    python load_take.py sessions/T0001_... --npz [out.npz]       # all arrays in one .npz
+    python load_take.py sessions/T0001_... --frames-csv out.csv  # per-frame sum / active cells / peak
+
+read_manifest, pressure_times_ns and read_csv need only the standard library; the rest needs numpy.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+from pathlib import Path
+import re
+import struct
+import sys
+
+FORMAT = 'mde-take'
+SUPPORTED_SCHEMA = 1
+
+
+class TakeFormatError(ValueError):
+    pass
+
+
+# ---- stdlib-only helpers --------------------------------------------------------------
+
+def read_manifest(folder):
+    folder = Path(folder)
+    path = folder / 'take.json'
+    if not path.is_file():
+        if (folder / 'session.json').is_file():
+            raise TakeFormatError(f'{folder} is an old-format take (session.json + pressure_frames.jsonl); '
+                                  'load_take.py reads take.json takes only')
+        raise TakeFormatError(f'No take.json in {folder}')
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    if manifest.get('format') != FORMAT:
+        raise TakeFormatError(f'{path}: format is {manifest.get("format")!r}, expected {FORMAT!r}')
+    if int(manifest.get('schema_version', 0)) > SUPPORTED_SCHEMA:
+        raise TakeFormatError(f'{path}: schema_version {manifest["schema_version"]} is newer than this loader '
+                              f'({SUPPORTED_SCHEMA}); update load_take.py')
+    return manifest
+
+
+def stream_info(manifest, name):
+    for entry in manifest.get('streams', []):
+        if entry.get('name') == name:
+            return entry
+    return None
+
+
+def pressure_file(folder, manifest):
+    """(path, rows, cols, record_bytes, complete_records, leftover_bytes)."""
+    entry = stream_info(manifest, 'pressure')
+    if entry is None:
+        raise TakeFormatError('take.json lists no pressure stream')
+    rows, cols, record = int(entry['rows']), int(entry['cols']), int(entry['record_bytes'])
+    if record != 8 + 2 * rows * cols or entry.get('header_bytes', 0) != 0:
+        raise TakeFormatError(f'Unexpected pressure layout: {record} bytes per record for {rows}x{cols}')
+    path = Path(folder) / entry['file']
+    size = path.stat().st_size if path.exists() else 0
+    return path, rows, cols, record, size // record, size % record
+
+
+def pressure_times_ns(folder, manifest=None):
+    """t_ns of every complete pressure record, as a list of ints (no numpy needed)."""
+    manifest = manifest or read_manifest(folder)
+    path, _, _, record, count, _ = pressure_file(folder, manifest)
+    out = []
+    if count == 0:
+        return out
+    per_chunk = max(1, (1 << 20) // record)
+    with open(path, 'rb') as f:
+        while len(out) < count:
+            chunk = f.read(record * min(per_chunk, count - len(out)))
+            n = len(chunk) // record
+            if n == 0:
+                break
+            out.extend(struct.unpack_from('<q', chunk, i * record)[0] for i in range(n))
+    return out
+
+
+def read_csv(folder, name, manifest=None):
+    """(header, rows, problems) for one CSV stream, or None if the take doesn't have it.
+    Only complete lines count: a last line cut off by a crash is dropped and reported."""
+    manifest = manifest or read_manifest(folder)
+    entry = stream_info(manifest, name)
+    if entry is None:
+        return None
+    path = Path(folder) / entry['file']
+    problems = []
+    if not path.exists():
+        return [], [], [f'{entry["file"]} is missing']
+    text = path.read_text(encoding='utf-8', errors='replace')
+    if text and not text.endswith('\n'):
+        text = text[:text.rfind('\n') + 1]
+        problems.append(f'{entry["file"]}: incomplete last line ignored')
+    rows = list(csv.reader(io.StringIO(text)))
+    header, body = (rows[0], rows[1:]) if rows else ([], [])
+    good = [r for r in body if len(r) == len(header)]
+    if len(good) != len(body):
+        problems.append(f'{entry["file"]}: {len(body) - len(good)} malformed row(s) ignored')
+    return header, good, problems
+
+
+def parse_info_line(line):
+    out = {}
+    for item in line.split(',')[1:]:
+        key, sep, value = item.partition('=')
+        if sep:
+            out[key] = float(value) if re.fullmatch(r'-?\d+(\.\d+)?', value) else value
+    return out
+
+
+# ---- numpy loader ---------------------------------------------------------------------
+
+class Take:
+    """Everything in one take folder. Build it with load_take()."""
+
+    def __init__(self, folder, manifest):
+        self.folder = Path(folder)
+        self.manifest = manifest
+        self.take_id = manifest.get('take_id')
+        self.warnings = list(manifest.get('warnings') or [])
+        self.t_ns = self.t_s = self.pressure = None
+        self.rows = self.cols = self.units = None
+        self.hr = self.beats = self.env = self.mat_info = None
+        self.events, self.status = [], []
+
+    @property
+    def stopped_cleanly(self):
+        return self.manifest.get('stopped_at') is not None
+
+    @property
+    def duration_s(self):
+        stop = self.manifest.get('clock', {}).get('stop_t_ns')
+        if stop is not None:
+            return stop / 1e9
+        return float(self.t_s[-1]) if self.t_s is not None and len(self.t_s) else 0.0
+
+    def unix_ns(self, t_ns):
+        """Unix time (ns) of take times (t_ns): anchor_unix_ns + t_ns."""
+        import numpy as np
+        return int(self.manifest['clock']['anchor_unix_ns']) + np.asarray(t_ns, dtype=np.int64)
+
+    def __repr__(self):
+        n = 0 if self.pressure is None else len(self.pressure)
+        return (f'<Take {self.take_id}: {n} frames {self.rows}x{self.cols} {self.units}, '
+                f'{0 if self.hr is None else len(self.hr["t_ns"])} HR, {len(self.events)} events>')
+
+
+def _ints(values):
+    import numpy as np
+    return np.array([int(v) for v in values], dtype=np.int64)
+
+
+def _objects(items):
+    """1-D object array (one Python list per entry), whatever the list lengths."""
+    import numpy as np
+    out = np.empty(len(items), dtype=object)
+    for i, item in enumerate(items):
+        out[i] = item
+    return out
+
+
+def _floats(values):
+    import numpy as np
+    return np.array([float(v) if v not in ('', None) else np.nan for v in values], dtype=np.float64)
+
+
+def load_take(folder, mmap=False):
+    """Read a take folder. With mmap=True the pressure array is a read-only memory map
+    (useful for long takes); otherwise it is an ordinary in-memory array."""
+    import numpy as np
+    folder = Path(folder)
+    manifest = read_manifest(folder)
+    take = Take(folder, manifest)
+    if not take.stopped_cleanly:
+        take.warnings.append('Take was not stopped cleanly (no stop time in take.json); '
+                             'counts come from the files.')
+
+    # pressure
+    path, rows, cols, record, count, leftover = pressure_file(folder, manifest)
+    entry = stream_info(manifest, 'pressure')
+    take.rows, take.cols, take.units = rows, cols, entry.get('units')
+    dtype = np.dtype([('t_ns', '<i8'), ('values', '<u2', (rows, cols))])
+    assert dtype.itemsize == record
+    if leftover:
+        take.warnings.append(f'{path.name} ends with a partial record ({leftover} bytes ignored).')
+    if entry.get('count') is not None and entry['count'] != count:
+        take.warnings.append(f'take.json says {entry["count"]} pressure frames, {path.name} holds {count}.')
+    if count == 0:
+        records = np.zeros(0, dtype=dtype)
+    elif mmap:
+        records = np.memmap(path, dtype=dtype, mode='r', shape=(count,))
+    else:
+        records = np.fromfile(path, dtype=dtype, count=count)
+    take.t_ns = records['t_ns'] if mmap else records['t_ns'].copy()
+    take.pressure = records['values'] if mmap else np.ascontiguousarray(records['values'])
+    take.t_s = take.t_ns / 1e9
+
+    def table(name):
+        result = read_csv(folder, name, manifest)
+        if result is None:
+            return None, None
+        header, rows_, problems = result
+        take.warnings.extend(problems)
+        entry_ = stream_info(manifest, name)
+        if entry_.get('count') is not None and entry_['count'] != len(rows_):
+            take.warnings.append(f'take.json says {entry_["count"]} rows in {entry_["file"]}, '
+                                 f'found {len(rows_)}.')
+        cols_ = {h: [r[i] for r in rows_] for i, h in enumerate(header)}
+        return cols_, len(rows_)
+
+    # heart rate: one entry per notification, and one per beat interval
+    cols_, n = table('hr')
+    if cols_ is not None:
+        def split(text, conv):
+            return [conv(x) for x in text.split(';')] if text else []
+        rr = [split(x, float) for x in cols_['rr_ms']]
+        bad = [split(x, lambda v: v == '1') for x in cols_['rr_rejected']]
+        t = _ints(cols_['t_ns'])
+        take.hr = {
+            't_ns': t, 't_s': t / 1e9, 'bpm': _ints(cols_['bpm']),
+            'rr_ms': _objects(rr), 'rr_rejected': _objects(bad),
+            'flags': np.array([int(x, 16) for x in cols_['flags']], dtype=np.int64),
+            'contact': np.array(cols_['contact'], dtype=str), 'energy_kj': _floats(cols_['energy_kj']),
+            'raw_hex': np.array(cols_['raw_hex'], dtype=str),
+        }
+        # The last interval in a notification ends (about) when it arrived; earlier ones count back from it
+        # (the tools/hr_monitor rule). These beat times are estimates.
+        beat_t, beat_rr, beat_bad, beat_row = [], [], [], []
+        for row, (t_end, intervals, rejected) in enumerate(zip(t.tolist(), rr, bad)):
+            tb, items = t_end, []
+            for ms, is_bad in zip(reversed(intervals), reversed(rejected)):
+                items.append((tb, ms, is_bad))
+                tb -= int(round(ms * 1e6))
+            for tb_, ms, is_bad in reversed(items):
+                beat_t.append(tb_)
+                beat_rr.append(ms)
+                beat_bad.append(is_bad)
+                beat_row.append(row)
+        bt = np.array(beat_t, dtype=np.int64)
+        take.beats = {'t_ns': bt, 't_s': bt / 1e9, 'rr_ms': np.array(beat_rr, dtype=np.float64),
+                      'rejected': np.array(beat_bad, dtype=bool), 'hr_row': np.array(beat_row, dtype=np.int64)}
+
+    # environment
+    cols_, n = table('env')
+    if cols_ is not None:
+        t = _ints(cols_['t_ns'])
+        take.env = {'t_ns': t, 't_s': t / 1e9, 'temp_c': _floats(cols_['temp_c']),
+                    'humidity_pct': _floats(cols_['humidity_pct'])}
+
+    # events
+    cols_, n = table('events')
+    if cols_ is not None:
+        take.events = [{'t_ns': int(t), 't_s': int(t) / 1e9, 'event': e, 'source': s, 'label': l}
+                       for t, e, s, l in zip(cols_['t_ns'], cols_['event'], cols_['source'], cols_['label'])]
+
+    # mat status lines (I, C, ...) verbatim, plus the I lines as columns
+    cols_, n = table('mat_status')
+    if cols_ is not None:
+        take.status = [{'t_ns': int(t), 't_s': int(t) / 1e9, 'line': line}
+                       for t, line in zip(cols_['t_ns'], cols_['line'])]
+        info = [(s['t_ns'], parse_info_line(s['line'])) for s in take.status if s['line'].startswith('I,')]
+        keys = sorted({k for _, d in info for k in d})
+        t = np.array([ti for ti, _ in info], dtype=np.int64)
+        take.mat_info = {'t_ns': t, 't_s': t / 1e9}
+        for k in keys:
+            values = [d.get(k) for _, d in info]
+            if all(isinstance(v, float) or v is None for v in values):
+                take.mat_info[k] = np.array([np.nan if v is None else v for v in values], dtype=np.float64)
+            else:
+                take.mat_info[k] = np.array(['' if v is None else str(v) for v in values], dtype=str)
+    return take
+
+
+# ---- exports --------------------------------------------------------------------------
+
+def frame_summary(take, threshold=50):
+    """Per frame: sum of values, cells above threshold, peak (what pressure_summary.csv used to hold)."""
+    import numpy as np
+    flat = take.pressure.reshape(len(take.pressure), -1)
+    return {'frame': np.arange(len(flat)), 't_ns': take.t_ns,
+            'sum': flat.sum(axis=1, dtype=np.int64), f'cells_gt_{threshold}': (flat > threshold).sum(axis=1),
+            'peak': flat.max(axis=1) if len(flat) else np.zeros(0, dtype=np.uint16)}
+
+
+def export_npz(take, path):
+    """Every stream as plain arrays in one compressed .npz (np.load needs no allow_pickle)."""
+    import numpy as np
+    arrays = {'pressure': np.asarray(take.pressure), 't_ns': np.asarray(take.t_ns),
+              'manifest_json': np.array(json.dumps(take.manifest))}
+    if take.hr is not None:
+        arrays.update(hr_t_ns=take.hr['t_ns'], hr_bpm=take.hr['bpm'], beat_t_ns=take.beats['t_ns'],
+                      beat_rr_ms=take.beats['rr_ms'], beat_rejected=take.beats['rejected'])
+    if take.env is not None:
+        arrays.update(env_t_ns=take.env['t_ns'], env_temp_c=take.env['temp_c'],
+                      env_humidity_pct=take.env['humidity_pct'])
+    arrays.update(event_t_ns=np.array([e['t_ns'] for e in take.events], dtype=np.int64),
+                  event_name=np.array([e['event'] for e in take.events], dtype=str),
+                  event_source=np.array([e['source'] for e in take.events], dtype=str),
+                  event_label=np.array([e['label'] for e in take.events], dtype=str))
+    np.savez_compressed(path, **arrays)
+
+
+def summary(take):
+    import numpy as np
+    m = take.manifest
+    lines = [f'{take.take_id}  ({"stopped cleanly" if take.stopped_cleanly else "NOT stopped cleanly"})',
+             f'  started {m.get("started_at")}, {take.duration_s:.1f} s, started by {m.get("record_source")}']
+    n = len(take.t_ns)
+    if n > 1:
+        dt = np.diff(take.t_ns) / 1e6
+        lines.append(f'  pressure: {n} frames {take.rows}x{take.cols} {take.units}, '
+                     f'{(n - 1) / ((take.t_ns[-1] - take.t_ns[0]) / 1e9):.1f} fps '
+                     f'(median interval {np.median(dt):.1f} ms, longest {dt.max():.0f} ms)')
+    else:
+        lines.append(f'  pressure: {n} frames')
+    if take.hr is not None:
+        bpm = take.hr['bpm']
+        text = f'  heart rate: {len(bpm)} notifications'
+        if len(bpm):
+            text += (f', {bpm.min()}-{bpm.max()} bpm (mean {bpm.mean():.1f}), {len(take.beats["rr_ms"])} beat '
+                     f'intervals ({int(take.beats["rejected"].sum())} rejected)')
+        lines.append(text)
+    if take.env is not None and len(take.env['t_ns']):
+        temp, hum = take.env['temp_c'], take.env['humidity_pct']
+        parts = []
+        if np.isfinite(temp).any():
+            parts.append(f'{np.nanmin(temp):.2f}-{np.nanmax(temp):.2f} C')
+        if np.isfinite(hum).any():
+            parts.append(f'{np.nanmin(hum):.1f}-{np.nanmax(hum):.1f} %RH')
+        lines.append(f'  environment: {len(take.env["t_ns"])} rows' + (', ' + ', '.join(parts) if parts else ''))
+    lines.append(f'  mat status lines: {len(take.status)}')
+    lines.append('  events: ' + ', '.join(f'{e["event"]}@{e["t_s"]:.2f}s' + (f' "{e["label"]}"' if e['event'] == 'marker' else '')
+                                         for e in take.events))
+    for w in take.warnings:
+        lines.append(f'  WARNING: {w}')
+    return '\n'.join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Summarize or export a take recorded by session_server.py')
+    ap.add_argument('take', type=Path, help='take folder (holds take.json)')
+    ap.add_argument('--npz', nargs='?', const='', metavar='OUT', help='export every stream to .npz '
+                    '(default: <take>/<take_id>.npz)')
+    ap.add_argument('--frames-csv', type=Path, metavar='OUT', help='per-frame sum / active cells / peak as CSV')
+    ap.add_argument('--threshold', type=int, default=50, help='active-cell threshold for --frames-csv (default 50)')
+    args = ap.parse_args(argv)
+    try:
+        take = load_take(args.take)
+    except TakeFormatError as e:
+        ap.error(str(e))
+    print(summary(take))
+    if args.npz is not None:
+        out = Path(args.npz) if args.npz else take.folder / f'{take.take_id}.npz'
+        export_npz(take, out)
+        print(f'Wrote {out}')
+    if args.frames_csv:
+        table = frame_summary(take, args.threshold)
+        with args.frames_csv.open('w', newline='') as f:
+            w = csv.writer(f, lineterminator='\n')
+            w.writerow(list(table))
+            w.writerows(zip(*(v.tolist() for v in table.values())))
+        print(f'Wrote {args.frames_csv}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,70 +1,117 @@
+import csv
 import json
 import tempfile
 import threading
 import time
 import unittest
+from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from session_server import Capture, make_handler
+
+import session_server
+from session_server import Capture, SimulatedHRSource, make_handler
+
+session_server.VERBOSE = False
+
 
 class TestReliability(unittest.TestCase):
     def _wait(self, cap, seconds=3):
-        until=time.monotonic()+seconds
-        while cap.latest is None and time.monotonic()<until:
+        until = time.monotonic() + seconds
+        while cap.latest is None and time.monotonic() < until:
             time.sleep(0.03)
         self.assertIsNotNone(cap.latest)
 
     def test_pressure_can_stop_if_serial_connection_fails(self):
         with tempfile.TemporaryDirectory() as td:
-            cap=Capture(td,demo=True)
+            cap = Capture(td, demo=True)
             cap.run_serial()
             try:
                 self._wait(cap)
-                ok,_=cap.start()
+                ok, _ = cap.start()
                 self.assertTrue(ok)
                 with cap.lock:
-                    cap.serial_error='fake unplug'
-                status=cap.status()
+                    cap.serial_error = 'fake unplug'
+                status = cap.status()
                 self.assertTrue(status['active'])
                 self.assertFalse(status['pressure_live'])
-                ok,folder=cap.stop()
+                ok, folder = cap.stop()
                 self.assertTrue(ok)
-                s=json.loads((Path(folder)/'session.json').read_text())
-                self.assertIsNotNone(s['stop'])
+                m = json.loads((Path(folder) / 'take.json').read_text())
+                self.assertIsNotNone(m['stopped_at'])
             finally:
-                cap._stop_thread.set()
-                cap._thread.join(timeout=2)
+                cap.close()
+
+    def test_refuses_without_live_pressure(self):
+        with tempfile.TemporaryDirectory() as td:
+            cap = Capture(td, demo=True)
+            ok, msg = cap.start()
+            self.assertFalse(ok)
+            self.assertIn('No pressure frames', msg)
+            self.assertFalse(any(Path(td).iterdir()))
 
     def test_http_start_mark_stop(self):
         with tempfile.TemporaryDirectory() as td:
-            cap=Capture(td,demo=True)
+            cap = Capture(td, demo=True, hr_name='WHOOP TEST')
             cap.run_serial()
             self._wait(cap)
-            srv=ThreadingHTTPServer(('127.0.0.1',0),make_handler(cap))
-            thread=threading.Thread(target=srv.serve_forever,daemon=True)
+            srv = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(cap))
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
             thread.start()
-            base=f'http://127.0.0.1:{srv.server_address[1]}'
-            def call(name,body=None):
-                data=json.dumps(body or {}).encode()
-                req=Request(base+'/api/'+name,data=data,headers={'Content-Type':'application/json'},method='POST')
-                with urlopen(req, timeout=3) as f:return json.load(f)
-            try:
-                with urlopen(base+'/api/latest') as r:
-                    status=json.load(r)
-                self.assertTrue(status['pressure_live'])
-                self.assertEqual(status['matrix_shape'],[18,64])
-                start=call('start',{'source':'test'})
-                self.assertTrue(start['ok'])
-                self.assertTrue(call('mark',{'label':'mat_press'})['ok'])
-                end=call('stop',{'source':'test'})
-                self.assertTrue(end['ok'])
-                folder=Path(end['message'])
-                self.assertTrue((folder/'session.json').exists())
-                self.assertTrue((folder/'events.jsonl').exists())
-                events=(folder/'events.jsonl').read_text()
-                self.assertIn('mat_press',events)
-            finally:
-                srv.shutdown();srv.server_close();cap._stop_thread.set();cap._thread.join(timeout=2)
+            base = f'http://127.0.0.1:{srv.server_address[1]}'
 
-if __name__=='__main__':unittest.main()
+            def call(name, body=None):
+                data = json.dumps(body or {}).encode()
+                req = Request(base + '/api/' + name, data=data, headers={'Content-Type': 'application/json'},
+                              method='POST')
+                try:
+                    with urlopen(req, timeout=3) as f:
+                        return f.status, json.load(f)
+                except HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read())
+            try:
+                with urlopen(base + '/api/latest') as r:
+                    status = json.load(r)
+                self.assertTrue(status['pressure_live'])
+                self.assertEqual(status['matrix_shape'], [18, 64])
+                self.assertEqual(len(status['latest_frame']['values']), 18 * 64)
+                for key in ('hr_enabled', 'hr_live', 'hr_bpm', 'hr_age_ms', 'hr_name', 'hr_battery_pct', 'hr_state'):
+                    self.assertIn(key, status)
+                # The HR strap isn't up yet: the take starts anyway, with a warning.
+                code, start = call('start', {'source': 'CineRemote one-button'})
+                self.assertEqual(code, 200)
+                self.assertTrue(start['ok'])
+                self.assertIn('WARNING', start['message'])
+                self.assertTrue(start['warnings'])
+                self.assertEqual(start['take_id'], Path(start['folder']).name)
+                code, again = call('start', {'source': 'CineRemote one-button'})
+                self.assertEqual((code, again['ok']), (409, False))
+                cap.run_hr(SimulatedHRSource(cap, 'WHOOP TEST', period_s=0.02, connect_delay_s=0))
+                code, mark = call('mark', {'label': 'mat_press', 'source': 'test'})
+                self.assertTrue(mark['ok'])
+                time.sleep(0.3)
+                with urlopen(base + '/api/status') as r:
+                    status = json.load(r)
+                self.assertTrue(status['hr_live'])
+                self.assertGreater(status['hr_count'], 0)
+                code, end = call('stop', {'source': 'CineRemote one-button'})
+                self.assertEqual(code, 200)
+                self.assertTrue(end['ok'])
+                folder = Path(end['message'])
+                self.assertTrue((folder / 'take.json').exists())
+                with open(folder / 'events.csv', newline='') as f:
+                    events = list(csv.DictReader(f))
+                self.assertEqual(events[0]['source'], 'CineRemote one-button')
+                self.assertIn(('marker', 'test', 'mat_press'), [(e['event'], e['source'], e['label']) for e in events])
+                self.assertIn('hr_connected', [e['event'] for e in events])
+                code, end = call('stop')
+                self.assertEqual((code, end['ok']), (409, False))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                cap.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

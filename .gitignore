@@ -28,6 +28,9 @@ tools/cineremote_sync/sessions/
 tools/cineremote_sync/logs/
 tools/cineremote_sync/*.pid
 tools/cineremote_sync/.mde_capture_*.pid
+tools/cineremote_sync/capture.local.sh
+tools/cineremote_sync/cameras.local.json
+tools/cineremote_sync/cameras.local.json.tmp
 **/__pycache__/
 *.pyc
 *.mov

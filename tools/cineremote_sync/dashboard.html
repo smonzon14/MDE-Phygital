@@ -1,0 +1,1818 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDE Capture</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f13;
+    --panel: #151820;
+    --line: #262b36;
+    --grid: #1c2029;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --live: #3ccf91;
+    --warn: #f2b84b;
+    --off: #5b6275;
+    --accent: #fca50a;
+    --hr: #ff7a59;
+    --beat: #4cc9f0;
+    --bad: #f25f5c;
+    --mark: #a78bfa;
+    --sim: #a78bfa;
+    --rec: #e65c5c;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  /* ---- buttons / inputs (as in hr_monitor and the mat viewer) ---- */
+  button, select, input {
+    font: inherit; color: var(--text); background: #222734; border: 1px solid #323848; border-radius: 8px; padding: 5px 11px;
+  }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { background: #2a3040; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.small { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+  button.link { background: none; border: 0; color: var(--muted); padding: 0 4px; }
+  button.danger { color: var(--bad); border-color: #4a2b30; }
+  select { padding: 4px 8px; }
+  input[type="text"], input[type="password"], input[type="number"] { background: #0f1218; }
+  input[type="number"] { width: 6.5ch; font-family: var(--mono); padding: 3px 6px; font-size: 13px; }
+  input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+  a { color: var(--beat); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .chip { font-family: var(--mono); font-size: 12px; color: var(--text); background: #1d212b; border: 1px solid var(--line);
+          border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  .chip.warn { color: var(--warn); border-color: #4a3d22; }
+  .chip.error { color: #ffd9d8; background: #3a1d1f; border-color: #6b2d2f; }
+  .chip.info { color: var(--muted); }
+  .chip.live { color: var(--live); border-color: #1f4a37; }
+  .chip.demo { color: var(--sim); border-color: #3b3159; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; display: inline-block; }
+  .dot.live { background: var(--live); box-shadow: 0 0 8px var(--live); }
+  .dot.ok { background: var(--live); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .muted { color: var(--muted); }
+  .warn-t { color: var(--warn); }
+  .bad-t { color: var(--bad); }
+  .live-t { color: var(--live); }
+
+  /* ---- top bar ---- */
+  header.topbar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+    padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
+  .take { display: flex; align-items: center; gap: 10px; min-width: 250px; }
+  .recdot { width: 14px; height: 14px; border-radius: 50%; background: #3a3f4c; flex: none; }
+  .recdot.on { background: var(--rec); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(230, 92, 92, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(230, 92, 92, 0); } }
+  .take-id { font-family: var(--mono); font-size: 12px; color: var(--muted); line-height: 1.2; white-space: nowrap; }
+  .take-id.on { color: var(--text); }
+  .elapsed { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1.1; letter-spacing: 0.01em; }
+  .elapsed.idle { color: var(--off); }
+  .stats { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button.stat { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); padding: 3px 10px;
+                border-radius: 999px; background: #1d212b; border: 1px solid var(--line); color: var(--text); }
+  button.stat:hover:not(:disabled), button.stat[aria-expanded="true"] { background: #262b38; border-color: #3a4152; }
+  button.stat:focus-visible, .pop button:focus-visible { outline: 2px solid var(--beat); outline-offset: 1px; }
+  button.stat .lbl { white-space: nowrap; }
+  .dot.off { background: var(--off); }
+  .dot.rec { background: var(--rec); animation: pulse 1.2s ease-in-out infinite; }
+  button.warnbtn .icon { font-size: 12px; color: var(--muted); }
+  button.warnbtn.warn { border-color: #4a3d22; } button.warnbtn.warn .icon, button.warnbtn.warn .lbl { color: var(--warn); }
+  button.warnbtn.bad { border-color: #6b2d2f; background: #2a1a1d; } button.warnbtn.bad .icon, button.warnbtn.bad .lbl { color: #ff9c99; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .pop { position: fixed; z-index: 20; width: min(430px, calc(100vw - 24px)); max-height: 70vh; overflow: auto;
+         background: #1a1e28; border: 1px solid #343b4c; border-radius: 10px; padding: 9px 12px 10px;
+         box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); font-size: 13px; }
+  .pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .pop dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+  .pop dt { color: var(--muted); font-size: 12px; }
+  .pop dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .pop ul { margin: 4px 0 0; padding-left: 18px; }
+  .pop li { margin: 2px 0; }
+  .pop .sec { margin-top: 8px; font-weight: 600; font-size: 12px; color: var(--muted); }
+  .pop .acts { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .markbox { display: flex; gap: 6px; align-items: center; }
+  .markbox input { width: 170px; }
+  .recbox { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+  button.rec {
+    font-size: 17px; font-weight: 700; padding: 9px 22px; min-width: 168px; border-radius: 10px;
+    background: var(--accent); border-color: var(--accent); color: #1a1205;
+  }
+  button.rec:hover:not(:disabled) { background: #ffb733; }
+  button.rec .glyph { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--rec);
+                      margin-right: 8px; vertical-align: -1px; box-shadow: 0 0 0 2px rgba(26, 18, 5, 0.35); }
+  button.rec.notready { background: #3a3222; border-color: #6a5422; color: var(--accent); }
+  button.rec.notready:hover:not(:disabled) { background: #463b24; }
+  button.rec.stop { background: var(--bad); border-color: var(--bad); color: #1d0606; }
+  button.rec.stop:hover:not(:disabled) { background: #ff7774; }
+  button.rec.stop .glyph { border-radius: 2px; background: #1d0606; box-shadow: none; }
+
+  .banner { display: flex; align-items: flex-start; gap: 10px; padding: 7px 16px; font-size: 13px; border-bottom: 1px solid var(--line); }
+  .banner .lines { flex: 1; min-width: 0; }
+  .banner .lines div + div { margin-top: 2px; }
+  .banner.error { background: #3a1d1f; color: #ffd9d8; }
+  .banner.warn { background: #3a3120; color: #ffe8b8; }
+  .banner.info { background: #17302a; color: #c8f2e0; }
+  .banner.offline { background: #3a1d1f; color: #ffd9d8; position: sticky; top: 0; z-index: 6; }
+
+  /* ---- layout ---- */
+  main.grid {
+    flex: 1; display: grid; gap: 10px; padding: 10px 12px 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 360px;
+    grid-template-areas: "camA camB side" "mat mat side" "phones phones phones";
+    align-items: start; align-content: start;
+  }
+  #card-camA { grid-area: camA; }
+  #card-camB { grid-area: camB; }
+  .side { grid-area: side; display: flex; flex-direction: column; gap: 10px; align-self: stretch; contain: size; min-height: 0; overflow: auto; }
+  .card.mat { grid-area: mat; }
+  .card.phones { grid-area: phones; }
+  @media (max-width: 1000px) {
+    main.grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "camA" "camB" "mat" "side" "phones"; }
+    .side { contain: none; }
+    .side .takes { max-height: 420px; }
+  }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px 9px; min-width: 0; }
+  .card > h2, .card .head { font-size: 13px; font-weight: 600; margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .card h2 .note, .card .head .note { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .card .head .spacer, .spacer { flex: 1; }
+
+  /* ---- camera cards ---- */
+  .cam .head { flex-wrap: nowrap; }
+  .slotbadge { font-family: var(--mono); font-weight: 700; font-size: 12px; background: #262b36; color: var(--text);
+               border-radius: 6px; padding: 1px 7px; flex: none; }
+  .cam .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .cam .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .cam .use { font-weight: 400; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .screen { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 36vh; background: #000; border-radius: 8px;
+            overflow: hidden; outline: 1px solid var(--line); outline-offset: -1px; }
+  .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 200ms; }
+  .screen.stale img { opacity: 0.25; filter: grayscale(1); }
+  .screen.recording { outline: 2px solid var(--rec); outline-offset: -2px; }
+  .screen .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                     gap: 4px; padding: 12px; text-align: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+  .screen .overlay .big { color: var(--text); font-size: 15px; font-weight: 600; }
+  .screen .overlay .detail { font-family: var(--mono); font-size: 12px; max-width: 90%; overflow-wrap: anywhere; }
+  .badge { position: absolute; font-family: var(--mono); font-size: 12px; border-radius: 6px; padding: 2px 7px; background: rgba(13, 15, 19, 0.78); }
+  .badge.rec { top: 8px; left: 8px; background: var(--rec); color: #fff; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+  .badge.rec::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0.2; } }
+  .badge.pend { top: 8px; right: 8px; color: var(--warn); }
+  .badge.off { top: 8px; right: 8px; color: var(--muted); }
+  .badge.pv { bottom: 6px; right: 8px; color: var(--muted); }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-family: var(--mono); font-variant-numeric: tabular-nums;
+           font-size: 12px; color: var(--muted); min-height: 1.45em; }
+  .stats b { color: var(--text); font-weight: 500; }
+  .stats .warn-t b, .stats b.warn-t { color: var(--warn); }
+
+  /* ---- mat ---- */
+  .matwrap { position: relative; display: flex; justify-content: center; }
+  #matCanvas { display: block; cursor: crosshair; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .controls label { display: inline-flex; align-items: center; gap: 6px; }
+  .controls input[type="range"] { width: 150px; }
+  .controls output { font-family: var(--mono); color: var(--text); min-width: 7ch; }
+  .controls .mode { color: var(--text); font-weight: 600; }
+  .legendbar { width: 120px; height: 8px; border-radius: 4px; outline: 1px solid var(--line); display: inline-block; }
+
+  /* ---- heart rate / env / takes ---- */
+  .hrtop { display: flex; align-items: flex-end; gap: 14px; }
+  .bpm { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 44px; line-height: 1; color: var(--hr); white-space: nowrap; }
+  .bpm small { font-size: 13px; color: var(--muted); margin-left: 4px; }
+  .bpm.stale { color: var(--off); }
+  .beatdot { width: 10px; height: 10px; border-radius: 50%; background: var(--hr); opacity: 0.2; transition: opacity 500ms ease-out; display: inline-block; margin-right: 6px; vertical-align: 6px; }
+  .beatdot.on { opacity: 1; transition: none; }
+  .hrside { display: grid; grid-template-columns: auto auto; gap: 0 10px; font-size: 12px; color: var(--muted); align-content: end; }
+  .hrside b { font-family: var(--mono); color: var(--text); font-weight: 500; text-align: right; }
+  .hrsub { font-size: 12px; color: var(--muted); margin: 4px 0 4px; overflow-wrap: anywhere; }
+  .legend { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-weight: 400; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .sw { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .sw.dot { width: 7px; height: 7px; border-radius: 50%; }
+  .sw.ring { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--bad); background: none; }
+  canvas.chart { display: block; width: 100%; }
+  #hrChart { height: 132px; }
+  #rrChart { height: 86px; }
+  .hr select { padding: 1px 6px; font-size: 12px; border-radius: 6px; }
+
+  .envrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .envv { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 24px; line-height: 1.15; }
+  .envv small { font-size: 12px; color: var(--muted); margin-left: 3px; }
+  .envk { font-size: 12px; color: var(--muted); }
+  canvas.spark { display: block; width: 100%; height: 26px; margin-top: 2px; }
+
+  .card.takes { flex: 1; min-height: 140px; display: flex; flex-direction: column; }
+  .takelist { overflow: auto; flex: 1; min-height: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 6px 3px 0; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
+  td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+  td.n, th.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .takes td.id { font-family: var(--mono); white-space: nowrap; }
+  .takes td.id .sub { color: var(--muted); font-size: 11px; }
+  button.takeid { font: inherit; font-family: var(--mono); background: none; border: 0; padding: 0; color: var(--text);
+                  border-bottom: 1px dotted var(--off); border-radius: 0; }
+  button.takeid:hover:not(:disabled) { background: none; color: var(--beat); border-bottom-color: var(--beat); }
+  button.takeid:focus-visible { outline: 2px solid var(--beat); outline-offset: 2px; }
+  .takes td.cams { white-space: nowrap; }
+  .takes td.cams .cc { display: block; }
+  .pill { font-size: 10px; border-radius: 999px; padding: 0 6px; margin-left: 4px; border: 1px solid var(--line); font-family: system-ui, sans-serif; vertical-align: 1px; }
+  .pill.active { color: var(--rec); border-color: #6b2d2f; }
+  .pill.incomplete { color: var(--warn); border-color: #4a3d22; }
+  .cc { font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+  .cc.ok { color: var(--live); }
+  .cc.bad { color: var(--bad); }
+  .cc.off { color: var(--off); }
+  .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
+
+  /* ---- phones ---- */
+  .phones .cols { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 10px 22px; }
+  @media (max-width: 1000px) { .phones .cols { grid-template-columns: minmax(0, 1fr); } }
+  .slotrow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+  .slotrow .lbl { font-family: var(--mono); width: 64px; flex: none; }
+  .slotrow select { flex: 1; min-width: 0; }
+  .slotrow label { color: var(--muted); font-size: 12px; display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+  .addip { display: flex; gap: 6px; margin-top: 10px; }
+  .addip input { flex: 1; min-width: 0; }
+  .disc { font-size: 12px; color: var(--muted); margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+  .errbox { background: #3a1d1f; color: #ffd9d8; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-top: 8px; overflow-wrap: anywhere; }
+  .help { background: #1d212b; border: 1px solid #4a3d22; border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--text); margin-top: 8px; }
+  .help b { color: var(--warn); }
+  .help ul { margin: 4px 0 0; padding-left: 18px; }
+  .help li { margin: 2px 0; }
+  .help .err { font-family: var(--mono); color: var(--warn); overflow-wrap: anywhere; }
+  .camtable td { font-size: 12px; }
+  .camtable .nm { font-weight: 600; }
+  .camtable .sub { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+  .camtable .st { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .camtable .det { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+  .camtable .det.err { color: var(--bad); }
+  .camtable .acts { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+  .tag { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); margin-left: 4px; }
+  form.pw { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding: 8px 10px; background: #1d212b;
+            border: 1px solid #3b4255; border-radius: 8px; font-size: 13px; }
+  form.pw input[type="password"] { width: 200px; }
+  form.pw label { color: var(--muted); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
+  form.pw .msg { width: 100%; font-size: 12px; color: var(--bad); }
+  form.pw .msg:empty { display: none; }
+  .phmsg { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1.4em; overflow-wrap: anywhere; }
+  .phmsg.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><h1>MDE Capture</h1><span class="chip demo" id="demoChip" hidden>DEMO</span></div>
+  <div class="take">
+    <span class="recdot" id="recDot" aria-hidden="true"></span>
+    <div>
+      <div class="take-id" id="takeId">No take</div>
+      <div class="elapsed idle" id="elapsed" aria-live="off">--:--.-</div>
+    </div>
+  </div>
+  <nav class="stats" id="stats" aria-label="Status (click for details)">
+    <button type="button" class="stat" data-k="mat" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">Mat</span></button>
+    <button type="button" class="stat" data-k="hr" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">HR</span></button>
+    <button type="button" class="stat" data-k="camA" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">A</span></button>
+    <button type="button" class="stat" data-k="camB" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">B</span></button>
+    <button type="button" class="stat" data-k="disk" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">Disk</span></button>
+    <button type="button" class="stat warnbtn" data-k="warnings" aria-haspopup="dialog" aria-expanded="false"><span class="icon" aria-hidden="true">⚠</span><span class="lbl">0</span></button>
+  </nav>
+  <span class="spacer"></span>
+  <div class="markbox">
+    <input type="text" id="markNote" maxlength="80" placeholder="Note for Mark (key M)" autocomplete="off">
+    <button id="markBtn" disabled title="Add a marker to events.csv (a button press on the Mac, not a physical sync)">Mark</button>
+  </div>
+  <div class="recbox">
+    <button class="rec" id="recBtn" disabled aria-describedby="recWhy"><span class="glyph"></span><span id="recLabel">Record all</span></button>
+    <span class="sr-only" id="recWhy"></span>
+  </div>
+</header>
+<div class="pop" id="pop" role="dialog" aria-labelledby="popTitle" hidden>
+  <div class="pop-head"><span class="dot" id="popDot"></span><b id="popTitle"></b><span class="spacer"></span><button class="link" id="popClose" title="Close (Esc)" aria-label="Close details">✕</button></div>
+  <div id="popBody"></div>
+</div>
+<div class="banner offline" id="offline" hidden><div class="lines"><div id="offlineText">Recorder not reachable.</div></div></div>
+<div class="banner" id="banner" hidden><div class="lines" id="bannerLines"></div><button class="link" id="bannerClose" title="Dismiss">✕</button></div>
+
+<main class="grid">
+  <section class="card cam" id="card-camA" data-slot="camA"></section>
+  <section class="card cam" id="card-camB" data-slot="camB"></section>
+
+  <aside class="side">
+    <section class="card hr">
+      <div class="head">Heart rate <span class="note" id="hrNameNote"></span><span class="spacer"></span>
+        <label class="note">Last <select id="hrWin"><option value="2">2 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select></label>
+      </div>
+      <div class="hrtop">
+        <div class="bpm stale" id="bpm"><span class="beatdot" id="beatDot"></span><span id="bpmNum">--</span><small>bpm</small></div>
+        <span class="spacer"></span>
+        <div class="hrside">
+          <span>last beat</span><b id="lastRr">--</b>
+          <span>RMSSD 60 s</span><b id="rmssd">--</b>
+          <span>strap battery</span><b id="hrBatt">--</b>
+        </div>
+      </div>
+      <div class="hrsub" id="hrSub">&nbsp;</div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--hr)"></i>strap bpm</span>
+        <span><i class="sw dot" style="background:var(--beat)"></i>60000 / beat interval</span>
+        <span><i class="sw ring"></i>rejected</span>
+      </div>
+      <canvas class="chart" id="hrChart"></canvas>
+      <div class="legend" style="margin-top:4px"><span><i class="sw dot" style="background:var(--beat)"></i>beat interval (ms)</span></div>
+      <canvas class="chart" id="rrChart"></canvas>
+    </section>
+
+    <section class="card env">
+      <div class="head">Room <span class="note">BME280 on the mat board</span></div>
+      <div class="envrow">
+        <div><div class="envk">Temperature</div><div class="envv"><span id="tempV">—</span><small>°C</small></div><canvas class="spark" id="tempSpark"></canvas></div>
+        <div><div class="envk">Humidity</div><div class="envv"><span id="humV">—</span><small>% RH</small></div><canvas class="spark" id="humSpark"></canvas></div>
+      </div>
+    </section>
+
+    <section class="card takes">
+      <div class="head">Recent takes <span class="note" id="takesNote"></span><span class="spacer"></span>
+        <button type="button" class="small" id="openSessions" title="Show the sessions folder in Finder">Open folder</button></div>
+      <div class="takelist"><table>
+        <thead><tr><th>Take</th><th>Cameras</th><th class="n" title="Warnings">!</th></tr></thead>
+        <tbody id="takesBody"></tbody>
+      </table><div class="empty" id="takesEmpty">No takes yet.</div></div>
+    </section>
+  </aside>
+
+  <section class="card mat">
+    <div class="head">Pressure mat <span class="note mono" id="matDims">18 × 64</span>
+      <span class="state" id="matLink" style="display:inline-flex;align-items:center;gap:6px;font-weight:400;font-size:12px;color:var(--muted)"><span class="dot" id="matDot"></span><span id="matLinkText">waiting…</span></span>
+      <span class="spacer"></span>
+      <a class="note" href="/viewer?bridge=1" target="_blank" rel="noopener">Full viewer ↗</a>
+    </div>
+    <div class="matwrap" id="matWrap"><canvas id="matCanvas" aria-label="Pressure heat map"></canvas></div>
+    <div class="controls">
+      <label class="mode" title="Solve the resistor network to show each cell's own resistance instead of its column voltage"><input type="checkbox" id="decouple"> Decouple</label>
+      <label>Full scale <input type="range" id="fullscale"> <output id="fullscaleOut"></output></label>
+      <span class="legendbar" id="legendBar"></span>
+      <label title="Readings below this count as not pressed, so at-rest noise doesn't show as load. Applies in Decouple mode too.">Noise floor <input type="number" id="floor" min="0" max="1000" step="5"> mV</label>
+      <button class="small" id="tare" title="Subtract the current readings from every future frame (display only; the recording is raw)">Tare</button>
+      <button class="small" id="clearTare" disabled>Clear tare</button>
+    </div>
+    <div class="stats" id="matStats"></div>
+  </section>
+
+  <section class="card phones">
+    <div class="head">Phones <span class="note">pair once (password), then assign each phone to a slot; assigned phones reconnect by themselves</span></div>
+    <div class="cols">
+      <div>
+        <div id="slotRows"></div>
+        <form class="addip" id="addForm" autocomplete="off">
+          <input type="text" id="addHost" placeholder="Add by IP: 192.168.1.23 or 192.168.1.23:2222" spellcheck="false">
+          <button type="submit">Add camera</button>
+        </form>
+        <div class="disc" id="disc"><span class="dot" id="discDot"></span><span id="discText">Camera control: waiting for the recorder…</span></div>
+        <div class="errbox" id="camErr" hidden></div>
+        <div class="help" id="help" hidden>
+          <b>No phones found.</b> Phones are found by Bonjour (<span class="mono">_bmd-cam-control._tcp</span>). Check:
+          <ul>
+            <li>The Mac and both iPhones are on the <b>same Wi-Fi</b>. Campus and guest networks (eduroam etc.) usually isolate devices from each other, so Bonjour and direct connections both fail: use a travel router you control.</li>
+            <li>macOS <b>Local Network</b> permission for MDE Capture (System Settings ▸ Privacy &amp; Security ▸ Local Network). <span class="mono">[Errno 65] No route to host</span> usually means this permission or an isolating network.</li>
+            <li><b>Blackmagic Camera</b> is open in the foreground on each phone, with Remote Camera Control on (Settings ▸ Remote Camera Control ▸ Use This Phone as: Remote Camera), and iOS Local Network permission for Blackmagic Camera is on.</li>
+            <li>If only Bonjour is blocked, <b>Add by IP</b> still works: the phone's IP is in iOS Settings ▸ Wi-Fi ▸ ⓘ.</li>
+          </ul>
+          <div class="err" id="helpErr" hidden></div>
+        </div>
+      </div>
+      <div>
+        <table class="camtable">
+          <thead><tr><th>Camera</th><th>Address</th><th>State</th><th class="n">Batt</th><th>Slot</th><th></th></tr></thead>
+          <tbody id="camBody"></tbody>
+        </table>
+        <div class="empty" id="camEmpty">No cameras yet.</div>
+        <form class="pw" id="pwForm" autocomplete="off" hidden>
+          <span>Remote Camera password for <b id="pwFor"></b></span>
+          <input type="password" id="pwInput" autocomplete="off" placeholder="password set on the phone">
+          <label><input type="checkbox" id="pwRemember" checked> Remember in Keychain</label>
+          <button type="submit">Connect</button>
+          <button type="button" class="link" id="pwCancel">Cancel</button>
+          <div class="msg" id="pwMsg"></div>
+        </form>
+        <div class="phmsg" id="phMsg"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+
+// ======================================================================================
+// MDE Capture dashboard. Everything comes from session_server.py on 127.0.0.1:
+//   GET /api/latest (polled ~10 Hz), /api/hr_history, /api/takes, /preview/<slot>.mjpg
+//   POST /api/record_all, /api/stop_all, /api/mark, /api/cameras/*
+// ======================================================================================
+
+const $ = (id) => document.getElementById(id);
+const SLOTS = ['camA', 'camB'];
+const SLOT_LETTER = { camA: 'A', camB: 'B' };
+const css = getComputedStyle(document.documentElement);
+const COL = Object.fromEntries(['grid', 'line', 'muted', 'text', 'hr', 'beat', 'bad', 'live', 'warn', 'off', 'mark', 'rec']
+  .map((k) => [k, css.getPropertyValue(`--${k}`).trim()]));
+const MONO = css.getPropertyValue('--mono').trim();
+const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'dataset') Object.assign(e.dataset, v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids) if (kid != null && kid !== false) e.append(kid);
+  return e;
+}
+
+// ---- number formats ------------------------------------------------------------------
+function fmtElapsed(s) {
+  if (!isNum(s)) return '--:--.-';
+  s = Math.max(0, s);
+  if (s >= 3600) {
+    const t = Math.floor(s);
+    return `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  }
+  const tenths = Math.floor(s * 10), m = Math.floor(tenths / 600), rem = tenths % 600;
+  return `${String(m).padStart(2, '0')}:${String(Math.floor(rem / 10)).padStart(2, '0')}.${rem % 10}`;
+}
+function fmtDur(s) {
+  if (!isNum(s)) return '—';
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+function fmtRuntime(s) {   // h:mm
+  if (!isNum(s)) return '—';
+  const m = Math.floor(s / 60);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+function fmtGB(b) {
+  if (!isNum(b)) return '—';
+  const g = b / 1e9;
+  return g >= 100 ? `${Math.round(g)} GB` : g >= 10 ? `${g.toFixed(1)} GB` : `${g.toFixed(2)} GB`;
+}
+const fmtInt = (n) => (isNum(n) ? Math.round(n).toLocaleString('en-US') : '—');
+function fmtClock(iso) {
+  if (!iso || typeof iso !== 'string') return '—';
+  const m = iso.match(/T(\d\d:\d\d:\d\d)/);
+  return m ? m[1] : iso.slice(0, 19);
+}
+const fmtRel = (s) => (Math.round(s) === 0 ? '0' : `-${fmtDur(-s)}`);
+
+// ---- POST helper and banners ---------------------------------------------------------
+async function post(path, body) {
+  let resp;
+  try {
+    resp = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  } catch (e) {
+    return { ok: false, message: `Recorder not reachable (${e.message})`, httpStatus: 0 };
+  }
+  let j = null;
+  try { j = await resp.json(); } catch { /* not JSON */ }
+  if (!j || typeof j !== 'object') j = { ok: resp.ok, message: `HTTP ${resp.status}` };
+  if (!resp.ok) j.ok = false;
+  j.httpStatus = resp.status;
+  return j;
+}
+
+let bannerTimer = null;
+function banner(kind, lines, ms = 0) {
+  const box = $('banner'), body = $('bannerLines');
+  clearTimeout(bannerTimer);
+  body.replaceChildren(...lines.filter((x) => x != null && x !== '').map((t) => el('div', { text: String(t) })));
+  box.className = `banner ${kind}`;
+  box.hidden = !body.childElementCount;
+  if (ms) bannerTimer = setTimeout(() => { box.hidden = true; }, ms);
+}
+$('bannerClose').addEventListener('click', () => { clearTimeout(bannerTimer); $('banner').hidden = true; });
+
+// ---- state ---------------------------------------------------------------------------
+const app = {
+  latest: null,
+  failures: 0,
+  wasOffline: false,
+  busy: null,                // 'starting' / 'stopping' while our own POST is out
+  reconnect: 0,              // bumped to force MJPEG streams to reopen
+  serverMono: null,          // { mono_s, perf } to know the server's monotonic "now"
+  lastActive: null,
+};
+const serverNow = () => (app.serverMono ? app.serverMono.mono_s + (performance.now() - app.serverMono.perf) / 1000 : 0);
+const camByKey = (L, key) => (key && L && L.cameras && Array.isArray(L.cameras.list) ? L.cameras.list.find((c) => c.key === key) : null) || null;
+function slotInfo(L, slot) {
+  const sl = L && L.cameras && L.cameras.slots ? L.cameras.slots[slot] : null;
+  return { sl: sl || null, cam: sl ? camByKey(L, sl.key) : null };
+}
+
+// ======================================================================================
+// Polling
+// ======================================================================================
+async function poll() {
+  const t0 = performance.now();
+  try {
+    const r = await fetch('/api/latest', { cache: 'no-store' });
+    if (!r.ok) throw Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (app.failures >= 3) app.reconnect++;          // the recorder came back: reopen the previews
+    app.failures = 0;
+    $('offline').hidden = true;
+    onLatest(j);
+  } catch (e) {
+    app.failures++;
+    if (app.failures >= 3) {
+      $('offlineText').textContent = `Recorder not reachable (${e.message}). Is session_server.py running? Retrying…`;
+      $('offline').hidden = false;
+      $('recBtn').disabled = true;
+      $('markBtn').disabled = true;
+    }
+  } finally {
+    const period = document.hidden ? 1000 : app.failures >= 3 ? 700 : 100;
+    setTimeout(poll, Math.max(15, period - (performance.now() - t0)));
+  }
+}
+
+function onLatest(L) {
+  app.latest = L;
+  if (L.server && isNum(L.server.mono_s)) app.serverMono = { mono_s: L.server.mono_s, perf: performance.now() };
+  renderTop(L);
+  for (const slot of SLOTS) renderCam(L, slot);
+  onMatStatus(L);
+  renderHrNow(L);
+  maybeFetchHr(L);
+  renderEnv(L);
+  renderPhones(L);
+  if (app.lastActive !== null && app.lastActive !== !!L.active) loadTakes();
+  app.lastActive = !!L.active;
+}
+
+// ======================================================================================
+// Top bar: take, warnings, disk, Mark, Record all / Stop all
+// ======================================================================================
+function anySlotRecording(L) {
+  return SLOTS.some((s) => { const { cam } = slotInfo(L, s); return !!(cam && cam.recording); });
+}
+
+function renderTop(L) {
+  const demo = !!((L.server && L.server.demo) || (L.cameras && L.cameras.demo));
+  $('demoChip').hidden = !demo;
+  const active = !!L.active;
+  $('recDot').classList.toggle('on', active);
+  const tid = $('takeId');
+  tid.textContent = active ? (L.take_id || 'Recording') : (L.take_id ? `Last take ${L.take_id}` : 'No take yet');
+  tid.classList.toggle('on', active);
+  const elp = $('elapsed');
+  elp.textContent = active ? fmtElapsed(L.take_elapsed_s) : (L.ready && L.ready.ok ? 'ready' : 'not ready');
+  elp.classList.toggle('idle', !active);
+  document.title = active ? `● ${fmtDur(L.take_elapsed_s)} MDE Capture` : 'MDE Capture';
+
+  // status chips (details in the popover) and the warnings count
+  renderStats(L);
+
+  // a Record all / Stop all that came from somewhere else (another tab): say what happened
+  const lo = L.last_op;
+  if (lo && isNum(lo.at_unix_ms)) {
+    if (app.lastOpAt === undefined) app.lastOpAt = lo.at_unix_ms;   // first poll: old news
+    else if (lo.at_unix_ms !== app.lastOpAt) {
+      app.lastOpAt = lo.at_unix_ms;
+      if (!app.busy && performance.now() - (app.ownOpDoneAt || -1e9) > 3000) {
+        banner(lo.ok ? 'info' : 'error', [`${lo.kind === 'stop_all' ? 'Stop all' : 'Record all'} (from another window): ${lo.message || (lo.ok ? 'ok' : 'failed')}`], lo.ok ? 6000 : 0);
+      }
+    }
+  } else if (app.lastOpAt === undefined) app.lastOpAt = null;
+
+  // mark
+  $('markBtn').disabled = !active;
+
+  // record / stop
+  const btn = $('recBtn'), label = $('recLabel');
+  const op = L.op && L.op.kind ? L.op.kind : app.busy;
+  const stopMode = active || anySlotRecording(L);
+  btn.classList.toggle('stop', stopMode);
+  btn.classList.toggle('notready', !stopMode && !!(L.ready && !L.ready.ok));
+  if (op) {
+    label.textContent = op === 'stopping' ? 'Stopping…' : 'Starting…';
+    btn.disabled = true;
+  } else {
+    label.textContent = stopMode ? 'Stop all' : 'Record all';
+    btn.disabled = false;
+  }
+  const reasons = !stopMode && L.ready && !L.ready.ok && Array.isArray(L.ready.reasons) ? L.ready.reasons : [];
+  btn.title = stopMode ? 'Stop both phones, then the mat and heart-rate take about 1 s later'
+    : reasons.length ? `Not ready (Record all would refuse):\n• ${reasons.join('\n• ')}\n\nDetails: the ⚠ button.`
+      : 'Start the mat + heart-rate take, set each phone\'s slate to the take id, then start both phones';
+  $('recWhy').textContent = reasons.length ? `Not ready: ${reasons.join('; ')}` : '';
+}
+
+// ---- status chips + one details popover (hover, keyboard focus or click; click pins it) ----------------
+const pop = { k: null, pinned: false };
+const STAT_TITLES = { mat: 'Pressure mat', hr: 'Heart rate', camA: 'Camera A', camB: 'Camera B', disk: 'Mac disk', warnings: 'Warnings' };
+
+function camLevel(L, slot) {
+  const { sl, cam } = slotInfo(L, slot);
+  if (!L.cameras || L.cameras.available === false || !sl || !sl.enabled) return 'off';
+  if (!cam) return 'bad';
+  if (cam.recording) return 'rec';
+  if (cam.ready) return cam.preview && isNum(cam.preview.age_ms) && cam.preview.age_ms < 3000 ? 'ok' : 'warn';
+  return ['connecting', 'reconnecting'].includes(cam.state) ? 'warn' : 'bad';
+}
+
+function statSummary(L) {
+  const out = {};
+  out.mat = [L.pressure_live ? 'ok' : 'bad', 'Mat'];
+  out.hr = !L.hr_enabled ? ['off', 'HR off'] : L.hr_live ? ['ok', `HR ${isNum(L.hr_bpm) ? L.hr_bpm : ''}`.trim()] : ['warn', 'HR'];
+  for (const slot of SLOTS) {
+    const { sl } = slotInfo(L, slot);
+    out[slot] = [camLevel(L, slot), sl && !sl.enabled ? `${SLOT_LETTER[slot]} off` : SLOT_LETTER[slot]];
+  }
+  const free = L.server ? L.server.disk_free_bytes : null;
+  out.disk = isNum(free) ? [free < 1e9 ? 'bad' : free < 5e9 ? 'warn' : 'ok', fmtGB(free)] : ['off', 'Disk'];
+  const warns = Array.isArray(L.warnings) ? L.warnings : [];
+  const nErr = warns.filter((w) => w.level === 'error').length;
+  const nWarn = warns.filter((w) => w.level === 'warn').length;
+  out.warnings = [nErr ? 'bad' : nWarn ? 'warn' : 'ok', String(nErr + nWarn)];
+  return out;
+}
+
+const LEVEL_WORD = { ok: 'OK', warn: 'needs attention', bad: 'problem', off: 'off', rec: 'recording' };
+function renderStats(L) {
+  const sum = statSummary(L);
+  for (const b of document.querySelectorAll('#stats button.stat')) {
+    const [lvl, label] = sum[b.dataset.k];
+    if (b.dataset.k === 'warnings') {
+      b.className = `stat warnbtn ${lvl}`;
+      b.setAttribute('aria-label', `Warnings: ${label}`);
+    } else {
+      b.querySelector('.dot').className = `dot ${lvl}`;
+      b.setAttribute('aria-label', `${STAT_TITLES[b.dataset.k]}: ${LEVEL_WORD[lvl]}`);
+    }
+    b.querySelector('.lbl').textContent = label;
+  }
+  if (pop.k) fillPop(L);
+}
+
+function popDetails(k, L) {
+  const rows = [], lines = [], sections = [];
+  const row = (name, v, cls) => rows.push([name, v == null || v === '' ? '—' : String(v), cls || '']);
+  const warnFor = (pred) => (Array.isArray(L.warnings) ? L.warnings : []).filter(pred);
+  if (k === 'mat') {
+    if (L.serial_error) lines.push([L.serial_error, 'bad-t']);
+    row('State', L.pressure_live ? 'live' : 'offline', L.pressure_live ? 'live-t' : 'bad-t');
+    row('Port', L.connected_port || L.serial_port);
+    row('Shape', Array.isArray(L.matrix_shape) ? L.matrix_shape.join(' × ') : null);
+    const fps = /(?:^|,)fps=([\d.]+)/.exec(L.last_info || '');
+    row('Frame rate', fps ? `${fps[1]} fps` : null);
+    row('Last frame', isNum(L.last_pressure_age_ms) ? `${Math.round(L.last_pressure_age_ms)} ms ago` : null);
+    if (L.active) row('Frames this take', fmtInt(L.frame_count));
+    if (L.rejected_lines) row('Rejected lines', fmtInt(L.rejected_lines), 'warn-t');
+    row('Room', [isNum(L.last_temp_c) ? `${L.last_temp_c.toFixed(1)} °C` : null, isNum(L.last_humidity_pct) ? `${Math.round(L.last_humidity_pct)}% RH` : null].filter(Boolean).join(' · '));
+  } else if (k === 'hr') {
+    if (!L.hr_enabled) lines.push(['Heart rate is off: set HR_NAME in capture.local.sh (the strap\'s exact Bluetooth name) and restart.', 'muted']);
+    else {
+      if (L.hr_error) lines.push([L.hr_error, 'warn-t']);
+      row('Strap', L.hr_name);
+      row('State', `${L.hr_state}${L.hr_simulated ? ' (simulated)' : ''}`, L.hr_live ? 'live-t' : 'warn-t');
+      row('Heart rate', isNum(L.hr_bpm) ? `${L.hr_bpm} bpm` : null);
+      row('Last update', isNum(L.hr_age_ms) ? `${(L.hr_age_ms / 1000).toFixed(1)} s ago` : null);
+      row('Battery', isNum(L.hr_battery_pct) ? `${L.hr_battery_pct}%` : null);
+      if (L.active) row('Updates this take', fmtInt(L.hr_count));
+    }
+  } else if (k === 'camA' || k === 'camB') {
+    const { sl, cam } = slotInfo(L, k);
+    if (!L.cameras || L.cameras.available === false) lines.push([`Camera control unavailable${L.cameras && L.cameras.error ? `: ${L.cameras.error}` : ''}`, 'bad-t']);
+    else if (!sl || (!sl.assigned_name && !sl.assigned_key)) lines.push(['No phone assigned: choose one in Phones below.', 'warn-t']);
+    else if (!cam) lines.push([`${sl.assigned_name || sl.assigned_key} isn't on the network right now.`, 'warn-t']);
+    if (sl && !sl.enabled) lines.push(['Not used in takes (untick/tick "Use in takes").', 'muted']);
+    if (cam) {
+      row('Phone', cam.name + (cam.model ? ` (${cam.model})` : ''));
+      row('Address', `${cam.host}:${cam.port}`);
+      row('State', cam.state + (cam.recording ? ' · recording' : ''), cam.recording ? 'bad-t' : cam.ready ? 'live-t' : 'warn-t');
+      if (cam.error) row('Problem', cam.error, 'warn-t');
+      if (!cam.ready && !cam.recording && cam.not_ready_reason) row('Not ready', cam.not_ready_reason, 'warn-t');
+      if (cam.recording) row('Recording for', fmtElapsed(cam.rec_elapsed_s));
+      row('Battery', isNum(cam.battery_pct) ? `${Math.round(cam.battery_pct)}%` : null, isNum(cam.battery_pct) && cam.battery_pct < 20 ? 'warn-t' : '');
+      if (cam.storage) row('Storage', `${fmtGB(cam.storage.free_bytes)} free · ${fmtRuntime(cam.storage.runtime_s)} left`, cam.storage.runtime_s < 900 ? 'warn-t' : '');
+      row('Format', [cam.format && cam.format.label, cam.fps_text && `${cam.fps_text} fps`].filter(Boolean).join(' · '));
+      row('Slate scene', cam.slate_scene);
+      const pv = cam.preview || {};
+      row('Preview', isNum(pv.age_ms) && pv.age_ms < 3000 ? `${pv.width}×${pv.height} · ${isNum(pv.fps) ? pv.fps.toFixed(0) : '--'} fps` : 'no picture');
+    }
+  } else if (k === 'disk') {
+    const sv = L.server || {};
+    row('Free', isNum(sv.disk_free_bytes) ? fmtGB(sv.disk_free_bytes) : null, isNum(sv.disk_free_bytes) && sv.disk_free_bytes < 5e9 ? 'warn-t' : '');
+    row('Of', isNum(sv.disk_total_bytes) ? fmtGB(sv.disk_total_bytes) : null);
+    row('Takes folder', sv.output);
+    sections.push(['action', 'Open the sessions folder in Finder', () => reveal(null)]);
+  } else if (k === 'warnings') {
+    const warns = warnFor(() => true);
+    if (!warns.length) lines.push(['No warnings.', 'live-t']);
+    for (const w of warns) {
+      const lvl = w.level === 'error' ? 'bad-t' : w.level === 'warn' ? 'warn-t' : 'muted';
+      const text = w.text || w.code || '';
+      lines.push([(w.slot && !text.startsWith(w.slot) ? `${w.slot}: ` : '') + text, lvl, true]);
+    }
+    const reasons = !L.active && L.ready && !L.ready.ok && Array.isArray(L.ready.reasons) ? L.ready.reasons : [];
+    if (reasons.length) sections.push(['list', 'Record all would refuse because', reasons]);
+  }
+  if (k !== 'warnings') {
+    const slot = k === 'camA' || k === 'camB' ? k : null;
+    const codes = { mat: ['mat_offline', 'write_error'], hr: ['hr_not_live'], disk: ['disk_low'] }[k];
+    const own = warnFor((w) => (slot ? w.slot === slot : codes && codes.includes(w.code)));
+    if (own.length) sections.push(['list', 'Warnings', own.map((w) => w.text || w.code)]);
+  }
+  return { rows, lines, sections };
+}
+
+function fillPop(L) {
+  const k = pop.k;
+  const lvl = statSummary(L)[k][0];
+  $('popDot').className = `dot ${lvl}`;
+  $('popTitle').textContent = `${STAT_TITLES[k]}${k === 'warnings' ? '' : ` · ${LEVEL_WORD[lvl]}`}`;
+  const d = popDetails(k, L);
+  const sig = JSON.stringify([k, d.rows, d.lines, d.sections.map((x) => [x[0], x[1], typeof x[2] === 'function' ? 0 : x[2]])]);
+  if (sig === pop.sig) return;
+  pop.sig = sig;
+  const kids = [];
+  if (d.lines.length) {
+    const asList = d.lines.some((x) => x[2]);
+    const items = d.lines.map(([t, cls]) => el(asList ? 'li' : 'div', { class: cls, text: t }));
+    kids.push(asList ? el('ul', {}, ...items) : el('div', {}, ...items));
+  }
+  if (d.rows.length) kids.push(el('dl', {}, ...d.rows.flatMap(([name, v, cls]) => [el('dt', { text: name }), el('dd', { class: cls, text: v })])));
+  for (const [kind, title, body] of d.sections) {
+    if (kind === 'list') kids.push(el('div', { class: 'sec', text: title }), el('ul', {}, ...body.map((t) => el('li', { class: 'warn-t', text: t }))));
+    else if (kind === 'action') {
+      const b = el('button', { class: 'small', type: 'button', text: title });
+      b.addEventListener('click', body);
+      kids.push(el('div', { class: 'acts' }, b));
+    }
+  }
+  $('popBody').replaceChildren(...kids);
+}
+
+function placePop(btn) {
+  const r = btn.getBoundingClientRect(), box = $('pop');
+  const w = Math.min(430, window.innerWidth - 24);
+  box.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - w - 12))}px`;
+  box.style.top = `${r.bottom + 6}px`;
+}
+
+function openPop(k, pinned) {
+  const btn = document.querySelector(`#stats button[data-k="${k}"]`);
+  if (!btn || !app.latest) return;
+  for (const b of document.querySelectorAll('#stats button.stat')) b.setAttribute('aria-expanded', String(b === btn && pinned));
+  pop.k = k; pop.pinned = pinned; pop.sig = null;
+  placePop(btn);
+  fillPop(app.latest);
+  $('pop').hidden = false;
+}
+function closePop() {
+  pop.k = null; pop.pinned = false; pop.sig = null;
+  $('pop').hidden = true;
+  for (const b of document.querySelectorAll('#stats button.stat')) b.setAttribute('aria-expanded', 'false');
+}
+for (const b of document.querySelectorAll('#stats button.stat')) {
+  b.addEventListener('mouseenter', () => { if (!pop.pinned) openPop(b.dataset.k, false); });
+  b.addEventListener('mouseleave', () => { if (!pop.pinned) closePop(); });
+  b.addEventListener('focus', () => { if (!pop.pinned) openPop(b.dataset.k, false); });
+  b.addEventListener('blur', (e) => { if (!pop.pinned && !$('pop').contains(e.relatedTarget)) closePop(); });
+  b.addEventListener('click', () => { if (pop.pinned && pop.k === b.dataset.k) closePop(); else openPop(b.dataset.k, true); });
+}
+$('popClose').addEventListener('click', closePop);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pop.k) closePop(); });
+document.addEventListener('click', (e) => {
+  if (pop.pinned && !$('pop').contains(e.target) && !e.target.closest('#stats')) closePop();
+});
+window.addEventListener('resize', () => { if (pop.k) placePop(document.querySelector(`#stats button[data-k="${pop.k}"]`)); });
+
+$('recBtn').addEventListener('click', async () => {
+  const L = app.latest;
+  if (!L || app.busy || (L.op && L.op.kind)) return;
+  const stopping = !!L.active || anySlotRecording(L);
+  app.busy = stopping ? 'stopping' : 'starting';
+  renderTop(L);
+  const r = await post(stopping ? '/api/stop_all' : '/api/record_all', { source: 'dashboard' });
+  app.busy = null;
+  app.ownOpDoneAt = performance.now();
+  if (!r.ok) {
+    banner('error', [(stopping ? 'Stop all: ' : 'Record all refused: ') + (r.message || 'failed'),
+      ...(Array.isArray(r.reasons) ? r.reasons.map((x) => `• ${x}`) : [])]);
+  } else {
+    const warns = Array.isArray(r.warnings) ? r.warnings : [];
+    const head = stopping ? `Stopped${r.take_id ? ` ${r.take_id}` : ''}.` : `Recording ${r.take_id || ''}`;
+    banner(warns.length ? 'warn' : 'info', [head + (r.message && !warns.length ? ` ${r.message}` : ''), ...warns.map((w) => `⚠ ${w}`)],
+      warns.length ? 10000 : 5000);
+  }
+  if (app.latest) renderTop(app.latest);
+  loadTakes();
+});
+
+async function doMark() {
+  const L = app.latest;
+  if (!L || !L.active) return;
+  const input = $('markNote');
+  const note = input.value.trim() || 'mark';
+  const r = await post('/api/mark', { label: note, source: 'dashboard' });
+  if (r.ok) { input.value = ''; banner('info', [r.message || `Marked "${note}"`], 3000); }
+  else banner('error', [`Mark failed: ${r.message || ''}`]);
+}
+$('markBtn').addEventListener('click', doMark);
+$('markNote').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doMark(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'm' && e.key !== 'M') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  e.preventDefault();
+  doMark();
+});
+
+// ======================================================================================
+// Camera cards
+// ======================================================================================
+const STATE_TEXT = {
+  idle: 'not connected', needs_password: 'needs password', connecting: 'connecting…', connected: 'connected',
+  previewing: 'live', reconnecting: 'reconnecting…', error: 'error',
+};
+function stateDot(state) {
+  return state === 'previewing' ? 'live' : state === 'connected' ? 'ok'
+    : (state === 'connecting' || state === 'reconnecting') ? 'warn'
+    : (state === 'needs_password' || state === 'error') ? 'bad' : '';
+}
+
+const camUi = {};
+function buildCamCard(slot) {
+  const card = $(`card-${slot}`);
+  const u = {};
+  u.name = el('span', { class: 'name', text: '—' });
+  u.dot = el('span', { class: 'dot' });
+  u.stateText = el('span', { text: '' });
+  u.use = el('input', { type: 'checkbox' });
+  u.useLabel = el('label', { class: 'use', title: 'Include this phone in Record all. Off = takes run without it (e.g. mat-only).' }, u.use, 'Use in takes');
+  const head = el('div', { class: 'head' }, el('span', { class: 'slotbadge', text: SLOT_LETTER[slot] }), u.name,
+    el('span', { class: 'state' }, u.dot, u.stateText), el('span', { class: 'spacer' }), u.useLabel);
+  u.img = el('img', { alt: `${slot} preview`, src: BLANK_IMG });
+  u.img.dataset.want = '';
+  u.big = el('div', { class: 'big' });
+  u.detail = el('div', { class: 'detail' });
+  u.overlay = el('div', { class: 'overlay' }, u.big, u.detail);
+  u.rec = el('span', { class: 'badge rec', hidden: true });
+  u.pend = el('span', { class: 'badge pend', hidden: true });
+  u.off = el('span', { class: 'badge off', hidden: true, text: 'not used in takes' });
+  u.pv = el('span', { class: 'badge pv', hidden: true });
+  u.screen = el('div', { class: 'screen stale' }, u.img, u.overlay, u.rec, u.pend, u.off, u.pv);
+  u.stats = el('div', { class: 'stats' });
+  card.replaceChildren(head, u.screen, u.stats);
+  u.use.addEventListener('change', async () => {
+    const want = u.use.checked;
+    const r = await post('/api/cameras/enable', { slot, enabled: want });
+    if (!r.ok) { banner('error', [`${slot}: ${r.message || 'could not change'}`]); u.use.checked = !want; }
+  });
+  u.img.addEventListener('error', () => {
+    // The stream broke (recorder restarted, network hiccup): open a fresh one in a moment.
+    if (!u.img.dataset.want) return;
+    setTimeout(() => { u.retry++; if (app.latest) renderCam(app.latest, slot); }, 2000);
+  });
+  u.statsSig = '';
+  u.retry = 0;
+  camUi[slot] = u;
+}
+
+function setPreviewSrc(u, slot, key) {
+  const want = !document.hidden && key ? `/preview/${slot}.mjpg?k=${encodeURIComponent(key)}&r=${app.reconnect}.${u.retry}` : '';
+  if (u.img.dataset.want === want) return;
+  u.img.dataset.want = want;
+  u.img.src = want || BLANK_IMG;   // changing src closes the old MJPEG connection
+}
+
+function renderCam(L, slot) {
+  const u = camUi[slot];
+  const cams = L.cameras || {};
+  const { sl, cam } = slotInfo(L, slot);
+  const enabled = sl ? !!sl.enabled : false;
+  const assigned = !!(sl && (sl.assigned_key || sl.assigned_name));
+  u.name.textContent = cam ? cam.name : (sl && sl.assigned_name) || 'not assigned';
+  u.name.title = cam ? `${cam.name}${cam.model ? ` · ${cam.model}` : ''} · ${cam.host}:${cam.port}` : '';
+  if (document.activeElement !== u.use) u.use.checked = enabled;
+  u.use.disabled = !sl;
+
+  const st = cam ? cam.state : (assigned ? 'idle' : '');
+  u.dot.className = `dot ${stateDot(st)}`;
+  u.stateText.textContent = cam ? (STATE_TEXT[cam.state] || cam.state) + (cam.recording ? ' · REC' : '') : (assigned ? 'not found' : '');
+
+  const pv = cam && cam.preview ? cam.preview : null;
+  const live = !!(cam && cam.state === 'previewing' && pv && isNum(pv.age_ms) && pv.age_ms <= 2000);
+  setPreviewSrc(u, slot, cam ? cam.key : '');
+
+  // overlay: why there's no live picture
+  let big = '', detail = '';
+  if (cams.available === false) { big = 'Camera control unavailable'; detail = cams.error || ''; }
+  else if (!assigned) { big = 'Not assigned'; detail = 'Pick a phone for this slot in Phones below'; }
+  else if (!cam) { big = `${sl.assigned_name || 'Assigned phone'} not found`; detail = 'Is Blackmagic Camera open on it, on the same Wi-Fi?'; }
+  else if (cam.state === 'needs_password') { big = 'Needs password'; detail = 'Connect it in Phones below'; }
+  else if (cam.state === 'connecting' || cam.state === 'reconnecting') { big = cam.state === 'connecting' ? 'Connecting…' : 'Reconnecting…'; detail = cam.detail || ''; }
+  else if (cam.state === 'error') { big = 'Error'; detail = cam.error || cam.detail || ''; }
+  else if (cam.state === 'idle') { big = 'Not connected'; detail = cam.error || 'Press Connect in Phones below'; }
+  else if (!live) { big = 'No preview'; detail = pv && isNum(pv.age_ms) ? `last frame ${(pv.age_ms / 1000).toFixed(1)} s ago` : 'waiting for video…'; }
+  if (!live && !enabled && assigned && cam && cam.state !== 'needs_password') { detail = (detail ? `${detail} · ` : '') + 'Disabled for takes'; }
+  if (!big && !live) big = 'No preview';
+  u.big.textContent = big;
+  u.detail.textContent = detail;
+  u.overlay.hidden = live;
+  u.screen.classList.toggle('stale', !live);
+  u.screen.classList.toggle('recording', !!(cam && cam.recording));
+  u.off.hidden = !(live && !enabled);
+
+  u.rec.hidden = !(cam && cam.recording);
+  if (cam && cam.recording) u.rec.textContent = `REC ${fmtDur(cam.rec_elapsed_s)}`;
+  u.pend.hidden = !(cam && cam.pending_command);
+  if (cam && cam.pending_command) u.pend.textContent = `${cam.pending_command}…`;
+  u.pv.hidden = !live;
+  if (live) u.pv.textContent = `${pv.width}×${pv.height} · ${isNum(pv.fps) ? pv.fps.toFixed(0) : '--'} fps`;
+
+  // footer stats
+  const parts = [];
+  if (cam) {
+    if (isNum(cam.battery_pct)) parts.push(['Batt', `${Math.round(cam.battery_pct)}%`, cam.battery_pct < 20, 'Phone battery']);
+    if (cam.storage) {
+      const s = cam.storage;
+      parts.push(['Free', `${fmtGB(s.free_bytes)} · ${fmtRuntime(s.runtime_s)} left`, isNum(s.runtime_s) && s.runtime_s < 900,
+        `${s.name || 'storage'}: ${fmtGB(s.free_bytes)} of ${fmtGB(s.total_bytes)} free, about ${fmtRuntime(s.runtime_s)} (h:mm) of recording`]);
+    }
+    if (cam.format || cam.fps_text) {
+      parts.push(['', `${cam.format ? cam.format.label : ''}${cam.format && cam.fps_text ? ' · ' : ''}${cam.fps_text ? `${cam.fps_text} fps` : ''}`, false,
+        cam.format ? `Recording format ${cam.format.width}×${cam.format.height}` : 'Recording frame rate']);
+    }
+    if (cam.slate_scene) parts.push(['Scene', cam.slate_scene, false, 'Slate scene on the phone (set to the take id at Record all)']);
+    if (!cam.recording && isNum(cam.last_clip_s)) parts.push(['Last clip', fmtDur(cam.last_clip_s), false, 'Length of the phone\'s last clip']);
+    if (enabled && !cam.ready && !cam.recording && cam.not_ready_reason) parts.push(['', cam.not_ready_reason, true, 'Why Record all would refuse this phone']);
+  }
+  const sig = JSON.stringify(parts);
+  if (sig !== u.statsSig) {
+    u.statsSig = sig;
+    u.stats.replaceChildren(...parts.map(([k, v, warn, title]) =>
+      el('span', { class: warn ? 'warn-t' : '', title }, k ? `${k} ` : '', el('b', { text: v }))));
+  }
+}
+
+// ======================================================================================
+// Pressure mat heat map (colours, Decouple and Tare as in original_viewer.html)
+// ======================================================================================
+const LEGACY_FULL_MV = 3100;
+const G_SLIDER_MIN = 1e-5, G_SLIDER_MAX = 1e-2, G_SLIDER_STEPS = 1000;
+const G_OPEN = 5e-7;
+// Dark surface -> violet -> red -> orange -> pale yellow (inferno-like).
+const RAMP = [
+  [0.00, 27, 31, 40],
+  [0.08, 40, 16, 72],
+  [0.25, 87, 16, 110],
+  [0.42, 140, 35, 105],
+  [0.58, 199, 63, 75],
+  [0.72, 239, 108, 35],
+  [0.86, 252, 165, 10],
+  [1.00, 252, 246, 176],
+];
+function ramp(t) {
+  for (let i = 1; i < RAMP.length; i++) {
+    const [t1, r1, g1, b1] = RAMP[i];
+    if (t <= t1) {
+      const [t0, r0, g0, b0] = RAMP[i - 1];
+      const k = (t - t0) / (t1 - t0);
+      return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k].map(Math.round);
+    }
+  }
+  return RAMP[RAMP.length - 1].slice(1);
+}
+// Resistance for display: "680", "4.7k", "47k", "1.2M"; units optional.
+function fmtOhms(ohms, units = false) {
+  if (!Number.isFinite(ohms)) return units ? 'open' : '–';
+  const [n, u] = ohms < 1e3 ? [String(Math.round(ohms)), ' Ω']
+    : ohms < 9.95e3 ? [(ohms / 1e3).toFixed(1), units ? ' kΩ' : 'k']
+    : ohms < 999.5e3 ? [String(Math.round(ohms / 1e3)), units ? ' kΩ' : 'k']
+    : [(ohms / 1e6).toFixed(1), units ? ' MΩ' : 'M'];
+  return units ? n + u : (u === ' Ω' ? n : n + u);
+}
+
+// ---- Decoupling (verbatim from original_viewer.html; see the explanation there) ----
+const SOLVE_MAX_PASSES = 60;
+const G_MAX = 0.1;   // 10 Ω: anything stiffer is a short, not a sensel
+
+// Gaussian elimination with partial pivoting; A (n*n, row-major) and b are
+// overwritten, and b ends up holding the solution. Returns false if singular.
+function solveLinear(A, b, n) {
+  for (let k = 0; k < n; k++) {
+    let p = k, best = Math.abs(A[k * n + k]);
+    for (let i = k + 1; i < n; i++) {
+      const a = Math.abs(A[i * n + k]);
+      if (a > best) { best = a; p = i; }
+    }
+    if (!(best > 1e-15)) return false;
+    if (p !== k) {
+      for (let j = k; j < n; j++) { const t = A[k * n + j]; A[k * n + j] = A[p * n + j]; A[p * n + j] = t; }
+      const t = b[k]; b[k] = b[p]; b[p] = t;
+    }
+    const akk = A[k * n + k];
+    for (let i = k + 1; i < n; i++) {
+      const f = A[i * n + k] / akk;
+      if (f === 0) continue;
+      for (let j = k + 1; j < n; j++) A[i * n + j] -= f * A[k * n + j];
+      b[i] -= f * b[k];
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let j = i + 1; j < n; j++) s -= A[i * n + j] * b[j];
+    b[i] = s / A[i * n + i];
+  }
+  return true;
+}
+
+// mv: column voltages (row-major, scan state = row). Returns { G, converged }.
+function decouple(mv, R, C, circuit, warmG) {
+  const N = R * C, { vdd, rs } = circuit, gpd = 1 / circuit.rpd;
+  const V = Float64Array.from(mv, (x) => x / 1000);
+  const G = new Float64Array(N);
+
+  if (warmG && warmG.length === N) {
+    G.set(warmG);
+  } else {
+    for (let c = 0; c < C; c++) {
+      let m = 0;
+      for (let r = 0; r < R; r++) m += V[r * C + c] / vdd;
+      m = Math.min(m, 0.99);
+      for (let r = 0; r < R; r++) G[r * C + c] = Math.min(G_MAX, gpd * (V[r * C + c] / vdd) / (1 - m));
+    }
+    if (!(rs > 0)) return { G, converged: true };
+  }
+
+  const U = new Float64Array(R * R);   // U[s*R + k]: row k's voltage while row s is driven
+  const rowG = new Float64Array(R);
+  const A = new Float64Array(R * R), b = new Float64Array(R), next = new Float64Array(N);
+  const gs = rs > 0 ? 1 / rs : 1e9;    // 0 Ω row resistor: rows are ideal sources
+  for (let pass = 0; pass < SOLVE_MAX_PASSES; pass++) {
+    for (let k = 0; k < R; k++) {
+      let s = 0;
+      for (let c = 0; c < C; c++) s += G[k * C + c];
+      rowG[k] = s;
+    }
+    for (let s = 0; s < R; s++) {
+      for (let k = 0; k < R; k++) {
+        let num = k === s ? vdd * gs : 0;
+        for (let c = 0; c < C; c++) num += G[k * C + c] * V[s * C + c];
+        U[s * R + k] = num / (gs + rowG[k]);
+      }
+    }
+    for (let c = 0; c < C; c++) {
+      for (let s = 0; s < R; s++) {
+        const vc = V[s * C + c];
+        for (let k = 0; k < R; k++) A[s * R + k] = U[s * R + k] - vc;
+        b[s] = gpd * vc;
+      }
+      if (!solveLinear(A, b, R)) return { G, converged: false };
+      for (let k = 0; k < R; k++) {
+        const g = b[k];
+        if (!Number.isFinite(g)) return { G, converged: false };
+        next[k * C + c] = clamp(g, 0, G_MAX);
+      }
+    }
+    let maxG = 0, maxDelta = 0;
+    for (let i = 0; i < N; i++) {
+      maxG = Math.max(maxG, next[i]);
+      maxDelta = Math.max(maxDelta, Math.abs(next[i] - G[i]));
+    }
+    G.set(next);
+    if (maxDelta <= 1e-7 * maxG + 1e-10) return { G, converged: true };
+  }
+  return { G, converged: false };
+}
+
+const mat = {
+  rows: 18, cols: 64, frame: null, lastReceipt: null, dirty: true,
+  decouple: false, fullScaleMv: 3100, fullScaleG: 1 / 2000, floorMv: 40,
+  tare: { raw: null, dec: null },
+  circuit: { vdd: 3.3, rpd: 10e3, rs: 245 }, circuitLine: null,
+  solved: null, warmG: null,
+  cell: 10, gap: 1, hover: -1, last: null,
+};
+const MAT_KEY = 'mde-dashboard-mat-v1';
+function loadMatSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(MAT_KEY) || '{}');
+    if (Number.isFinite(s.fullScaleMv)) mat.fullScaleMv = clamp(s.fullScaleMv, 50, 3300);
+    if (Number.isFinite(s.fullScaleG)) mat.fullScaleG = clamp(s.fullScaleG, G_SLIDER_MIN, G_SLIDER_MAX);
+    if (Number.isFinite(s.floorMv)) mat.floorMv = clamp(s.floorMv, 0, 1000);
+    if (typeof s.decouple === 'boolean') mat.decouple = s.decouple;
+  } catch { /* storage unavailable */ }
+}
+function saveMatSettings() {
+  try {
+    const { fullScaleMv, fullScaleG, floorMv, decouple } = mat;
+    localStorage.setItem(MAT_KEY, JSON.stringify({ fullScaleMv, fullScaleG, floorMv, decouple }));
+  } catch { /* storage unavailable */ }
+}
+
+// Noise floor: a cell whose raw reading (after a raw tare) is under floorMv counts as
+// not pressed. In Decouple mode its solved value must also clear the conductance a lone
+// cell would need to read floorMv: G = Gpd * V / (Vdd - V).
+function floorG() {
+  const f = mat.floorMv / 1000, { vdd, rpd } = mat.circuit;
+  return f > 0 && f < vdd ? f / (vdd - f) / rpd : 0;
+}
+function solvedFor(frame) {
+  if (!mat.solved || mat.solved.frame !== frame) {
+    const { G, converged } = decouple(frame.mv, frame.rows, frame.cols, mat.circuit, mat.warmG);
+    mat.warmG = converged ? G : null;
+    mat.solved = { frame, G, converged };
+  }
+  return mat.solved;
+}
+const displayValues = (frame) => (mat.decouple ? solvedFor(frame).G : frame.mv);
+
+function onCircuitLine(line) {
+  if (!line || line === mat.circuitLine) return;
+  const parts = String(line).split(',');
+  if (parts.length !== 4) return;
+  const [vdd, rpd, rs] = parts.slice(1).map(Number);
+  if (!(vdd > 0 && vdd < 6 && rpd > 0 && rs >= 0)) return;
+  mat.circuitLine = line;
+  mat.circuit = { vdd, rpd, rs };
+  mat.warmG = null; mat.solved = null; mat.tare.dec = null;
+  updateTareButton();
+  mat.dirty = true;
+}
+
+function onMatStatus(L) {
+  if (L.last_circuit) onCircuitLine(L.last_circuit);
+  const f = L.latest_frame;
+  if (f && Array.isArray(f.values) && L.latest_received_ns !== mat.lastReceipt) {
+    mat.lastReceipt = L.latest_received_ns;
+    const scale = f.units === 'raw_adc' ? LEGACY_FULL_MV / 4095 : 1;
+    const frame = { rows: f.rows, cols: f.cols, mv: Float64Array.from(f.values, (v) => v * scale),
+                    satMv: f.units === 'raw_adc' ? LEGACY_FULL_MV : (f.saturation_mv || LEGACY_FULL_MV) };
+    if (frame.rows !== mat.rows || frame.cols !== mat.cols) {
+      mat.rows = frame.rows; mat.cols = frame.cols;
+      mat.tare = { raw: null, dec: null }; mat.warmG = null; mat.solved = null;
+      updateTareButton();
+      sizeMat();
+    }
+    mat.frame = frame;
+    mat.dirty = true;
+  }
+  $('matDims').textContent = `${mat.rows} × ${mat.cols}`;
+  const live = !!L.pressure_live;
+  $('matDot').className = `dot ${live ? 'live' : (L.received_pressure ? 'warn' : 'bad')}`;
+  const fps = /(?:^|,)fps=([\d.]+)/.exec(L.last_info || '');
+  $('matLinkText').textContent = live
+    ? `live${fps ? ` · ${Number(fps[1]).toFixed(1)} fps` : ''} · ${L.connected_port || ''}`
+    : `offline: ${L.serial_error || (L.received_pressure ? 'no recent frames' : 'no frames yet')}`;
+  $('matLinkText').className = live ? '' : 'warn-t';
+  mat.live = live;
+  if (mat.dirty) { paintMat(); mat.dirty = false; }
+}
+
+function sizeMat() {
+  const wrap = $('matWrap');
+  const W = wrap.clientWidth || 800;
+  const maxH = Math.max(140, window.innerHeight * 0.36);
+  const cell = Math.max(3, Math.floor(Math.min(W / mat.cols, maxH / mat.rows)));
+  mat.cell = cell;
+  mat.gap = cell >= 7 ? 1 : 0;
+  const cv = $('matCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  const w = cell * mat.cols, h = cell * mat.rows;
+  cv.style.width = `${w}px`; cv.style.height = `${h}px`;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  mat.dirty = true;
+}
+
+function paintMat() {
+  const cv = $('matCanvas');
+  const ctx = cv.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const { rows, cols, cell, gap } = mat;
+  ctx.fillStyle = '#0b0d11';
+  ctx.fillRect(0, 0, cols * cell, rows * cell);
+  const frame = mat.frame;
+  const statsEl = $('matStats');
+  if (!frame) {
+    ctx.fillStyle = 'rgb(27,31,40)';
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) ctx.fillRect(c * cell, r * cell, cell - gap, cell - gap);
+    statsEl.replaceChildren(el('span', { text: 'Waiting for mat frames…' }));
+    return;
+  }
+  const dec = mat.decouple;
+  const vals = displayValues(frame);
+  const tare = dec ? mat.tare.dec : mat.tare.raw;
+  const rawTare = mat.tare.raw, gMin = dec ? floorG() : 0;
+  const fs = dec ? mat.fullScaleG : mat.fullScaleMv;
+  let peak = -1, peakAt = 0, sat = 0, contact = 0, total = 0;
+  const shown = new Float64Array(vals.length);
+  const satCells = [];
+  for (let i = 0; i < vals.length; i++) {
+    let v = Math.max(0, vals[i] - (tare ? tare[i] : 0));
+    const quiet = frame.mv[i] - (rawTare ? rawTare[i] : 0) < mat.floorMv || (dec && v < gMin);
+    if (quiet) v = 0;
+    shown[i] = v;
+    if (!quiet && v > 0) { contact++; total += v; }
+    if (!quiet && v > peak) { peak = v; peakAt = i; }
+    if (frame.mv[i] >= frame.satMv - 5) { sat++; satCells.push(i); }
+    const t = Math.min(1, v / fs);
+    const [r, g, b] = ramp(t);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect((i % cols) * cell, Math.floor(i / cols) * cell, cell - gap, cell - gap);
+  }
+  if (satCells.length) {
+    ctx.strokeStyle = COL.warn; ctx.lineWidth = 1;
+    for (const i of satCells) ctx.strokeRect((i % cols) * cell + 0.5, Math.floor(i / cols) * cell + 0.5, cell - gap - 1, cell - gap - 1);
+  }
+  if (mat.hover >= 0 && mat.hover < vals.length) {
+    ctx.strokeStyle = COL.text; ctx.lineWidth = 1;
+    ctx.strokeRect((mat.hover % cols) * cell + 0.5, Math.floor(mat.hover / cols) * cell + 0.5, cell - gap - 1, cell - gap - 1);
+  }
+  mat.last = { shown, dec };
+  const N = rows * cols;
+  const label = (i) => `R${Math.floor(i / cols) + 1}×C${(i % cols) + 1}`;
+  const val = (v) => (dec ? fmtOhms(v > G_OPEN ? 1 / v : Infinity, true) : `${fmtInt(v)} mV`);
+  const items = [];
+  items.push(['Total', dec ? `${(total * 1000).toFixed(2)} mS` : `${fmtInt(total)} mV`,
+    dec ? 'Sum of the solved conductances of the pressed cells (after tare, above the noise floor)'
+      : 'Sum of the column voltages of the pressed cells (after tare, above the noise floor): a relative load, not calibrated']);
+  items.push(['Contact', `${contact} cells · ${(100 * contact / N).toFixed(1)}%`, `Cells above the noise floor, of ${N}`]);
+  items.push(['Peak', peak < 0 ? 'none' : `${label(peakAt)} · ${val(peak)}`, 'Strongest cell']);
+  if (sat) items.push(['', `${sat} cell${sat > 1 ? 's' : ''} at the ADC ceiling${dec ? ' (columns unreliable)' : ''}`, 'Within 5 mV of the board\'s saturation value', true]);
+  if (dec && !mat.solved.converged) items.push(['', 'solve did not converge: check the circuit values', '', true]);
+  if (mat.hover >= 0 && mat.hover < N) {
+    items.push([label(mat.hover), `${fmtInt(frame.mv[mat.hover])} mV raw${dec ? ` · ${val(shown[mat.hover])}` : ''}`, 'Cell under the pointer']);
+  }
+  statsEl.replaceChildren(...items.map(([k, v, title, warn]) =>
+    el('span', { class: warn ? 'warn-t' : '', title }, k ? `${k} ` : '', el('b', { text: v }))));
+}
+
+const gToSlider = (g) => Math.round(Math.log(g / G_SLIDER_MIN) / Math.log(G_SLIDER_MAX / G_SLIDER_MIN) * G_SLIDER_STEPS);
+const sliderToG = (s) => G_SLIDER_MIN * (G_SLIDER_MAX / G_SLIDER_MIN) ** (s / G_SLIDER_STEPS);
+function paintLegend() {
+  const stops = RAMP.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${t * 100}%`).join(',');
+  $('legendBar').style.background = `linear-gradient(to right, ${stops})`;
+}
+function syncMatControls() {
+  const s = $('fullscale');
+  $('decouple').checked = mat.decouple;
+  if (mat.decouple) {
+    Object.assign(s, { min: 0, max: G_SLIDER_STEPS, step: 1 });
+    s.value = gToSlider(mat.fullScaleG);
+    $('fullscaleOut').textContent = fmtOhms(1 / mat.fullScaleG, true);
+    s.title = 'Resistance that shows as the brightest colour';
+  } else {
+    Object.assign(s, { min: 50, max: 3300, step: 10 });
+    s.value = mat.fullScaleMv;
+    $('fullscaleOut').textContent = `${mat.fullScaleMv} mV`;
+    s.title = 'Column voltage that shows as the brightest colour';
+  }
+  $('floor').value = mat.floorMv;
+  updateTareButton();
+  mat.dirty = true;
+}
+function updateTareButton() {
+  $('clearTare').disabled = !(mat.decouple ? mat.tare.dec : mat.tare.raw);
+}
+function repaintMatNow() { if (mat.dirty) { paintMat(); mat.dirty = false; } }
+
+$('decouple').addEventListener('change', () => { mat.decouple = $('decouple').checked; saveMatSettings(); syncMatControls(); repaintMatNow(); });
+$('fullscale').addEventListener('input', () => {
+  const v = Number($('fullscale').value);
+  if (mat.decouple) mat.fullScaleG = sliderToG(v); else mat.fullScaleMv = v;
+  saveMatSettings(); syncMatControls(); repaintMatNow();
+});
+$('floor').addEventListener('change', () => {
+  const v = Number($('floor').value);
+  if (Number.isFinite(v) && v >= 0) { mat.floorMv = Math.round(clamp(v, 0, 1000)); saveMatSettings(); }
+  syncMatControls(); repaintMatNow();
+});
+$('tare').addEventListener('click', () => {
+  if (!mat.frame) return;
+  const snap = Float64Array.from(displayValues(mat.frame));
+  if (mat.decouple) mat.tare.dec = snap; else mat.tare.raw = snap;
+  updateTareButton(); mat.dirty = true; repaintMatNow();
+});
+$('clearTare').addEventListener('click', () => {
+  if (mat.decouple) mat.tare.dec = null; else mat.tare.raw = null;
+  updateTareButton(); mat.dirty = true; repaintMatNow();
+});
+$('matCanvas').addEventListener('mousemove', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const c = Math.floor((e.clientX - r.left) / mat.cell), row = Math.floor((e.clientY - r.top) / mat.cell);
+  const i = c >= 0 && c < mat.cols && row >= 0 && row < mat.rows ? row * mat.cols + c : -1;
+  if (i !== mat.hover) { mat.hover = i; mat.dirty = true; repaintMatNow(); }
+});
+$('matCanvas').addEventListener('mouseleave', () => { mat.hover = -1; mat.dirty = true; repaintMatNow(); });
+
+// ======================================================================================
+// Heart rate (WHOOP / any 0x2A37 strap)
+// ======================================================================================
+const hr = { seq: 0, items: [], beats: [], fetching: false, lastFetch: 0, lastItemSeq: 0, dirty: true };
+const HR_KEEP_S = 600;
+const HR_GAP_S = 2.5;
+const HR_STATE_TEXT = { off: 'off', starting: 'starting…', scanning: 'searching…', not_found: 'not found', connecting: 'connecting…',
+                        connected: 'connected', disconnected: 'link lost', error: 'error' };
+const adjacent = (a, b) => Math.abs(b.t - a.t - b.rr / 1000) < 0.25;
+
+function maybeFetchHr(L) {
+  const s = L.hr_seq;
+  if (!isNum(s)) return;
+  if (s < hr.seq) { hr.seq = 0; hr.items = []; hr.beats = []; hr.dirty = true; }   // recorder restarted
+  if (s <= hr.seq || hr.fetching || performance.now() - hr.lastFetch < 900) return;
+  fetchHr();
+}
+async function fetchHr() {
+  hr.fetching = true;
+  hr.lastFetch = performance.now();
+  try {
+    const r = await fetch(`/api/hr_history?since=${hr.seq}`, { cache: 'no-store' });
+    if (!r.ok) throw Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (isNum(j.now_s)) app.serverMono = { mono_s: j.now_s, perf: performance.now() };
+    const items = Array.isArray(j.items) ? j.items : [];
+    for (const it of items) {
+      if (!isNum(it.seq) || it.seq <= hr.seq) continue;
+      hr.seq = it.seq;
+      hr.items.push(it);
+      const rr = Array.isArray(it.rr_ms) ? it.rr_ms : [];
+      const rej = Array.isArray(it.rr_rejected) ? it.rr_rejected : [];
+      const bs = [];
+      let t = it.t_s;   // the last interval ends when the notification arrived; earlier ones count back
+      for (let k = rr.length - 1; k >= 0; k--) {
+        if (!isNum(rr[k]) || rr[k] <= 0) continue;
+        bs.push({ t, rr: rr[k], bad: !!rej[k] });
+        t -= rr[k] / 1000;
+      }
+      bs.reverse();
+      hr.beats.push(...bs);
+    }
+    if (isNum(j.seq) && j.seq > hr.seq) hr.seq = j.seq;
+    if (items.length) {
+      hr.dirty = true;
+      const dot = $('beatDot');
+      dot.classList.add('on');
+      setTimeout(() => dot.classList.remove('on'), 120);
+    }
+    const cut = serverNow() - HR_KEEP_S - 5;
+    while (hr.items.length && hr.items[0].t_s < cut) hr.items.shift();
+    while (hr.beats.length && hr.beats[0].t < cut) hr.beats.shift();
+  } catch { /* next poll retries */ }
+  finally { hr.fetching = false; }
+}
+
+function renderHrNow(L) {
+  const enabled = !!L.hr_enabled;
+  const bpmEl = $('bpm');
+  const live = enabled && !!L.hr_live && isNum(L.hr_bpm);
+  $('bpmNum').textContent = live ? String(L.hr_bpm) : '--';
+  bpmEl.classList.toggle('stale', !live);
+  $('hrNameNote').textContent = enabled ? (L.hr_name || '') + (L.hr_simulated ? ' (sim)' : '') : '';
+  $('hrBatt').textContent = isNum(L.hr_battery_pct) ? `${L.hr_battery_pct}%` : '--';
+  const sub = $('hrSub');
+  if (!enabled) {
+    sub.textContent = 'Heart rate off — set HR_NAME in capture.local.sh (the strap\'s exact Bluetooth name) and restart.';
+    sub.className = 'hrsub';
+  } else {
+    let text = `Strap ${HR_STATE_TEXT[L.hr_state] || L.hr_state || '?'}`;
+    if (!live && L.hr_state === 'connected' && isNum(L.hr_age_ms)) text = `Strap connected, no update for ${Math.round(L.hr_age_ms / 1000)} s`;
+    if (L.hr_error && !live) text += ` — ${L.hr_error}`;
+    if (live && isNum(L.hr_age_ms)) text += ` · updated ${(L.hr_age_ms / 1000).toFixed(1)} s ago`;
+    if (L.active && !live) text += ' · recording without heart rate';
+    sub.textContent = text;
+    sub.className = `hrsub ${live ? '' : 'warn-t'}`;
+  }
+}
+
+function canvas2d(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+function niceStep(span, n) {
+  const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+function niceTimeStep(span) {
+  for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]) if (span / s <= 6) return s;
+  return 14400;
+}
+function dot(ctx, x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); }
+function ring(ctx, x, y, r, color) { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke(); }
+function range(vals, pad, minSpan, fallback) {
+  if (!vals.length) return fallback;
+  let lo = Math.min(...vals) - pad, hi = Math.max(...vals) + pad;
+  if (hi - lo < minSpan) { const c = (hi + lo) / 2; lo = c - minSpan / 2; hi = c + minSpan / 2; }
+  return [lo, hi];
+}
+// x in seconds relative to now (x0 < 0 = x1).
+function plot(cv, x0, x1, y0, y1, fmtY, draw, opt = {}) {
+  const { ctx, w, h } = canvas2d(cv);
+  const L = 36, R = 10, T = 6, B = 17;
+  const pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B);
+  const X = (x) => L + ((x - x0) / (x1 - x0)) * pw;
+  const Y = (y) => T + (1 - (y - y0) / (y1 - y0)) * ph;
+  ctx.font = `10px ${MONO}`;
+  ctx.lineWidth = 1;
+  const ys = niceStep(y1 - y0, opt.yTicks || 3);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let y = Math.ceil(y0 / ys) * ys; y <= y1 + ys * 1e-6; y += ys) {
+    const py = Math.round(Y(y)) + 0.5;
+    ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
+    ctx.fillStyle = COL.muted; ctx.fillText(fmtY(y), L - 5, py);
+  }
+  const xs = niceTimeStep(x1 - x0);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let x = Math.ceil(x0 / xs) * xs; x <= x1 + 1e-6; x += xs) {
+    const px = Math.round(X(x)) + 0.5;
+    ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.stroke();
+    if (opt.xLabels !== false) {
+      ctx.fillStyle = COL.muted;
+      ctx.textAlign = px > L + pw - 14 ? 'right' : 'center';
+      ctx.fillText(fmtRel(x), px, T + ph + 4);
+    }
+  }
+  ctx.strokeStyle = COL.line; ctx.strokeRect(L + 0.5, T + 0.5, pw - 1, ph - 1);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+  draw(ctx, X, Y);
+  ctx.restore();
+}
+
+function renderHrCharts() {
+  const now = serverNow();
+  const win = Number($('hrWin').value) * 60;
+  const x0 = -win, x1 = 0;
+  const vis = hr.items.filter((s) => s.t_s - now >= x0 - HR_GAP_S && isNum(s.bpm) && s.bpm > 0)
+    .map((s) => ({ t: s.t_s - now, hr: s.bpm }));
+  const vb = hr.beats.filter((b) => b.t - now >= x0 - 2).map((b) => ({ t: b.t - now, rr: b.rr, bad: b.bad }));
+  const clean = vb.filter((b) => !b.bad);
+
+  const [hLo, hHi] = range(vis.map((s) => s.hr).concat(clean.map((b) => 60000 / b.rr)), 4, 20, [50, 90]);
+  plot($('hrChart'), x0, x1, hLo, hHi, (v) => v.toFixed(0), (ctx, X, Y) => {
+    for (const b of vb) {
+      const v = 60000 / b.rr;
+      if (b.bad) ring(ctx, X(b.t), Y(clamp(v, hLo, hHi)), 3, COL.bad);
+      else dot(ctx, X(b.t), Y(v), 2, COL.beat);
+    }
+    ctx.strokeStyle = COL.hr; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    let prev = null;
+    for (const s of vis) {
+      if (!prev || s.t - prev.t > HR_GAP_S) ctx.moveTo(X(s.t), Y(s.hr)); else ctx.lineTo(X(s.t), Y(s.hr));
+      prev = s;
+    }
+    ctx.stroke();
+    if (prev) dot(ctx, X(prev.t), Y(prev.hr), 3.5, COL.hr);
+  });
+
+  const [rLo, rHi] = range(clean.map((b) => b.rr), 50, 250, [600, 1200]);
+  plot($('rrChart'), x0, x1, rLo, rHi, (v) => v.toFixed(0), (ctx, X, Y) => {
+    ctx.globalAlpha = 0.45; ctx.strokeStyle = COL.beat; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < vb.length; i++) {
+      const a = vb[i - 1], b = vb[i];
+      if (!a.bad && !b.bad && adjacent(a, b)) { ctx.moveTo(X(a.t), Y(a.rr)); ctx.lineTo(X(b.t), Y(b.rr)); }
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (const b of vb) {
+      if (b.bad) ring(ctx, X(b.t), Y(clamp(b.rr, rLo, rHi)), 3, COL.bad);
+      else dot(ctx, X(b.t), Y(b.rr), 2.3, COL.beat);
+    }
+  }, { yTicks: 2 });
+
+  // last beat interval and RMSSD over the last 60 s of accepted, adjacent beats
+  const lb = hr.beats.length ? hr.beats[hr.beats.length - 1] : null;
+  $('lastRr').textContent = lb ? `${Math.round(lb.rr)} ms${lb.bad ? ' ✕' : ''}` : '--';
+  $('lastRr').title = lb ? `${(now - lb.t).toFixed(0)} s ago${lb.bad ? ' (rejected)' : ''}` : '';
+  const recent = hr.beats.filter((b) => b.t >= now - 60);
+  let sum = 0, n = 0;
+  for (let i = 1; i < recent.length; i++) {
+    const a = recent[i - 1], b = recent[i];
+    if (!a.bad && !b.bad && adjacent(a, b)) { sum += (b.rr - a.rr) ** 2; n++; }
+  }
+  $('rmssd').textContent = n >= 3 ? `${Math.sqrt(sum / n).toFixed(0)} ms` : '--';
+  $('rmssd').title = `${n} successive differences`;
+}
+$('hrWin').addEventListener('change', renderHrCharts);
+
+// ======================================================================================
+// Room temperature / humidity
+// ======================================================================================
+const env = { samples: [], lastSample: 0 };
+const ENV_KEEP_S = 600;
+function renderEnv(L) {
+  const t = isNum(L.last_temp_c) ? L.last_temp_c : null, h = isNum(L.last_humidity_pct) ? L.last_humidity_pct : null;
+  $('tempV').textContent = t == null ? '—' : t.toFixed(1);
+  $('humV').textContent = h == null ? '—' : h.toFixed(0);
+  const now = performance.now() / 1000;
+  if ((t != null || h != null) && now - env.lastSample >= 5) {
+    env.lastSample = now;
+    env.samples.push({ t: now, temp: t, hum: h });
+    while (env.samples.length && env.samples[0].t < now - ENV_KEEP_S) env.samples.shift();
+    spark($('tempSpark'), env.samples.map((s) => [s.t - now, s.temp]), COL.hr, 1);
+    spark($('humSpark'), env.samples.map((s) => [s.t - now, s.hum]), COL.beat, 0);
+  }
+}
+function spark(cv, pts, color, digits) {
+  const { ctx, w, h } = canvas2d(cv);
+  const vals = pts.filter(([, v]) => v != null);
+  if (vals.length < 2) return;
+  let lo = Math.min(...vals.map(([, v]) => v)), hi = Math.max(...vals.map(([, v]) => v));
+  if (hi - lo < (digits ? 0.4 : 2)) { const c = (hi + lo) / 2, s = digits ? 0.2 : 1; lo = c - s; hi = c + s; }
+  const L = 0, R = 34;
+  const X = (x) => L + ((x + ENV_KEEP_S) / ENV_KEEP_S) * (w - L - R);
+  const Y = (y) => 3 + (1 - (y - lo) / (hi - lo)) * (h - 6);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  vals.forEach(([x, v], i) => (i ? ctx.lineTo(X(x), Y(v)) : ctx.moveTo(X(x), Y(v))));
+  ctx.stroke();
+  ctx.fillStyle = COL.muted; ctx.font = `9px ${MONO}`; ctx.textAlign = 'left';
+  ctx.textBaseline = 'top'; ctx.fillText(hi.toFixed(digits), w - R + 4, 0);
+  ctx.textBaseline = 'bottom'; ctx.fillText(lo.toFixed(digits), w - R + 4, h);
+}
+
+// ======================================================================================
+// Recent takes
+// ======================================================================================
+let takesTimer = null, takesSig = '';
+async function loadTakes() {
+  clearTimeout(takesTimer);
+  try {
+    const r = await fetch('/api/takes?limit=12', { cache: 'no-store' });
+    if (!r.ok) throw Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    renderTakes(Array.isArray(j.takes) ? j.takes : []);
+  } catch (e) {
+    $('takesNote').textContent = `(${e.message})`;
+  } finally {
+    takesTimer = setTimeout(loadTakes, 5000);
+  }
+}
+function camChip(t, slot) {
+  const c = t.cameras ? t.cameras[slot] : null;
+  const letter = SLOT_LETTER[slot];
+  if (!c) return el('span', { class: 'cc off', text: `${letter} –`, title: 'no camera info' });
+  if (c.enabled === false) return el('span', { class: 'cc off', text: `${letter} off`, title: 'slot disabled for this take' });
+  const st = c.status || '';
+  const good = /record|ok|stopped|complete/i.test(st) && !/fail|error|not/i.test(st);
+  const bad = /fail|error|missing/i.test(st);
+  const text = `${letter} ${c.file_present ? 'clip ✓' : (st ? st.replace(/_/g, ' ') : '–')}`;
+  const title = [c.device_name, st && `status: ${st}`, c.file && `${c.file}${c.file_present ? ' (in folder)' : ' (not copied yet)'}`].filter(Boolean).join('\n');
+  return el('span', { class: `cc ${c.file_present || good ? 'ok' : bad ? 'bad' : ''}`, text, title });
+}
+async function reveal(takeId) {
+  const url = takeId ? `/api/takes/${encodeURIComponent(takeId)}/reveal` : '/api/sessions/reveal';
+  const r = await post(url, { source: 'dashboard' });
+  if (!r.ok) banner('error', [`Couldn't open the folder: ${r.message || 'failed'}`]);
+}
+function takeButton(t) {
+  if (!t.take_id || t.error) return t.take_id || '?';
+  const b = el('button', { type: 'button', class: 'takeid', text: t.take_id, title: `Show ${t.folder || t.take_id} in Finder` });
+  b.addEventListener('click', () => reveal(t.take_id));
+  return b;
+}
+$('openSessions').addEventListener('click', () => reveal(null));
+
+function renderTakes(takes) {
+  const sig = JSON.stringify(takes);
+  $('takesNote').textContent = takes.length ? `newest first · ${takes.length}` : '';
+  $('takesEmpty').hidden = takes.length > 0;
+  if (sig === takesSig) return;
+  takesSig = sig;
+  $('takesBody').replaceChildren(...takes.map((t) => {
+    const c = t.counts || {};
+    const warns = Array.isArray(t.warnings) ? t.warnings : [];
+    const sub = [fmtClock(t.started_at), t.active ? 'recording' : fmtDur(t.duration_s),
+      `${c.pressure == null ? '—' : fmtInt(c.pressure)} frames`, c.hr == null ? null : `${fmtInt(c.hr)} HR`].filter(Boolean).join(' · ');
+    const idCell = el('td', { class: 'id', title: `${t.folder || ''}\nstarted ${t.started_at || '?'}` },
+      el('div', {}, takeButton(t),
+        t.active ? el('span', { class: 'pill active', text: 'active' }) : null,
+        !t.active && t.complete === false ? el('span', { class: 'pill incomplete', text: 'incomplete', title: 'take.json has no stop time: the recorder did not stop this take' }) : null),
+      el('div', { class: 'sub', text: sub }));
+    return el('tr', {}, idCell,
+      el('td', { class: 'cams' }, camChip(t, 'camA'), camChip(t, 'camB')),
+      el('td', { class: `n ${warns.length ? 'warn-t' : 'muted'}`, text: String(warns.length), title: warns.join('\n') || 'no warnings' }));
+  }));
+}
+
+// ======================================================================================
+// Phones: discovery, slots, connect / password, add by IP
+// ======================================================================================
+let slotSig = '', camSig = '';
+const pw = { key: null };
+
+function camLabel(c) { return `${c.name || c.key}${c.host ? ` (${c.host}${c.port && c.port !== 2222 ? `:${c.port}` : ''})` : ''}`; }
+
+function renderPhones(L) {
+  const cams = L.cameras || {};
+  const list = Array.isArray(cams.list) ? cams.list : [];
+  const slots = cams.slots || {};
+
+  // availability / discovery
+  const err = $('camErr');
+  err.hidden = cams.available !== false;
+  if (cams.available === false) err.textContent = `Camera control unavailable: ${cams.error || 'unknown reason'}. The mat and heart rate still record.`;
+  const d = cams.discovery || {};
+  const dDot = $('discDot'), dText = $('discText');
+  if (cams.available === false) { dDot.className = 'dot bad'; dText.textContent = 'Phones can\'t be controlled from this recorder.'; }
+  else if (d.state === 'browsing') { dDot.className = `dot ${d.found ? 'ok' : 'warn'}`; dText.textContent = `Searching for phones (Bonjour)… ${d.found || 0} found`; }
+  else if (d.state === 'error') { dDot.className = 'dot bad'; dText.textContent = `Bonjour discovery error${d.error ? `: ${d.error}` : ''}`; }
+  else if (d.state === 'off') { dDot.className = 'dot'; dText.textContent = cams.demo ? 'Demo phones (no Bonjour in demo mode)' : 'Bonjour discovery off'; }
+  else { dDot.className = 'dot'; dText.textContent = 'Camera control: starting…'; }
+  const showHelp = cams.available !== false && (d.state === 'error' || (d.state === 'browsing' && !d.found && isNum(d.since_s) && d.since_s > 10));
+  $('help').hidden = !showHelp;
+  $('helpErr').hidden = !d.error;
+  $('helpErr').textContent = d.error ? `Discovery said: ${d.error}` : '';
+
+  // slot rows (rebuilt only when something they show changes, and never under the user's pointer)
+  const sSig = JSON.stringify([slots, list.map((c) => [c.key, c.name, c.host, c.port])]);
+  const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('#slotRows');
+  if (sSig !== slotSig && !focused) {
+    slotSig = sSig;
+    $('slotRows').replaceChildren(...SLOTS.map((slot) => {
+      const sl = slots[slot] || {};
+      const sel = el('select', { 'aria-label': `Phone for ${slot}`, disabled: cams.available === false });
+      sel.append(el('option', { value: '', text: '— none —' }));
+      for (const c of list) sel.append(el('option', { value: c.key, text: camLabel(c) }));
+      const current = sl.key || sl.assigned_key || '';
+      if (current && !list.some((c) => c.key === current)) {
+        sel.append(el('option', { value: current, text: `${sl.assigned_name || current} (not found now)`, disabled: true }));
+      } else if (!current && sl.assigned_name) {
+        sel.append(el('option', { value: '__name__', text: `${sl.assigned_name} (not found now)`, disabled: true }));
+      }
+      sel.value = current || (sl.assigned_name ? '__name__' : '');
+      sel.addEventListener('change', async () => {
+        const key = sel.value && sel.value !== '__name__' ? sel.value : null;
+        const r = await post('/api/cameras/assign', { slot, key });
+        phMsg(r.ok ? (r.message || `${slot} assigned`) : (r.message || 'assign failed'), !r.ok);
+        slotSig = '';
+      });
+      const chk = el('input', { type: 'checkbox' });
+      chk.checked = !!sl.enabled;
+      chk.disabled = cams.available === false && !sl.enabled;
+      chk.addEventListener('change', async () => {
+        const r = await post('/api/cameras/enable', { slot, enabled: chk.checked });
+        if (!r.ok) { phMsg(r.message || 'could not change', true); chk.checked = !chk.checked; }
+        slotSig = '';
+      });
+      return el('div', { class: 'slotrow' }, el('span', { class: 'lbl', text: `${slot} ←` }), sel,
+        el('label', { title: 'Include this slot in Record all' }, chk, 'use in takes'));
+    }));
+  }
+
+  // camera table
+  const cSig = JSON.stringify(list.map((c) => [c.key, c.name, c.model, c.host, c.port, c.manual, c.demo, c.slot, c.state, c.detail,
+    c.error, c.has_password, c.want_connected, c.ready, c.not_ready_reason, isNum(c.battery_pct) ? Math.round(c.battery_pct) : null, c.recording]));
+  if (cSig !== camSig) {
+    camSig = cSig;
+    $('camEmpty').hidden = list.length > 0;
+    $('camEmpty').textContent = cams.available === false ? 'Camera control unavailable.' : 'No cameras yet. Open Blackmagic Camera on the phones, or add one by IP.';
+    $('camBody').replaceChildren(...list.map((c) => {
+      const connected = c.state === 'connected' || c.state === 'previewing';
+      const acts = el('div', { class: 'acts' });
+      const btn = (act, text, cls = '') => el('button', { class: `small ${cls}`, type: 'button', text, dataset: { act, key: c.key } });
+      if (c.want_connected) acts.append(btn('disconnect', 'Disconnect'));
+      else acts.append(btn('connect', c.state === 'needs_password' || !c.has_password ? 'Connect…' : 'Connect'));
+      if (connected) acts.append(btn('identify', 'Identify'));
+      if (c.has_password) acts.append(btn('forget', 'Forget password'));
+      if (c.manual) acts.append(btn('remove', 'Remove', 'danger'));
+      const detail = c.error || c.detail || (c.ready === false && c.not_ready_reason ? c.not_ready_reason : '');
+      return el('tr', {},
+        el('td', {}, el('div', { class: 'nm', text: c.name || c.key }),
+          el('div', { class: 'sub' }, c.model || '', c.manual ? el('span', { class: 'tag', text: 'by IP' }) : null,
+            c.demo ? el('span', { class: 'tag', text: 'demo' }) : null, c.has_password ? el('span', { class: 'tag', text: 'pw saved', title: 'Password stored in the macOS Keychain' }) : null)),
+        el('td', { class: 'mono', text: c.host ? `${c.host}:${c.port || 2222}` : '—' }),
+        el('td', {}, el('span', { class: 'st' }, el('span', { class: `dot ${stateDot(c.state)}` }),
+          (STATE_TEXT[c.state] || c.state || '?') + (c.recording ? ' · REC' : '')),
+          detail ? el('div', { class: `det ${c.error ? 'err' : ''}`, text: detail }) : null),
+        el('td', { class: `n ${isNum(c.battery_pct) && c.battery_pct < 20 ? 'warn-t' : ''}`, text: isNum(c.battery_pct) ? `${Math.round(c.battery_pct)}%` : '—' }),
+        el('td', { class: 'mono', text: c.slot || '' }),
+        el('td', {}, acts));
+    }));
+  }
+
+  // keep the password form pointing at a camera that still exists
+  if (pw.key && !list.some((c) => c.key === pw.key)) closePw();
+}
+
+function phMsg(text, isErr = false) {
+  const m = $('phMsg');
+  m.textContent = text || '';
+  m.className = `phmsg ${isErr ? 'err' : ''}`;
+}
+
+function openPw(key, msg = '') {
+  const c = camByKey(app.latest, key);
+  pw.key = key;
+  $('pwFor').textContent = c ? camLabel(c) : key;
+  $('pwMsg').textContent = msg;
+  $('pwInput').value = '';
+  $('pwForm').hidden = false;
+  $('pwInput').focus();
+}
+function closePw() {
+  pw.key = null;
+  $('pwInput').value = '';
+  $('pwMsg').textContent = '';
+  $('pwForm').hidden = true;
+}
+$('pwCancel').addEventListener('click', closePw);
+$('pwForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!pw.key) return;
+  const key = pw.key;
+  const password = $('pwInput').value;
+  $('pwInput').value = '';            // never keep it around in the page
+  if (!password) { $('pwMsg').textContent = 'Enter the password set on the phone.'; return; }
+  const r = await post('/api/cameras/connect', { key, password, remember: $('pwRemember').checked });
+  if (r.ok && !r.needs_password) { closePw(); phMsg(r.message || 'Connecting…'); }
+  else { $('pwMsg').textContent = r.message || 'Wrong password?'; $('pwInput').focus(); }
+});
+
+$('camBody').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const { act, key } = b.dataset;
+  const c = camByKey(app.latest, key);
+  if (act === 'connect' && c && (c.state === 'needs_password' || !c.has_password)) { openPw(key); return; }
+  if (act === 'forget' && !confirm(`Forget the saved password for ${c ? c.name : key}?`)) return;
+  if (act === 'remove' && !confirm(`Remove ${c ? camLabel(c) : key} from the list?`)) return;
+  b.disabled = true;
+  const r = await post(`/api/cameras/${act}`, { key });
+  b.disabled = false;
+  if (act === 'connect' && r.needs_password) { openPw(key, r.ok ? '' : (r.message || '')); return; }
+  phMsg(r.message || (r.ok ? `${act}: ok` : `${act} failed`), !r.ok);
+  camSig = '';
+});
+
+$('addForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const host = $('addHost').value.trim();
+  if (!host) return;
+  const r = await post('/api/cameras/add', { host });
+  phMsg(r.message || (r.ok ? `Added ${host}` : 'Add failed'), !r.ok);
+  if (r.ok) {
+    $('addHost').value = '';
+    if (r.key) setTimeout(() => { const c = camByKey(app.latest, r.key); if (!c || !c.has_password) openPw(r.key); }, 300);
+  }
+});
+
+// ======================================================================================
+// Start
+// ======================================================================================
+for (const slot of SLOTS) buildCamCard(slot);
+loadMatSettings();
+paintLegend();
+syncMatControls();
+sizeMat();
+paintMat();
+window.addEventListener('resize', () => { sizeMat(); repaintMatNow(); hr.dirty = true; });
+document.addEventListener('visibilitychange', () => {
+  if (app.latest) for (const slot of SLOTS) renderCam(app.latest, slot);   // closes / reopens the MJPEG streams
+});
+setInterval(() => { if (!document.hidden) renderHrCharts(); }, 1000);
+poll();
+loadTakes();
+renderHrCharts();
+</script>
+</body>
+</html>

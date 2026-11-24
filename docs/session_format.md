@@ -1,0 +1,233 @@
+# Take folder format (schema 1)
+
+`tools/cineremote_sync/session_server.py` writes one folder per take. A take runs from the dashboard's **Record all** (POST `/api/record_all`, which also starts both iPhones) to **Stop all** (POST `/api/stop_all`). It can also be started with POST `/api/start` and `/api/stop`, which leave the phones alone: the mat viewer's fallback buttons and CineRemote's patched window use these. `tools/cineremote_sync/load_take.py` reads it back.
+
+```text
+sessions/T0001_20261124_145403/
+├── take.json         manifest: what's in the folder, the clock, the devices, camera slots, warnings
+├── pressure.bin      mat frames: fixed-size binary records
+├── hr.csv            heart-rate notifications (only when the recorder runs with --hr-name)
+├── env.csv           BME280 temperature / humidity (T and H lines)
+├── mat_status.csv    the board's other text lines, verbatim (I status, C circuit, ...)
+├── events.csv        start, stop, markers, link changes, camera commands and recording states
+├── T0001_20261124_145403_camA.mov   copied in after the take (see Cameras)
+└── T0001_20261124_145403_camB.mov
+```
+
+The take id is `T<4-digit counter>_<YYYYMMDD>_<HHMMSS>` (local time of the start), the counter one above the highest `T####_` folder in `sessions/`. A caller can pass its own id instead (`{"take_id": "PILOT_007"}`: letters, digits, `_ - .`). The folder name is the take id.
+
+Every stream is live all the time on `/api/status`, but is only written to disk while a take is active.
+
+## Design
+
+- **One manifest.** `take.json` describes every file: its format, columns, units, shape and row count. Nothing else in the folder repeats it (there is no `TAKE_ID.txt` or `session.json` any more).
+- **One clock.** Every row in every file has `t_ns`: int64 nanoseconds since the take started, on the recording Mac's monotonic clock. The Unix time of the start is stored once, so `unix_ns = clock.anchor_unix_ns + t_ns`.
+- **Binary pressure, text for the rest.** A frame is 1,152 numbers about 14 times a second, so it gets fixed-size binary records: 2,312 bytes a frame whatever it holds (about 33 kB/s, 120 MB an hour), where the old JSON lines took 2.5–6 kB depending on load and had to be parsed number by number. A fixed size means frame *i* is at byte `i × 2312`, numpy or MATLAB reads the whole file in one call, and a crash can only damage the last record, which readers detect and drop. It isn't compressed, because compression would break both of those; `load_take.py --npz` writes a compressed copy. Everything else arrives at 1 Hz or less, so it stays as CSV you can open in anything.
+- **Append-only and crash-safe.** Files are created when the take starts and only appended to. Each pressure record is one unbuffered write; CSV rows are flushed line by line; everything is fsynced every 5 s and at stop. `take.json` is written at start and rewritten at stop, each time atomically (written to a temporary file, then renamed), so it is never half-written. If the recorder dies mid-take, everything up to the moment it died is readable; only the stop time and the row counts are missing from `take.json`, and those come from the files themselves.
+- **No derived data.** The old per-frame summary CSV (sum, active cells, peak) is `python load_take.py <take> --frames-csv out.csv`.
+
+## The clock
+
+```json
+"clock": {
+  "column": "t_ns", "type": "int64", "units": "ns",
+  "anchor_unix_ns": 1795553251665365000,
+  "anchor_monotonic_ns": 849923363575291,
+  "monotonic_clock": "mach_absolute_time()",
+  "to_unix_ns": "anchor_unix_ns + t_ns",
+  "stop_t_ns": 2222518709
+}
+```
+
+- `t_ns` is `time.monotonic_ns()` at the moment the data reached the recorder, minus `anchor_monotonic_ns` (read at start, right after `anchor_unix_ns`). The start event is at `t_ns = 0`; the stop event at `stop_t_ns`.
+- These are **host receipt times, not sensor sample times.** A mat frame is timestamped when its line finished arriving over USB, roughly one USB transfer after the scan; frames that complete in the same read share a time. A heart-rate notification is timestamped when bleak delivered it, a Bluetooth connection interval or more after the strap sent it, and the strap's own bpm is heavily smoothed. Use physical sync marks against the cameras (see `align_video.py`), not these times, for anything frame-accurate.
+- The monotonic clock never jumps (NTP, time-zone changes) but does not advance while the Mac sleeps. Keep the Mac awake during a take.
+
+## take.json
+
+```json
+{
+  "format": "mde-take",
+  "schema_version": 1,
+  "take_id": "T0001_20261124_145403",
+  "record_source": "dashboard",
+  "stop_source": "dashboard",
+  "started_at": "2026-11-24T14:54:03.123456-05:00",
+  "stopped_at": "2026-11-24T14:55:04.456789-05:00",
+  "duration_s": 61.333333,
+  "clock": { ... },
+  "host": {"recorder": "tools/cineremote_sync/session_server.py", "platform": "...", "python": "3.14.5",
+           "pyserial": "3.5", "bleak": "3.1.0"},
+  "devices": {
+    "mat": {"serial_port": "/dev/cu.usbmodem101", "requested_port": "auto", "baud": 115200, "demo": false,
+            "info_line": "I,scan_ms=66.0,fps=14.3,...", "circuit_line": "C,3.30,4700,270",
+            "circuit": {"row_drive_v": 3.3, "pulldown_ohms": 4700.0, "row_ohms": 270.0},
+            "sensor": "BME280@0x76", "protocol": "...", "kind": "..."},
+    "hr": {"requested_name": "WHOOP 5C00012342", "match": "exact advertised name", "simulated": false,
+           "name": "WHOOP 5C00012342", "address": "<CoreBluetooth UUID>", "model": "5.0",
+           "firmware": "50.43.2.0", "state_at_start": "connected", "live_at_start": true,
+           "battery_pct_at_start": 81, "state_at_stop": "connected", "live_at_stop": true,
+           "battery_pct_at_stop": 81, "gatt": "..."}
+  },
+  "streams": [ {"name": "pressure", ...}, {"name": "hr", ...}, {"name": "env", ...},
+               {"name": "mat_status", ...}, {"name": "events", ...} ],
+  "cameras": {
+    "note": "...", "control": "session_server.py",
+    "camA": {"file": "T0001_20261124_145403_camA.mov", "original_name": null,
+             "enabled": true, "status": "recorded", "device": {"name": "iPhone 15 Pro", ...},
+             "recording_format": {...}, "frame_rate": {...}, "slate": {...}, "start": {...}, "stop": {...},
+             "phone_start": {...}, "recorded_duration_s": 61.21, ...},
+    "camB": {...}
+  },
+  "warnings": []
+}
+```
+
+- `stopped_at`, `duration_s`, `stop_source`, `clock.stop_t_ns` and every stream's `count` are `null` until the take stops. If they are still `null`, the recorder did not stop the take (crash, power loss, `kill -9`).
+- `devices.mat` is a snapshot from the start of the take (anything unknown then is filled in at stop). Every I and C line received during the take is in `mat_status.csv`.
+- `devices.hr` is `null` when the recorder ran without `--hr-name`. The strap's state, liveness and battery are recorded at start and at stop.
+- `cameras` holds one entry per camera slot. See [Cameras](#cameras).
+- `warnings` lists anything that makes the take less than complete: heart rate not live at start, a phone that didn't start or stop recording, a slate that wasn't set, links lost during the take, no HR rows at all, frames of another shape, write errors. The `/api/record_all` and `/api/start` replies carry the start-time warnings too.
+
+Each stream entry has `name`, `file`, `format`, `description` and `count`. CSV streams add `header_rows: 1` and `columns` (name, type, units, description). The pressure entry is below.
+
+## pressure.bin
+
+```json
+{"name": "pressure", "file": "pressure.bin", "format": "binary-records",
+ "byte_order": "little-endian", "header_bytes": 0, "record_bytes": 2312,
+ "fields": [{"name": "t_ns", "type": "int64", "offset": 0, "units": "ns"},
+            {"name": "values", "type": "uint16", "offset": 8, "shape": [18, 64], "order": "row-major ...", "units": "mV"}],
+ "numpy_dtype": [["t_ns", "<i8"], ["values", "<u2", [18, 64]]],
+ "rows": 18, "cols": 64, "units": "mV", "saturation_mv": 3174,
+ "count": 856, "rejected_lines": 0, "shape_mismatch": 0, "mean_rate_hz": 13.96}
+```
+
+One record per `M` line received during the take, in arrival order; no header. A record is `t_ns` (int64) followed by the frame's `rows × cols` values (uint16) in the firmware's order: row 1 columns 1 to 64, then row 2, and so on. Values are the column voltages in mV, exactly as sent (`saturation_mv` is the ADC ceiling the board reported). Legacy `F` boards store raw ADC counts instead, with `units: "raw_adc"`.
+
+- The number of complete records is `file size // record_bytes`. A leftover partial record can only come from a crash mid-write; ignore it.
+- A take has one shape, the one live at start. Frames of another shape are not recorded: they are counted in `shape_mismatch`, logged once as a `pressure_shape_changed` event, and listed in `warnings`.
+- `rejected_lines` counts malformed frame lines (cut off, wrong length) and over-long fragments.
+
+Reading it without `load_take.py`:
+
+```python
+import json, os, numpy as np
+s = next(s for s in json.load(open('take.json'))['streams'] if s['name'] == 'pressure')
+dt = np.dtype([('t_ns', '<i8'), ('values', '<u2', (s['rows'], s['cols']))])
+rec = np.fromfile('pressure.bin', dtype=dt, count=os.path.getsize('pressure.bin') // dt.itemsize)
+frames, t_ns = rec['values'], rec['t_ns']   # (n, 18, 64), (n,)
+```
+
+```matlab
+rec = 2312; n = floor(dir('pressure.bin').bytes / rec);
+fid = fopen('pressure.bin', 'r', 'ieee-le');
+t_ns = fread(fid, n, 'int64=>int64', rec - 8);
+fseek(fid, 8, 'bof');
+v = fread(fid, [1152, n], '1152*uint16=>uint16', 8);
+P = permute(reshape(v, 64, 18, n), [2 1 3]);   % 18 x 64 x frames
+fclose(fid);
+```
+
+## hr.csv
+
+Only with `--hr-name`. One row per Heart Rate Measurement (0x2A37) notification, as the strap sent it (about one a second on a WHOOP).
+
+| column | |
+|---|---|
+| `t_ns` | receipt time |
+| `bpm` | the strap's own heart rate (whole bpm on a WHOOP, heavily smoothed) |
+| `rr_ms` | beat-to-beat intervals in this notification, oldest first, `;`-separated, ms with 1 decimal (the strap sends 1/1024 s ticks; the exact ticks are in `raw_hex`). Empty when it sent none: a WHOOP sends them only while its optical signal is clean, about 40% of the time |
+| `rr_rejected` | one `0`/`1` per interval: `1` if outside 300–2000 ms or more than 30% away from `bpm` (the rule in `tools/hr_monitor`) |
+| `flags` | the measurement's flags byte, e.g. `0x10` |
+| `contact` | `yes` / `no` if the strap reports skin contact (a WHOOP doesn't), else empty |
+| `energy_kj` | energy expended, if sent |
+| `raw_hex` | the notification's bytes, so nothing is lost |
+
+Beat times are not sent. `load_take.py` estimates them like the HR monitor page does: the last interval in a notification ends when it arrived, earlier ones are counted back from it (`take.beats`). Battery readings and link changes are in `events.csv`.
+
+## env.csv
+
+`t_ns, temp_c, humidity_pct`: one row per `T` or `H` line (each about every 2 s), with the other column empty. A BMP280 sends no `H`. Lines that don't hold a finite number go to `mat_status.csv` instead.
+
+## mat_status.csv
+
+`t_ns, line`: every other non-frame line from the board, verbatim: `I,key=value,...` status (fps, scan time, dropped frames, BLE state; about 1/s), `C,<V>,<pulldown Ω>,<row Ω>` circuit values (about 1/s), `P,<dBm>` replies, and anything unexpected such as boot messages after a reset. Lines over 400 characters (pieces of frames) are dropped and counted in the pressure stream's `rejected_lines`. `load_take.py` turns the I lines into columns (`take.mat_info`).
+
+## events.csv
+
+`t_ns, event, source, label`
+
+| event | source | label |
+|---|---|---|
+| `start` | the caller, e.g. `dashboard`, `CineRemote one-button`, `original_viewer`, `api` | take id |
+| `stop` | the caller, or `server_exit` if the recorder was shut down mid-take | |
+| `marker` | the caller | the marker text |
+| `hr_not_live` | `hr` | the strap's state at start (written right after `start`) |
+| `hr_connected` / `hr_disconnected` | `hr` | address / reason |
+| `hr_battery` | `hr` | percent, when it changes |
+| `serial_disconnected` / `serial_connected` | `mat` | error / port |
+| `pressure_shape_changed` | `mat` | the new shape (those frames are not recorded) |
+| `camera_slate` | `camA` / `camB` | slate write result, the scene sent (the take id) and the latency, e.g. `WRITE_PROPERTY_STATUS_OK scene=T0001_20261124_145403 85 ms` |
+| `camera_start` / `camera_stop` | `camA` / `camB` | the phone's answer and the latency, e.g. `START_RECORDING_STATUS_OKAY 231 ms`; `NO_RESPONSE`, `TIMEOUT` or `ERROR ...` if it didn't answer |
+| `camera_recording` | `camA` / `camB` | the phone's recording state changed: `recording, writing to storage; phone start 14:54:03.52` or `idle, clip 61.21 s` |
+| `camera_connected` / `camera_disconnected` | `camA` / `camB` | phone name and address / reason |
+| `camera_error` / `camera_frames_dropped` | `camA` / `camB` | an error event from the phone, e.g. `ERROR_EVENT_TYPE_RECORDING_STOPPED_APP_LOST_FOCUS` |
+
+A command row is written when the phone's answer arrives, so the command was sent `latency` ms before its `t_ns`; `take.json` has both times. Camera events are only written for phones assigned to a slot, and only while a take runs.
+
+Markers from the dashboard are button presses on the Mac, not physical events: they don't sync the cameras. Tap the mat in view of both cameras for that.
+
+## Cameras
+
+The iPhones keep their own clips. After the take, copy each original clip into the take folder under the name in `cameras.camA.file` / `cameras.camB.file` (`<take_id>_camA.mov`, `<take_id>_camB.mov`), and put the clip's original file name in `original_name` if you want to keep the link back to the phone. Each clip's slate scene is the take id, which helps find the right one. `align_video.py --take <folder> --markers markers.csv` then finds the clips by those names and writes `aligned_frames.csv` (pressure frame index, `t_ns`, nearest frame and match error in each video). Because all streams share `t_ns`, the same mapping places HR and environment rows on the video timelines.
+
+`cameras.control` is `"session_server.py"` when the recorder drove the phones (Record all), and `null` when the take was started with `/api/start`. With `null`, the slots hold only `file` and `original_name`. Otherwise each slot (`camA`, `camB`) also has:
+
+| key | |
+|---|---|
+| `enabled` | `false` if the slot was switched off for this take ("Use in takes"); then there is no clip, and `file` is only the name one would have had |
+| `status` | after Stop all: `recorded`; `not_recorded` (the phone never reported recording); `still_recording` (it still reported recording after Stop all). `disabled` for a switched-off slot. While the take runs, or if the recorder died mid-take: `starting`, `recording` or `start_failed` |
+| `device` | `name`, `key` (Bonjour id or `manual-<ip>:<port>`), `host`, `port`, `model`, `simulated` |
+| `recording_format` | the phone's recording format at start: `width`, `height`, `label` (e.g. `4K 16:9`), `open_gate` |
+| `frame_rate` | `num`, `den`, `fps`, e.g. 30000 / 1001 = 29.97 |
+| `slate` | `scene_sent` (the take id; its `T####` part if the phone refused the whole id), `status`, `latency_ms` |
+| `slate_scene_at_stop` | the scene the phone reported at stop |
+| `start`, `stop` | the command's `status` (the phone's answer, e.g. `START_RECORDING_STATUS_OKAY`), `sent_t_ns` and `answered_t_ns` on the take clock, `latency_ms`, and `confirmed`: the phone's recording state followed within 1.5 s |
+| `phone_start` | the phone's own time for the start of its clip, from its recording state: `system_timecode` (`seconds`: Unix seconds; `frame_count`: frames into that second), `unix_s`, `local` (ISO time), and `minus_start_command_s`: phone start minus the Mac's clock when the start command was sent. That last value is start latency plus the difference between the two clocks |
+| `recorded_duration_s` | the clip length the phone reported after it stopped |
+| `battery_pct_at_start` / `_at_stop`, `storage_free_bytes_at_start` / `_at_stop`, `storage_runtime_s_at_start` / `_at_stop` | the phone's battery, free storage and remaining recording time |
+
+`phone_start` and `start.sent_t_ns` tell you roughly where each clip begins on the take clock. They are not frame-accurate: use the taps for that.
+
+## Derived files
+
+Files a tool writes into the take folder later are not part of the format and are not listed in `take.json`: `aligned_frames.csv` (align_video.py), `<take_id>.npz` (`load_take.py --npz`).
+
+## load_take.py
+
+```python
+from load_take import load_take
+take = load_take('sessions/T0001_20261124_145403')
+take.pressure      # (frames, 18, 64) uint16, mV            take.t_ns / take.t_s: (frames,)
+take.hr            # dict of arrays per notification: t_ns, t_s, bpm, rr_ms (lists), rr_rejected, flags, ...
+take.beats         # dict of arrays per beat interval: t_ns (estimated), t_s, rr_ms, rejected, hr_row
+take.env           # t_ns, t_s, temp_c, humidity_pct (NaN where empty)
+take.events        # list of {t_ns, t_s, event, source, label}
+take.mat_info      # I lines as columns: t_ns, t_s, fps, scan_ms, dropped, sensor, ...
+take.manifest, take.warnings, take.unix_ns(t_ns)
+```
+
+`load_take(folder, mmap=True)` memory-maps the pressure instead of reading it all. `take.warnings` adds what the loader noticed (no stop time, a partial last record or line, counts that disagree with `take.json`). From the shell:
+
+```sh
+python load_take.py sessions/T0001_...                        # summary
+python load_take.py sessions/T0001_... --npz                  # every stream in <take>/<take_id>.npz
+python load_take.py sessions/T0001_... --frames-csv out.csv   # per-frame sum, active cells, peak
+```
+
+`read_manifest`, `pressure_times_ns` and `read_csv` need only the standard library. Takes in the old format (`session.json` + `pressure_frames.jsonl`) are not read.
+
+## Changing the format
+
+Bump `schema_version` when a reader of the old version would misread the new files (a changed record layout, a renamed or reordered column). Adding a stream, a manifest key or a trailing CSV column doesn't need a bump: readers look streams up by name and columns by header. (The camera-slot details and `camera_*` events were added this way, in schema 1.) `load_take.py` refuses schema versions newer than it knows.

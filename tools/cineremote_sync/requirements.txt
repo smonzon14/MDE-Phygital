@@ -1,1 +1,15 @@
 pyserial>=3.5
+# Heart-rate strap over Bluetooth LE (session_server.py --hr-name); imported only when used
+bleak>=0.22
+# load_take.py, and the simulated phones' test picture in --demo
+numpy>=1.24
+# The iPhones (cameras.py runs CineRemote's session code as a library; no PySide6 needed).
+# Same versions as CineRemote 1.1.11 (commit a7a9747), which setup.sh checks out.
+aiortc==1.15.0
+av==17.1.0
+zeroconf==0.151.5
+websockets==17.3
+protobuf==7.36.2
+keyring==25.7.0
+# Intel Macs: cryptography 49+ ships no x86_64 macOS wheel (as in CineRemote's requirements)
+cryptography>=44,<49 ; sys_platform == "darwin" and platform_machine == "x86_64"

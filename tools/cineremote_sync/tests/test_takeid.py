@@ -1,31 +1,55 @@
-import json, tempfile, time, unittest
+import json
+import tempfile
+import unittest
 from pathlib import Path
+
+import session_server
 from session_server import Capture
 
+session_server.VERBOSE = False
+M_LINE = 'M,18,64,3174,' + ','.join(['0'] * 1152)
+
+
 class TestTakeID(unittest.TestCase):
-    def wait(self,c):
-        for _ in range(200):
-            if c.latest: return
-            time.sleep(.01)
-        self.fail('no demo frame')
-    def test_shared_take_ids_increment_and_metadata(self):
+    def capture(self, td):
+        c = Capture(td, demo=True)
+        c.handle_line(M_LINE)
+        return c
+
+    def test_take_ids_increment_and_metadata(self):
         with tempfile.TemporaryDirectory() as td:
-            c=Capture(td,demo=True); c.run_serial(); self.wait(c)
-            ok,p1=c.start('CineRemote one-button'); self.assertTrue(ok,p1)
-            tid1=Path(p1).name; self.assertRegex(tid1,r'^T0001_\d{8}_\d{6}$')
-            time.sleep(.08); self.assertTrue(c.stop()[0])
-            meta=json.loads((Path(p1)/'session.json').read_text())
-            self.assertEqual(meta['take_id'],tid1)
-            self.assertEqual((Path(p1)/'TAKE_ID.txt').read_text().strip(),tid1)
-            self.assertEqual(meta['camera_pairing']['camera_A_paired_name'],tid1+'_camA.mov')
-            ok,p2=c.start('CineRemote one-button'); self.assertTrue(ok,p2)
+            c = self.capture(td)
+            ok, p1 = c.start('CineRemote one-button')
+            self.assertTrue(ok, p1)
+            tid1 = Path(p1).name
+            self.assertRegex(tid1, r'^T0001_\d{8}_\d{6}$')
+            self.assertTrue(c.stop()[0])
+            meta = json.loads((Path(p1) / 'take.json').read_text())
+            self.assertEqual(meta['take_id'], tid1)
+            self.assertEqual(meta['cameras']['camA']['file'], tid1 + '_camA.mov')
+            self.assertEqual(meta['cameras']['camB']['file'], tid1 + '_camB.mov')
+            self.assertFalse((Path(p1) / 'TAKE_ID.txt').exists())
+            ok, p2 = c.start('CineRemote one-button')
+            self.assertTrue(ok, p2)
             self.assertTrue(Path(p2).name.startswith('T0002_'))
             self.assertTrue(c.stop()[0])
-            c._stop_thread.set(); c._thread.join(timeout=1)
+            self.assertEqual(c.status()['take_id'], Path(p2).name)   # last take stays visible
+
     def test_custom_take_id(self):
         with tempfile.TemporaryDirectory() as td:
-            c=Capture(td,demo=True); c.run_serial(); self.wait(c)
-            ok,p=c.start('test','PILOT_007'); self.assertTrue(ok,p)
-            self.assertEqual(Path(p).name,'PILOT_007')
-            self.assertTrue(c.stop()[0]); c._stop_thread.set(); c._thread.join(timeout=1)
-if __name__=='__main__': unittest.main()
+            c = self.capture(td)
+            ok, p = c.start('test', 'PILOT_007')
+            self.assertTrue(ok, p)
+            self.assertEqual(Path(p).name, 'PILOT_007')
+            self.assertTrue(c.stop()[0])
+            ok, msg = c.start('test', 'PILOT_007')
+            self.assertFalse(ok)
+            self.assertIn('already exists', msg)
+            for bad in ('../escape', 'a b', '..'):
+                ok, msg = c.start('test', bad)
+                self.assertFalse(ok, bad)
+                self.assertIn('Invalid take_id', msg)
+
+
+if __name__ == '__main__':
+    unittest.main()

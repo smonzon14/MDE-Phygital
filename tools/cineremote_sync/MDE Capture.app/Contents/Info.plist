@@ -2,10 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>MDE Capture</string>
-<key>CFBundleIdentifier</key><string>edu.mde.capture.v4</string>
+<key>CFBundleIdentifier</key><string>edu.mde.capture</string>
 <key>CFBundleName</key><string>MDE Capture</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>4.0</string>
-<key>CFBundleShortVersionString</key><string>4.0</string>
+<key>CFBundleVersion</key><string>6.0</string>
+<key>CFBundleShortVersionString</key><string>6.0</string>
 <key>LSUIElement</key><true/>
+<!-- The recorder runs as a child of this app, so macOS asks on its behalf. -->
+<key>NSBluetoothAlwaysUsageDescription</key><string>MDE Capture records the heart-rate broadcast from your WHOOP or chest strap alongside the pressure mat.</string>
+<key>NSLocalNetworkUsageDescription</key><string>MDE Capture finds and controls the Blackmagic Camera iPhones on your local network.</string>
+<key>NSBonjourServices</key><array><string>_bmd-cam-control._tcp</string></array>
 </dict></plist>

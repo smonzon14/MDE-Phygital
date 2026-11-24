@@ -1,10 +1,25 @@
 #!/bin/bash
-ROOT="/Users/you/MDE/phygital/MDE-Phygital-main/tools/cineremote_sync"
-CINE_ROOT="$ROOT/cineremote_onebutton_source"
-for f in "$ROOT/.mde_capture_cine.pid" "$ROOT/.mde_capture_server.pid"; do
- if [ -f "$f" ]; then PID=$(cat "$f" 2>/dev/null); if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then kill "$PID" 2>/dev/null; fi; rm -f "$f"; fi
+# Stops the MDE Capture recorder. On SIGTERM it stops a running take (phones first), saves it, and disconnects
+# every phone cleanly (DisconnectEvent first: a phone dropped without it refuses the next controller until its
+# camera app is restarted). So this never uses kill -9. It reads no file in the repo (macOS may block that).
+PORT=8765
+banner(){ /usr/bin/osascript -e "display notification \"$1\" with title \"MDE Capture\"" >/dev/null 2>&1; }
+
+PIDS=""
+for PID in $(/usr/sbin/lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do
+  if /bin/ps -o command= -p "$PID" | /usr/bin/grep -q 'session_server.py'; then PIDS="$PIDS $PID"; fi
 done
-/usr/bin/pkill -f "$CINE_ROOT/cineremote.py" >/dev/null 2>&1 || true
-/usr/bin/pkill -f 'CineRemote.app/Contents/MacOS' >/dev/null 2>&1 || true
-if /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN >/dev/null 2>&1; then /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN | /usr/bin/xargs kill >/dev/null 2>&1 || true; fi
-/usr/bin/osascript -e 'display notification "MDE Capture stopped" with title "MDE Capture"' >/dev/null 2>&1
+if [ -z "$PIDS" ]; then banner "MDE Capture isn't running."; exit 0; fi
+kill $PIDS 2>/dev/null
+
+for _ in {1..120}; do
+  ALIVE=0
+  for PID in $PIDS; do kill -0 "$PID" 2>/dev/null && ALIVE=1; done
+  [ "$ALIVE" -eq 0 ] && break
+  sleep 0.25
+done
+if [ "$ALIVE" -eq 1 ]; then
+  banner "MDE Capture is still closing the phone connections; it will exit by itself."
+else
+  banner "MDE Capture stopped."
+fi

@@ -171,6 +171,10 @@
   .session-strip #session-status {font:12px var(--mono);color:var(--muted);}
   .session-strip .note {width:100%;color:var(--muted);font-size:12px;line-height:1.4;}
   .session-strip .session-error {color:#f2b84b;}
+  .session-strip .session-hr {font:12px var(--mono);color:var(--muted);padding:2px 8px;border-radius:10px;
+    background:#232838;white-space:nowrap;}
+  .session-strip .session-hr.live {color:var(--text);}
+  .session-strip .session-hr.warn {color:#f2b84b;}
   body.bridge #connect, body.bridge #connect-ble {display:none;}
   body:not(.bridge) .session-strip {display:none;}
 </style>
@@ -191,8 +195,9 @@
   <button id="session-start" class="primary">Manual fallback: Start pressure</button>
   <button id="session-mark" disabled>Mark event</button>
   <button id="session-stop" disabled>Stop pressure session</button>
+  <span id="session-hr" class="session-hr" hidden>HR</span>
   <span id="session-status" role="status">Connecting to ESP32…</span>
-  <span class="note"><strong>MDE one-button mode:</strong> In the patched CineRemote launched by MDE Capture, <strong>Record all</strong> starts both iPhones <em>and</em> the pressure session; <strong>Stop all</strong> stops all three streams. The web Start/Stop buttons are manual fallback only. Live pressure grid: <strong>18 rows × 64 columns (1,152 cells)</strong>. Videos remain on the iPhones. Mark visible physical contact at start and end for alignment. Original <strong>Decouple</strong>, <strong>Tare</strong> and noise-floor controls remain available.</span>
+  <span class="note"><strong>Recording a take:</strong> use <strong>Record all</strong> / <strong>Stop all</strong> on the <a href="/" style="color:inherit">MDE Capture dashboard</a>: they start and stop both iPhones <em>and</em> the pressure session (with heart rate, if a strap is configured). The Start/Stop buttons here record the mat and heart rate only, as a fallback. Live pressure grid: <strong>18 rows × 64 columns (1,152 cells)</strong>. Videos remain on the iPhones. Mark visible physical contact at start and end for alignment. Original <strong>Decouple</strong>, <strong>Tare</strong> and noise-floor controls remain available.</span>
 </section>
 
 
@@ -1049,7 +1054,8 @@ function initBridge() {
   let lastReceipt = null;
   let pollStopped = false;
   const startBtn = $('session-start'), stopBtn = $('session-stop'), markBtn = $('session-mark');
-  const display = $('session-status'), strip = $('session-strip');
+  const display = $('session-status'), strip = $('session-strip'), hrBadge = $('session-hr');
+  let noticeUntil = 0;   // keep a start warning on screen for a while before polling overwrites it
   async function command(action, data = {}) {
     try {
       const resp = await fetch(`/api/${action}`, {
@@ -1059,6 +1065,10 @@ function initBridge() {
       if (!resp.ok || !result.ok) throw Error(result.message || `HTTP ${resp.status}`);
       display.classList.remove('session-error');
       display.textContent = `${action.toUpperCase()}: ${result.message}`;
+      if (result.warnings && result.warnings.length) {
+        display.textContent = `Recording, with a warning: ${result.warnings.join(' ')}`;
+        noticeUntil = performance.now() + 8000;
+      }
     } catch (e) {
       display.textContent = `${action} failed: ${e.message}`;
       display.classList.add('session-error');
@@ -1068,8 +1078,25 @@ function initBridge() {
   stopBtn.addEventListener('click', () => command('stop', {source:'original_viewer'}));
   markBtn.addEventListener('click', () => {
     const label = prompt('Event label', 'visible_mat_press');
-    if (label !== null) command('mark', {label:label || 'visible_mat_press'});
+    if (label !== null) command('mark', {source:'original_viewer', label:label || 'visible_mat_press'});
   });
+  // Heart-rate badge: bpm while live, otherwise what the strap link is doing.
+  const HR_STATE_TEXT = {starting:'starting…', scanning:'searching…', not_found:'not found', connecting:'connecting…',
+                         connected:'no data', disconnected:'link lost', error:'error'};
+  function showHr(j) {
+    hrBadge.hidden = !j.hr_enabled;
+    if (!j.hr_enabled) return;
+    const battery = Number.isFinite(j.hr_battery_pct) ? ` · ${j.hr_battery_pct}%` : '';
+    let text;
+    if (j.hr_live) text = `HR ${j.hr_bpm} bpm${battery}`;
+    else if (j.hr_state === 'connected' && Number.isFinite(j.hr_age_ms)) text = `HR stale ${Math.round(j.hr_age_ms/1000)} s`;
+    else text = `HR ${HR_STATE_TEXT[j.hr_state] || j.hr_state}`;
+    hrBadge.textContent = text + (j.hr_simulated ? ' (sim)' : '');
+    hrBadge.classList.toggle('live', !!j.hr_live);
+    hrBadge.classList.toggle('warn', !j.hr_live && !!j.active);   // recording without HR
+    hrBadge.title = `Heart-rate strap "${j.hr_name}": ${j.hr_state}` + (j.hr_error ? ` (${j.hr_error})` : '')
+      + (j.hr_firmware ? ` · firmware ${j.hr_firmware}` : '');
+  }
   async function poll() {
     try {
       const r = await fetch('/api/latest', {cache:'no-store'});
@@ -1092,11 +1119,13 @@ function initBridge() {
       stopBtn.disabled = !j.active;  // ALWAYS let users stop, even after USB unplug.
 
       markBtn.disabled = !j.active;
-      if (!display.classList.contains('session-error')) {
+      showHr(j);
+      if (!display.classList.contains('session-error') && performance.now() > noticeUntil) {
         const shape = j.matrix_shape || [];
         const gridLabel = shape.length === 2 ? `${shape[0]} × ${shape[1]}` : '—';
+        const hrCount = j.hr_enabled ? ` • ${j.hr_count} HR` : '';
         display.textContent = j.active
-          ? `Recording • ${j.take_id || 'Take'} • ${j.frame_count} pressure frames • ${gridLabel}`
+          ? `Recording • ${j.take_id || 'Take'} • ${j.frame_count} pressure frames${hrCount} • ${gridLabel}`
           : (pressureLive ? `Live ${gridLabel} sensor • ready to record` : 'Waiting for LIVE pressure frames…');
       }
       setHint(pressureLive ? '' : (`ESP32 offline or stale: ${j.serial_error || 'no recent frames'}. Pressure Stop stays available if a session is active. Check the USB cable and port; restart with --serial auto if needed.`));
@@ -1105,6 +1134,7 @@ function initBridge() {
       setHint(`Mac recorder unavailable: ${e.message}. Keep session_server.py running and check the ESP32 USB cable.`);
       display.textContent = `Recorder connection lost: ${e.message}`;
       startBtn.disabled = true; stopBtn.disabled = true; markBtn.disabled = true;
+      hrBadge.hidden = true;
     } finally {
       if (!pollStopped) setTimeout(poll, 85);
     }

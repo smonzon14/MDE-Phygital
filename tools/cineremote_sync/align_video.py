@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
-"""Map each pressure frame to closest original iPhone video frame using visible pressure-tap markers.
+"""Map each pressure frame of a take to the closest frame of each original iPhone video,
+using physical sync markers (a visible tap/press on the mat) identified in all 3 streams.
 
-Markers must be identified in all 3 streams. Two markers reduce drift errors.
+One marker gives an offset; two or more (start and end of the take) also correct drift.
+Markers CSV (see markers_template.csv): pressure_frame_index,camera_a_frame,camera_b_frame
+
+    python align_video.py --take sessions/T0001_20261124_145403 --markers markers.csv
+
+The videos default to the take's camera slots in take.json (<take_id>_camA.mov and
+<take_id>_camB.mov in the take folder). Writes aligned_frames.csv into the take folder.
+All take streams share one clock (t_ns), so the same mapping applies to HR and env rows.
+Needs ffprobe (ffmpeg) on PATH; no numpy.
 """
 import argparse
 import bisect
 import csv
 import json
-import subprocess
 from pathlib import Path
+import subprocess
+
+from load_take import TakeFormatError, pressure_times_ns, read_manifest
 
 
 def pts(video):
@@ -44,49 +55,71 @@ def interpolate(t, anchors):
     return a[1] + (t-a[0]) * (b[1]-a[1]) / dt
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--session', required=True, type=Path)
-    ap.add_argument('--markers', required=True, type=Path,
-                    help='CSV with pressure_frame_index,camera_a_frame,camera_b_frame')
-    ap.add_argument('--video-a', required=True, type=Path)
-    ap.add_argument('--video-b', required=True, type=Path)
-    args = ap.parse_args()
-
-    pressure = [json.loads(x) for x in (args.session / 'pressure_frames.jsonl').read_text().splitlines() if x.strip()]
-    if not pressure:
-        ap.error('No decoded pressure frames in this session')
-    ptime = {int(p['frame_index']): p['host_monotonic_ns']/1e9 for p in pressure}
-    va, vb = pts(args.video_a), pts(args.video_b)
-    with args.markers.open(newline='') as f:
-        marks = list(csv.DictReader(f))
-    if not marks:
-        ap.error('At least one event marker is needed; two are recommended')
-
+def align(times_ns, marks, video_a, video_b):
+    """Rows of aligned_frames.csv. times_ns: pressure t_ns per frame; marks: marker dicts;
+    video_a / video_b: presentation times (s) of every frame of each video."""
     aa, ab = [], []
     for m in marks:
         pi = int(m['pressure_frame_index'])
         ai, bi = int(m['camera_a_frame']), int(m['camera_b_frame'])
-        if pi not in ptime or not (0 <= ai < len(va)) or not (0 <= bi < len(vb)):
-            ap.error(f'Invalid marker: {m}')
-        aa.append((ptime[pi], va[ai]))
-        ab.append((ptime[pi], vb[bi]))
+        if not (0 <= pi < len(times_ns)) or not (0 <= ai < len(video_a)) or not (0 <= bi < len(video_b)):
+            raise ValueError(f'Invalid marker (frame index out of range): {m}')
+        aa.append((times_ns[pi] / 1e9, video_a[ai]))
+        ab.append((times_ns[pi] / 1e9, video_b[bi]))
+    rows = []
+    for index, t_ns in enumerate(times_ns):
+        t = t_ns / 1e9
+        target_a, target_b = interpolate(t, aa), interpolate(t, ab)
+        ia, ib = nearest(video_a, target_a), nearest(video_b, target_b)
+        rows.append([index, t_ns, ia, video_a[ia], round(1000*(video_a[ia]-target_a), 3),
+                     ib, video_b[ib], round(1000*(video_b[ib]-target_b), 3)])
+    return rows
 
-    output = args.session / 'aligned_frames.csv'
+
+HEADER = ['pressure_frame_index', 't_ns', 'camera_a_frame', 'camera_a_pts_s', 'camera_a_match_error_ms',
+          'camera_b_frame', 'camera_b_pts_s', 'camera_b_match_error_ms']
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--take', '--session', dest='take', required=True, type=Path, help='take folder (holds take.json)')
+    ap.add_argument('--markers', required=True, type=Path,
+                    help='CSV with pressure_frame_index,camera_a_frame,camera_b_frame')
+    ap.add_argument('--video-a', type=Path, help="camera A clip (default: the take's camA file)")
+    ap.add_argument('--video-b', type=Path, help="camera B clip (default: the take's camB file)")
+    ap.add_argument('--out', type=Path, help='output CSV (default: <take>/aligned_frames.csv)')
+    args = ap.parse_args()
+
+    try:
+        manifest = read_manifest(args.take)
+        times = pressure_times_ns(args.take, manifest)
+    except TakeFormatError as e:
+        ap.error(str(e))
+    if not times:
+        ap.error('No pressure frames in this take')
+    cameras = manifest.get('cameras') or {}
+    videos = []
+    for given, slot in ((args.video_a, 'camA'), (args.video_b, 'camB')):
+        path = given or (args.take / cameras.get(slot, {}).get('file', f'{manifest["take_id"]}_{slot}.mov'))
+        if not path.is_file():
+            ap.error(f'{slot} video not found: {path} (copy the original clip there or pass --video-{slot[-1].lower()})')
+        videos.append(path)
+    with args.markers.open(newline='') as f:
+        marks = list(csv.DictReader(f))
+    if not marks:
+        ap.error('At least one event marker is needed; two are recommended')
+    try:
+        rows = align(times, marks, pts(videos[0]), pts(videos[1]))
+    except ValueError as e:
+        ap.error(str(e))
+
+    output = args.out or args.take / 'aligned_frames.csv'
     with output.open('w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(['pressure_frame_index', 'pressure_host_unix_ns', 'pressure_host_monotonic_ns',
-                    'camera_a_frame', 'camera_a_pts_s', 'camera_a_match_error_ms',
-                    'camera_b_frame', 'camera_b_pts_s', 'camera_b_match_error_ms'])
-        for p in pressure:
-            t = p['host_monotonic_ns']/1e9
-            target_a, target_b = interpolate(t, aa), interpolate(t, ab)
-            ia, ib = nearest(va, target_a), nearest(vb, target_b)
-            w.writerow([p['frame_index'], p['host_unix_ns'], p['host_monotonic_ns'], ia, va[ia],
-                        round(1000*(va[ia]-target_a), 3), ib, vb[ib],
-                        round(1000*(vb[ib]-target_b), 3)])
-    print(f'Wrote {output} ({len(pressure)} pressure frames aligned)')
-    print('WARNING: Host timestamps are USB receipt times; actual pressure acquisition latency is uncalibrated.')
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(HEADER)
+        w.writerows(rows)
+    print(f'Wrote {output} ({len(rows)} pressure frames aligned)')
+    print('WARNING: Take times are host receipt times; actual pressure acquisition latency is uncalibrated.')
     print('WARNING: This aligns recorded samples; it does NOT perform pose estimation or camera calibration.')
 
 
