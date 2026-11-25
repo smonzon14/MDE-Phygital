@@ -59,3 +59,45 @@ def tag_corners_px(K, R, t, tags, size=pk.TAG_SIZE_M):
 def body_points(n=600, seed=0):
     rng = np.random.default_rng(seed)
     return rng.uniform([-0.3, -0.2, 0.0], [1.2, 1.4, 1.6], size=(n, 3))
+
+
+# A standing person, in body axes (x: the person's left, y: up, z: forward; metres, origin mid-hip), in
+# MediaPipe landmark order.
+_BODY = {
+    'nose': (0, 0.72, 0.08), 'left_eye_inner': (0.015, 0.75, 0.07), 'left_eye': (0.03, 0.75, 0.065),
+    'left_eye_outer': (0.045, 0.75, 0.06), 'left_ear': (0.07, 0.73, 0.0), 'mouth_left': (0.025, 0.69, 0.07),
+    'left_shoulder': (0.18, 0.5, 0.0), 'left_elbow': (0.2, 0.22, 0.05), 'left_wrist': (0.22, -0.02, 0.12),
+    'left_pinky': (0.24, -0.1, 0.13), 'left_index': (0.22, -0.1, 0.16), 'left_thumb': (0.2, -0.06, 0.15),
+    'left_hip': (0.13, 0.0, 0.0), 'left_knee': (0.12, -0.42, 0.02), 'left_ankle': (0.12, -0.83, -0.02),
+    'left_heel': (0.12, -0.88, -0.07), 'left_foot_index': (0.12, -0.88, 0.12),
+}
+
+
+def skeleton(centre=(0.4, 0.3, 0.9), yaw=0.0, elbow=0.0):
+    """(33, 3) world landmarks (z up) of a standing person whose mid-hip is at `centre`, turned by `yaw` (rad)
+    and with the left forearm raised by `elbow` (rad) about the elbow."""
+    pts = np.zeros((pk.N_LM, 3))
+    for i, name in enumerate(pk.LANDMARKS):
+        key = name.replace('right', 'left')
+        x, y, z = _BODY[key]
+        pts[i] = (-x if name.startswith('right') or name == 'mouth_right' else x), y, z
+    if elbow:
+        e = pts[pk.IDX['left_elbow']].copy()
+        Rx = pk.rodrigues([-elbow, 0, 0])
+        for name in ('left_wrist', 'left_pinky', 'left_index', 'left_thumb'):
+            pts[pk.IDX[name]] = e + Rx @ (pts[pk.IDX[name]] - e)
+    to_world = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]])     # body y -> world z, body z -> world -y
+    return (pk.rodrigues([0, 0, yaw]) @ to_world @ pts.T).T + np.asarray(centre, float)
+
+
+def body_scene(f=1500.0):
+    """K and two camera poses looking at a person standing at (0.4, 0.3, 0.9)."""
+    K = np.array([[f, 0, (W - 1) / 2], [0, f, (H - 1) / 2], [0, 0, 1]])
+    target = (0.4, 0.3, 0.9)
+    return K, {'camA': look_at((2.9, -1.9, 1.3), target), 'camB': look_at((-1.6, -3.0, 1.5), target)}
+
+
+def world_landmarks(X, R):
+    """MediaPipe-style world landmarks: metres, camera axes, origin at the hips' midpoint."""
+    hip = (X[pk.IDX['left_hip']] + X[pk.IDX['right_hip']]) / 2
+    return (np.asarray(R) @ (X - hip).T).T

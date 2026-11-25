@@ -864,6 +864,351 @@ def bone_check(lengths):
     return [n for n, v in lengths.items() if not (BONES[n][2][0] <= v <= BONES[n][2][1])]
 
 
+# ---- single-view completion, gap filling, quality numbers ----------------------------------------------
+
+# Kinematic tree for completing a joint from its parent: (child, parent). Parents come before children.
+TREE = [
+    ('left_shoulder', 'left_hip'), ('right_shoulder', 'right_hip'), ('left_hip', 'right_hip'),
+    ('right_hip', 'left_hip'), ('left_shoulder', 'right_shoulder'), ('right_shoulder', 'left_shoulder'),
+    ('left_elbow', 'left_shoulder'), ('left_wrist', 'left_elbow'), ('left_pinky', 'left_wrist'),
+    ('left_index', 'left_wrist'), ('left_thumb', 'left_wrist'),
+    ('right_elbow', 'right_shoulder'), ('right_wrist', 'right_elbow'), ('right_pinky', 'right_wrist'),
+    ('right_index', 'right_wrist'), ('right_thumb', 'right_wrist'),
+    ('left_knee', 'left_hip'), ('left_ankle', 'left_knee'), ('left_heel', 'left_ankle'),
+    ('left_foot_index', 'left_ankle'),
+    ('right_knee', 'right_hip'), ('right_ankle', 'right_knee'), ('right_heel', 'right_ankle'),
+    ('right_foot_index', 'right_ankle'),
+    ('nose', 'left_shoulder'), ('nose', 'right_shoulder'),
+    ('left_eye_inner', 'nose'), ('left_eye', 'nose'), ('left_eye_outer', 'nose'), ('right_eye_inner', 'nose'),
+    ('right_eye', 'nose'), ('right_eye_outer', 'nose'), ('left_ear', 'nose'), ('right_ear', 'nose'),
+    ('mouth_left', 'nose'), ('mouth_right', 'nose'),
+]
+TREE_IDX = [(IDX[c], IDX[p]) for c, p in TREE]
+# typical adult distances (m) for tree links without a measured length (MediaPipe landmark positions)
+TYPICAL_LINK_M = {
+    ('left_hip', 'right_hip'): 0.26, ('left_shoulder', 'left_hip'): 0.50, ('left_shoulder', 'right_shoulder'): 0.36,
+    ('left_elbow', 'left_shoulder'): 0.29, ('left_wrist', 'left_elbow'): 0.25, ('left_pinky', 'left_wrist'): 0.08,
+    ('left_index', 'left_wrist'): 0.09, ('left_thumb', 'left_wrist'): 0.05, ('left_knee', 'left_hip'): 0.42,
+    ('left_ankle', 'left_knee'): 0.41, ('left_heel', 'left_ankle'): 0.06, ('left_foot_index', 'left_ankle'): 0.17,
+    ('nose', 'left_shoulder'): 0.26, ('left_eye_inner', 'nose'): 0.035, ('left_eye', 'nose'): 0.04,
+    ('left_eye_outer', 'nose'): 0.06, ('left_ear', 'nose'): 0.11, ('mouth_left', 'nose'): 0.05,
+}
+
+GROUPS = {
+    'head': [n for n in LANDMARKS[:11]],
+    'torso': ['left_shoulder', 'right_shoulder', 'left_hip', 'right_hip'],
+    'left_arm': ['left_elbow', 'left_wrist', 'left_pinky', 'left_index', 'left_thumb'],
+    'right_arm': ['right_elbow', 'right_wrist', 'right_pinky', 'right_index', 'right_thumb'],
+    'left_leg': ['left_knee', 'left_ankle', 'left_heel', 'left_foot_index'],
+    'right_leg': ['right_knee', 'right_ankle', 'right_heel', 'right_foot_index'],
+}
+
+SRC_TWO, SRC_ONE, SRC_FILLED = 2, 1, 0
+
+
+def _mirror(name):
+    return name.replace('left', '\0').replace('right', 'left').replace('\0', 'right')
+
+
+def typical_link(c, p):
+    """Typical length of a tree link (either direction; the right side mirrors the left)."""
+    for key in ((c, p), (p, c), (_mirror(c), _mirror(p)), (_mirror(p), _mirror(c))):
+        if key in TYPICAL_LINK_M:
+            return TYPICAL_LINK_M[key]
+    return None
+
+
+def link_lengths(X, ok, body_scale=None):
+    """Median length of every tree link over frames where both ends are triangulated from two views; links with
+    fewer than 5 such frames fall back to the typical adult length x body_scale (1 if unknown)."""
+    out, src = {}, {}
+    for c, p in TREE_IDX:
+        m = ok[:, c] & ok[:, p]
+        if m.sum() >= 5:
+            out[(c, p)] = float(np.median(np.linalg.norm(X[m, c] - X[m, p], axis=1)))
+            src[(c, p)] = 'measured'
+        else:
+            t = typical_link(LANDMARKS[c], LANDMARKS[p])
+            if t is not None:
+                out[(c, p)] = t * (body_scale or 1.0)
+                src[(c, p)] = 'typical'
+    return out, src
+
+
+def pixel_ray(K, R, t, uv):
+    """Camera centre (world) and unit ray direction (world) through pixel uv."""
+    d_cam = np.linalg.solve(np.asarray(K, float), np.array([uv[0], uv[1], 1.0]))
+    d = np.asarray(R).T @ d_cam
+    return camera_centre(R, t), d / np.linalg.norm(d)
+
+
+def ray_sphere(C, d, P, r):
+    """Distances along the ray C + s d (|d| = 1) where it meets the sphere |X - P| = r: (s1, s2) with s1 <= s2,
+    or (s, s) at the closest approach when it misses; and whether it hit."""
+    m = C - P
+    b = float(d @ m)
+    c = float(m @ m) - r * r
+    disc = b * b - c
+    if disc < 0:
+        s = -b
+        return (s, s), False
+    q = math.sqrt(disc)
+    return (-b - q, -b + q), True
+
+
+ANCHOR_S = 0.25          # continuity decides a joint's root only this soon after it was last seen by both cameras
+CLEAR_COS = 0.3          # otherwise MediaPipe's direction decides when it tells the roots apart by this much
+
+
+def _cos(v, w):
+    return float(v @ w) / (float(np.linalg.norm(v)) * float(np.linalg.norm(w)) + 1e-12)
+
+
+def choose_root(cands, P, prev=None, direction=None, anchored=True):
+    """Pick between the two ray-sphere points. Right after the joint was seen by both cameras (`anchored`): the
+    one nearest its previous position. Later on, continuity alone can lock onto the wrong root for good (measured
+    on real takes: p90 error 62 cm after 3 s), so then MediaPipe's own 3D direction for the bone (`direction`,
+    world axes) decides when it clearly prefers one root, and continuity only breaks ties. Returns (point, how)."""
+    if len(cands) == 1 or np.allclose(cands[0], cands[1]):
+        return cands[0], 'single'
+    has_prev = prev is not None and np.all(np.isfinite(prev))
+    has_dir = direction is not None and np.all(np.isfinite(direction)) and np.linalg.norm(direction) > 1e-9
+    if has_prev and anchored:
+        return cands[int(np.argmin([np.linalg.norm(c - prev) for c in cands]))], 'continuity'
+    if has_dir:
+        cs = [_cos(c - P, direction) for c in cands]
+        if abs(cs[0] - cs[1]) >= CLEAR_COS or not has_prev:
+            return cands[int(np.argmax(cs))], 'direction'
+    if has_prev:
+        return cands[int(np.argmin([np.linalg.norm(c - prev) for c in cands]))], 'continuity'
+    # no history, no direction: both roots are equally far from the parent; take the one nearer the camera
+    return cands[0], 'nearer_camera'
+
+
+def complete_frame(X, src, conf, err, views, Ks, poses, lengths, prev=None, world=None, vis_min=0.5,
+                   anchored=None):
+    """Single-view completion of one frame, in place. X (33,3) world, src/conf/err (33,): from the two-view step
+    (NaN / -1 where missing). views: {cam: (xy (33,2), vis (33,), pres (33,))} at this time. For every joint not in
+    3D that one camera sees well and whose tree parent is in 3D, place it on that camera's ray at the link length
+    from the parent (ray-sphere). prev: the joints a frame ago; anchored (33,) bool: which of them were seen by
+    both cameras within ANCHOR_S (None: all); world: {cam: MediaPipe world landmarks (33,3), camera axes} for
+    the direction (choose_root). Returns the number of joints added."""
+    added, changed = 0, True
+    while changed:
+        changed = False
+        for c, p in TREE_IDX:
+            if np.isfinite(X[c, 0]) or not np.isfinite(X[p, 0]) or (c, p) not in lengths:
+                continue
+            seen = [cam for cam, (xy, vis, pres) in views.items()
+                    if np.isfinite(xy[c, 0]) and vis[c] >= vis_min and pres[c] >= vis_min]
+            if len(seen) != 1:
+                continue
+            cam = seen[0]
+            xy, vis, _ = views[cam]
+            R, t = poses[cam]
+            C, d = pixel_ray(Ks[cam], R, t, xy[c])
+            (s1, s2), hit = ray_sphere(C, d, X[p], lengths[(c, p)])
+            cands = [C + s * d for s in (s1, s2) if s > 0.05]
+            if not cands:
+                continue
+            direction = None
+            if world is not None and cam in world and np.all(np.isfinite(world[cam][[c, p]])):
+                direction = np.asarray(R).T @ (world[cam][c] - world[cam][p])   # camera axes -> world
+            pick, _how = choose_root(cands, X[p], None if prev is None else prev[c], direction,
+                                     True if anchored is None else bool(anchored[c]))
+            X[c] = pick
+            src[c] = SRC_ONE
+            conf[c] = round(float(vis[c]) * (0.6 if hit else 0.35), 3)
+            err[c] = 0.0
+            added += 1
+            changed = True
+    return added
+
+
+def hip_pair(C, dl, dr, width, hint, prev=None, direction=None):
+    """Left and right hip on their camera rays (C + s d, unit d), `width` apart, with their midpoint as near as
+    possible to `hint`. The two mirror solutions (which hip is nearer the camera) are told apart by the previous
+    frame's hips (`prev`: (2,3)), else by `direction` (expected left - right hip vector), else by the closer fit.
+    Returns (left, right) or None."""
+    c = float(dl @ dr)
+    smax = width / math.sqrt(max(1e-12, 1.0 - c * c))         # beyond this the rays are more than width apart
+
+    def pair(sl, sign):
+        disc = sl * sl * (c * c - 1.0) + width * width
+        if disc < 0:
+            return None
+        sr = sl * c + sign * math.sqrt(disc)
+        return (C + sl * dl, C + sr * dr) if sr > 0.05 else None
+
+    def cost(sl, sign):
+        pr = pair(sl, sign)
+        return np.inf if pr is None else float(np.sum(((pr[0] + pr[1]) / 2 - hint) ** 2))
+
+    mid = dl + dr
+    s0 = float(mid @ (np.asarray(hint, float) - C)) / float(np.linalg.norm(mid))
+    best = []
+    for sign in (-1.0, 1.0):
+        lo, hi = max(0.05, s0 - 1.5), min(smax, s0 + 1.5)
+        if hi <= lo:
+            continue
+        g = (math.sqrt(5) - 1) / 2                             # golden-section search on the ray depth
+        x1, x2 = hi - g * (hi - lo), lo + g * (hi - lo)
+        f1, f2 = cost(x1, sign), cost(x2, sign)
+        for _ in range(48):
+            if f1 <= f2:
+                hi, x2, f2 = x2, x1, f1
+                x1 = hi - g * (hi - lo)
+                f1 = cost(x1, sign)
+            else:
+                lo, x1, f1 = x1, x2, f2
+                x2 = lo + g * (hi - lo)
+                f2 = cost(x2, sign)
+        sl = (lo + hi) / 2
+        pr = pair(sl, sign)
+        if pr is not None:
+            best.append((cost(sl, sign), pr))
+    if not best:
+        return None
+    if len(best) == 1:
+        return best[0][1]
+    if prev is not None and np.all(np.isfinite(prev)):
+        return min(best, key=lambda b: np.linalg.norm(b[1][0] - prev[0]) + np.linalg.norm(b[1][1] - prev[1]))[1]
+    if direction is not None and np.all(np.isfinite(direction)):
+        return max(best, key=lambda b: float((b[1][0] - b[1][1]) @ direction))[1]
+    return min(best, key=lambda b: b[0])[1]
+
+
+def place_one_view(xy, vis, pres, world_lm, K, R, t, lengths, root_hint, prev=None, vis_min=0.5, anchored=None):
+    """Whole person from one camera. Both hips on their camera rays, the take's hip width apart, with their
+    midpoint nearest `root_hint` (where the mid-hip is expected from the two-view frames around this one); then
+    the rest of the tree by ray-sphere at the take's link lengths (complete_frame). Root choices: nearest the
+    previous frame's joint (`prev`, `anchored` as in complete_frame), else MediaPipe's world landmarks (camera
+    axes) turned into the world frame.
+    Every placed joint projects exactly onto its 2D landmark. Returns (X (33,3) NaN where not placed, conf (33,))
+    or None."""
+    lh, rh = IDX['left_hip'], IDX['right_hip']
+    ok = (vis >= vis_min) & (pres >= vis_min) & np.all(np.isfinite(xy), axis=1)
+    if not (ok[lh] and ok[rh]) or ok.sum() < 4 or root_hint is None or not np.all(np.isfinite(root_hint)):
+        return None
+    W = np.asarray(world_lm, float)
+    C, dl = pixel_ray(K, R, t, xy[lh])
+    _, dr = pixel_ray(K, R, t, xy[rh])
+    width = lengths.get((lh, rh), lengths.get((rh, lh), TYPICAL_LINK_M[('left_hip', 'right_hip')]))
+    direction = np.asarray(R).T @ (W[lh] - W[rh]) if np.all(np.isfinite(W[[lh, rh]])) else None
+    hips_anchored = anchored is None or bool(anchored[lh] and anchored[rh])
+    pr = hip_pair(C, dl, dr, width, root_hint, None if prev is None or not hips_anchored else prev[[lh, rh]],
+                  direction)
+    if pr is None:
+        return None
+    X = np.full((N_LM, 3), np.nan)
+    conf = np.full(N_LM, np.nan)
+    X[lh], X[rh] = pr
+    conf[[lh, rh]] = 0.6 * vis[[lh, rh]]
+    src, err = np.full(N_LM, -1), np.full(N_LM, np.nan)
+    src[[lh, rh]] = SRC_ONE
+    complete_frame(X, src, conf, err, {'cam': (xy, vis, pres)}, {'cam': K}, {'cam': (R, t)}, lengths, prev,
+                   {'cam': W}, vis_min, anchored)
+    return X, conf
+
+
+def root_hints(t_s, anchors, max_one_side_s, max_bridge_s):
+    """Expected mid-hip position at every frame from the frames where it is known (anchors: (n,3), NaN where
+    not): linear between the known frames on either side when they are at most max_bridge_s apart, else the
+    nearer side's when within max_one_side_s. Returns (n,3) (NaN: no hint) and the distance in time (s) to the
+    nearest known frame."""
+    n = len(t_s)
+    known = np.flatnonzero(np.all(np.isfinite(anchors), axis=1))
+    hint = np.full((n, 3), np.nan)
+    away = np.full(n, np.inf)
+    if not len(known):
+        return hint, away
+    for i in range(n):
+        k = np.searchsorted(known, i)
+        before = known[k - 1] if k > 0 else None
+        after = known[k] if k < len(known) else None
+        if after == i:
+            hint[i], away[i] = anchors[i], 0.0
+            continue
+        if before is not None and after is not None and t_s[after] - t_s[before] <= max_bridge_s:
+            w = (t_s[i] - t_s[before]) / (t_s[after] - t_s[before])
+            hint[i] = (1 - w) * anchors[before] + w * anchors[after]
+            away[i] = min(t_s[i] - t_s[before], t_s[after] - t_s[i])
+            continue
+        best = min((j for j in (before, after) if j is not None), key=lambda j: abs(t_s[j] - t_s[i]))
+        if abs(t_s[best] - t_s[i]) <= max_one_side_s:
+            hint[i], away[i] = anchors[best], abs(t_s[best] - t_s[i])
+    return hint, away
+
+
+def fill_gaps(t_s, X, src, conf, max_gap_s):
+    """Linear interpolation of each joint across gaps of at most max_gap_s with valid samples on both sides.
+    X (n,33,3), src/conf (n,33); filled points get src 0 and a reduced confidence. In place; returns count."""
+    if not max_gap_s or max_gap_s <= 0:
+        return 0
+    n = len(t_s)
+    filled = 0
+    for j in range(X.shape[1]):
+        valid = np.isfinite(X[:, j, 0])
+        idx = np.flatnonzero(valid)
+        for a, b in zip(idx[:-1], idx[1:]):
+            if b - a <= 1:
+                continue
+            gap = t_s[b] - t_s[a]
+            if gap > max_gap_s:
+                continue
+            for k in range(a + 1, b):
+                w = (t_s[k] - t_s[a]) / gap
+                X[k, j] = (1 - w) * X[a, j] + w * X[b, j]
+                src[k, j] = SRC_FILLED
+                conf[k, j] = round(0.5 * min(conf[a, j], conf[b, j]) * (1 - 0.5 * gap / max_gap_s), 3)
+                filled += 1
+    return filled
+
+
+def coverage(src, person_mask):
+    """Per joint and per group: % of person frames with a 3D point, split by source."""
+    denom = max(1, int(person_mask.sum()))
+    sp = src[person_mask]
+
+    def pct(mask):
+        return round(100.0 * mask.sum() / denom, 1)
+
+    joints = {}
+    for j, name in enumerate(LANDMARKS):
+        col = sp[:, j]
+        joints[name] = {'total': pct(col >= 0), 'two_view': pct(col == SRC_TWO), 'one_view': pct(col == SRC_ONE),
+                        'filled': pct(col == SRC_FILLED)}
+    groups = {}
+    for g, names in GROUPS.items():
+        idx = [IDX[n] for n in names]
+        col = sp[:, idx]
+        groups[g] = {k: round(100.0 * v.sum() / (denom * len(idx)), 1) for k, v in
+                     (('total', col >= 0), ('two_view', col == SRC_TWO), ('one_view', col == SRC_ONE),
+                      ('filled', col == SRC_FILLED))}
+    return {'person_frames': denom, 'joints': joints, 'groups': groups}
+
+
+def bone_jitter(X, ok):
+    """Per bone: median length (m) and coefficient of variation over frames with both ends."""
+    out = {}
+    for name, (p, q, _) in BONES.items():
+        i, j = IDX[p], IDX[q]
+        m = ok[:, i] & ok[:, j]
+        if m.sum() >= 5:
+            L = np.linalg.norm(X[m, i] - X[m, j], axis=1)
+            out[name] = {'median_m': round(float(np.median(L)), 3), 'cv': round(float(np.std(L) / np.mean(L)), 3)}
+    return out
+
+
+def clahe(bgr, strength=2.0):
+    """Contrast-limited histogram equalisation of the luminance (LAB L), 8x8 tiles; colours kept (cv2)."""
+    import cv2
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    eq = cv2.createCLAHE(clipLimit=float(strength), tileGridSize=(8, 8))
+    lab[:, :, 0] = eq.apply(lab[:, :, 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
 # ---- time ----------------------------------------------------------------------------------------
 
 def timecode_seconds(tc_frames, tc_rate):
@@ -911,7 +1256,8 @@ def to_take_ns(start_unix, pts_s, anchor_unix_ns):
 # ---- CSV layout -----------------------------------------------------------------------------------
 
 POSE2D_HEAD = ['t_ns', 'frame', 'pts_s', 'detected'] + [f'{n}_{k}' for n in LANDMARKS for k in ('x', 'y', 'vis', 'pres')]
-POSE3D_HEAD = ['t_ns', 'frame_camA', 'frame_camB'] + [f'{n}_{k}' for n in LANDMARKS for k in ('x', 'y', 'z', 'err_px')]
+POSE3D_HEAD = ['t_ns', 'frame_camA', 'frame_camB'] + [f'{n}_{k}' for n in LANDMARKS
+                                                       for k in ('x', 'y', 'z', 'err_px', 'src', 'conf')]
 
 
 def _num(v):
@@ -951,14 +1297,22 @@ def read_pose3d(path):
     n = len(rows)
     xyz = np.full((n, N_LM, 3), np.nan)
     err = np.full((n, N_LM), np.nan)
+    has_src = f'{LANDMARKS[0]}_src' in col
+    src = np.full((n, N_LM), -1, int) if has_src else None
+    conf = np.full((n, N_LM), np.nan) if has_src else None
     for r, row in enumerate(rows):
         for i, name in enumerate(LANDMARKS):
             v = row[col[f'{name}_x']]
             if v != '':
                 xyz[r, i] = float(v), float(row[col[f'{name}_y']]), float(row[col[f'{name}_z']])
-                err[r, i] = float(row[col[f'{name}_err_px']])
+                e = row[col[f'{name}_err_px']]
+                err[r, i] = float(e) if e != '' else np.nan
+                if has_src:
+                    src[r, i] = int(row[col[f'{name}_src']])
+                    conf[r, i] = float(row[col[f'{name}_conf']])
 
     def ints(name):
         return np.array([int(r[col[name]]) if r[col[name]] != '' else -1 for r in rows])
     return {'t_ns': np.array([int(r[col['t_ns']]) for r in rows], np.int64), 'frame_camA': ints('frame_camA'),
-            'frame_camB': ints('frame_camB'), 'xyz': xyz, 'err_px': err, 'names': list(LANDMARKS)}
+            'frame_camB': ints('frame_camB'), 'xyz': xyz, 'err_px': err, 'src': src, 'conf': conf,
+            'names': list(LANDMARKS)}

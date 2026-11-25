@@ -4,8 +4,12 @@ AprilTags in the room, and a triangulated skeleton on the take clock. Runs in .v
 (processing.py) starts it after both clips of a take are copied, niced, and pauses it (SIGSTOP/SIGCONT) while
 a take records.
 
-    .venv-pose/bin/python -B pose_worker.py --take <take folder> [--model full|heavy] [--models models/]
-                                            [--calibration calibration/] [--overlay] [--rotation coded]
+    .venv-pose/bin/python -B pose_worker.py --take <take folder> [--settings overrides.json] [--model full|heavy]
+                                            [--models models/] [--calibration calibration/] [--overlay]
+
+Settings (thresholds, model, contrast boost, single-view completion, gap filling, smoothing) come from
+calibration/pose_settings.json (pose_settings.py), then --settings, then --model; the values used are recorded in
+the result's pose.settings.
 
 Reads take.json (never writes it). Writes, each atomically (temp file + rename) and nothing else:
 pose2d_camA.csv, pose2d_camB.csv, cameras.json, pose3d.csv, and with --overlay overlay_camA.mp4 /
@@ -30,12 +34,14 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import posekit as pk  # noqa: E402
+import pose_settings  # noqa: E402
 
-WORKER_VERSION = '1.0'
+WORKER_VERSION = '1.1'
 SLOTS = ('camA', 'camB')
 TAG_EVERY_S = 0.25              # look for tags about 4 times a second of video
-MIN_VIS = 0.5                   # a landmark is used for 3D when visibility and presence clear this in both views
-MAX_REPROJ_FRAC = 0.02          # ... and it reprojects within 2% of the frame's long side (43 px at 2160)
+HI_VIS = 0.8                    # landmarks this sure in both views also help calibrate the camera pair
+ONE_VIEW_BRIDGE_S = 2.0         # whole person from one camera: between two-view frames at most this far apart,
+ONE_VIEW_EDGE_S = 0.5           # or this close to one (before the first / after the last); see build_3d
 MOVED_PX = 4.0                  # tag corners shifting more than this between start and end: the camera moved
 
 
@@ -189,7 +195,7 @@ class TagFinder:
         return out
 
 
-def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
+def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir, settings):
     import cv2
     import mediapipe as mp
     stage = f'pose2d_{slot}'
@@ -199,12 +205,14 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
     cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)            # the coded frame; we rotate (or not) ourselves
     if not cap.isOpened():
         raise RuntimeError(f'cannot open {clip.name}')
-    model = Path(args.models) / f'pose_landmarker_{args.model}.task'
+    model = Path(args.models) / f"pose_landmarker_{settings['offline_model']}.task"
     vision = mp.tasks.vision
     opts = vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model)), running_mode=vision.RunningMode.VIDEO,
-        num_poses=1, min_pose_detection_confidence=0.5, min_pose_presence_confidence=0.5,
-        min_tracking_confidence=0.5)
+        num_poses=1, min_pose_detection_confidence=settings['detection_conf'],
+        min_pose_presence_confidence=settings['presence_conf'], min_tracking_confidence=settings['tracking_conf'])
+    vmin = settings['visibility_min']
+    boost = settings['contrast_strength'] if settings['contrast_boost'] else None
     lm = vision.PoseLandmarker.create_from_options(opts)
     tags = tag_finder()
     fps = info.get('fps') or cap.get(cv2.CAP_PROP_FPS) or 24.0
@@ -212,7 +220,7 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
     total = info.get('frames') or int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     tag_every = max(1, int(round(fps * TAG_EVERY_S)))
     rows, tag_obs = [], {}
-    xy_all, ok_all, okh_all, t_all = [], [], [], []
+    xy_all, vis_all, pres_all, world_all, t_all = [], [], [], [], []
     writer = None
     n, last_ms, detected = 0, -1, 0
     w = h = None
@@ -227,13 +235,14 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
             p_s = pts[n] if n < len(pts) else n / fps
             ms = max(int(round(p_s * 1000)), last_ms + 1)        # MediaPipe needs strictly increasing times
             last_ms = ms
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            rgb = cv2.cvtColor(pk.clahe(bgr, boost) if boost else bgr, cv2.COLOR_BGR2RGB)
             res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
             t_ns = int(pk.to_take_ns(start_unix, p_s, anchor_ns))
             row = [t_ns, n, f'{p_s:.6f}']
             xy = np.full((pk.N_LM, 2), np.nan)
-            okm = np.zeros(pk.N_LM, bool)
-            okh = np.zeros(pk.N_LM, bool)
+            vis_a = np.zeros(pk.N_LM)
+            pres_a = np.zeros(pk.N_LM)
+            world = np.full((pk.N_LM, 3), np.nan)
             if res.pose_landmarks:
                 detected += 1
                 row.append(1)
@@ -242,15 +251,17 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
                     vis, pres = float(p.visibility or 0), float(p.presence or 0)
                     row += [f'{x:.2f}', f'{y:.2f}', f'{vis:.3f}', f'{pres:.3f}']
                     xy[i] = x, y
-                    okm[i] = vis >= MIN_VIS and pres >= MIN_VIS
-                    okh[i] = vis >= 0.8 and pres >= 0.8
+                    vis_a[i], pres_a[i] = vis, pres
+                if res.pose_world_landmarks:
+                    world = np.array([[q.x, q.y, q.z] for q in res.pose_world_landmarks[0]], float)
             else:
                 row.append(0)
                 row += [''] * (4 * pk.N_LM)
             rows.append(row)
             xy_all.append(xy)
-            ok_all.append(okm)
-            okh_all.append(okh)
+            vis_all.append(vis_a)
+            pres_all.append(pres_a)
+            world_all.append(world)
             t_all.append(t_ns)
             if n % tag_every == 0:
                 gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -259,7 +270,8 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
                     tag_obs[tid][0].append(n)
                     tag_obs[tid][1].append(c)
             if args.overlay:
-                writer = draw_overlay(cv2, writer, take_dir / f'overlay_{slot}.tmp.mp4', bgr, xy, okm, fps)
+                writer = draw_overlay(cv2, writer, take_dir / f'overlay_{slot}.tmp.mp4', bgr, xy,
+                                      (vis_a >= vmin) & (pres_a >= vmin), fps)
             n += 1
             rep.progress(stage, n, total, t0, detail=f'{n} of {total} frames')
     finally:
@@ -277,10 +289,13 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir):
     secs = time.monotonic() - t0
     stats = {'frames': n, 'detected_pct': round(100 * detected / n, 1), 'fps': round(n / secs, 1),
              'seconds': round(secs, 1), 'rotation_deg': rot, 'display_rotation_deg': info.get('display_rotation_deg'),
-             'size': [w, h], 'tag_detector': tags.kind,
+             'size': [w, h], 'tag_detector': tags.kind, 'model': settings['offline_model'],
+             'contrast_boost': boost,
              'tags_seen': {str(k): len(v[0]) for k, v in sorted(tag_obs.items())}}
-    track = {'t_ns': np.array(t_all, np.int64), 'xy': np.array(xy_all), 'ok': np.array(ok_all),
-             'ok_hi': np.array(okh_all),
+    vis_np, pres_np = np.array(vis_all), np.array(pres_all)
+    track = {'t_ns': np.array(t_all, np.int64), 'xy': np.array(xy_all), 'vis': vis_np, 'pres': pres_np,
+             'world': np.array(world_all), 'detected': np.array([r[3] == 1 for r in rows]),
+             'ok_hi': (vis_np >= HI_VIS) & (pres_np >= HI_VIS),
              'frame': np.arange(n), 'w': w, 'h': h, 'tag_obs': tag_obs, 'tag_samples': (n + tag_every - 1) // tag_every}
     return stats, files, track
 
@@ -341,6 +356,29 @@ def undistort_points(xy, K, dist):
     shp = xy.shape
     pts = cv2.undistortPoints(xy.reshape(-1, 1, 2).astype(np.float64), K, dist, P=K)
     return pts.reshape(shp)
+
+
+def load_settings(args, warnings):
+    """Settings actually used (cleaned): calibration/pose_settings.json, then --settings overrides, then --model."""
+    s = pose_settings.load(args.calibration)
+    if args.settings:
+        try:
+            over = json.loads(Path(args.settings).read_text())
+            if isinstance(over, dict) and isinstance(over.get('settings'), dict):
+                over = over['settings']
+            if not isinstance(over, dict):
+                raise ValueError('not a JSON object')
+            s = pose_settings.clean({**s, **over})
+        except (OSError, ValueError) as e:
+            warnings.append(f'--settings {Path(args.settings).name} ignored: {e}')
+    if args.model:
+        s['offline_model'] = args.model
+    model_dir = Path(args.models)
+    if not (model_dir / f"pose_landmarker_{s['offline_model']}.task").exists() and \
+            (model_dir / 'pose_landmarker_full.task').exists():
+        warnings.append(f"pose_landmarker_{s['offline_model']}.task is not in models/: using the full model")
+        s['offline_model'] = 'full'
+    return s
 
 
 def tag_size_m(args, manifest=None):
@@ -425,36 +463,95 @@ def calibrate(slots, tracks, infos, slot_infos, args, rep, warnings, size):
 
 # ---- triangulation ----------------------------------------------------------------------------------------
 
-def triangulate_take(tracks, Kf, poses, dist, fps_a, rep):
-    import itertools  # noqa: F401
+def views_at(tracks, slot, t_master, fps_a):
+    """A camera's landmarks at the master (camA) frame times: its own frames for camA, interpolated otherwise."""
+    tr = tracks[slot]
+    if slot == 'camA':
+        return tr['xy'], tr['vis'], tr['pres'], tr['world'], tr['detected']
+    t = tr['t_ns'] / 1e9
+    valid = np.all(np.isfinite(tr['xy']), axis=2)
+    gap = 1.5 / fps_a
+    xy, okxy = pk.interpolate_track(t_master, t, tr['xy'], valid, gap)
+    vis, _ = pk.interpolate_track(t_master, t, tr['vis'][..., None], valid, gap)
+    pres, _ = pk.interpolate_track(t_master, t, tr['pres'][..., None], valid, gap)
+    wvalid = np.all(np.isfinite(tr['world']), axis=2)
+    world, _ = pk.interpolate_track(t_master, t, tr['world'], wvalid, gap)
+    vis, pres = np.nan_to_num(vis[..., 0]) * okxy, np.nan_to_num(pres[..., 0]) * okxy
+    return xy, vis, pres, world, okxy.any(axis=1)
+
+
+def build_3d(tracks, Kf, poses, dist, fps_a, settings, rep):
+    """camA's frames are the timeline. 1) two-view triangulation, gated; 2) link lengths from those frames;
+    3) single-view completion: joints only one camera sees, from their 3D parent (ray-sphere); and the whole
+    person when only one camera sees them, its mid-hip on that camera's ray at the depth expected from the
+    two-view frames around (only within ONE_VIEW_BRIDGE_S / ONE_VIEW_EDGE_S of them: depth from MediaPipe's own
+    3D was tried and is off by ~40 cm at 3 m); 4) gap filling; 5) smoothing. Returns (csv rows, stats)."""
     t0 = time.monotonic()
     a, b = 'camA', 'camB'
-    ta, tb = tracks[a]['t_ns'] / 1e9, tracks[b]['t_ns'] / 1e9
-    xyb, okb = pk.interpolate_track(ta, tb, tracks[b]['xy'], tracks[b]['ok'], 1.5 / fps_a)
-    xya, oka = tracks[a]['xy'], tracks[a]['ok']
-    xya_u = undistort_points(np.nan_to_num(xya), Kf[a], dist[a])
-    xyb_u = undistort_points(np.nan_to_num(xyb), Kf[b], dist[b])
-    Ps = np.stack([pk.projection_matrix(Kf[a], *poses[a]), pk.projection_matrix(Kf[b], *poses[b])])
+    vmin = settings['visibility_min']
+    ta = tracks[a]['t_ns'] / 1e9
     n = len(ta)
+    V = {c: views_at(tracks, c, ta, fps_a) for c in (a, b)}
+    xy_u = {c: undistort_points(np.nan_to_num(V[c][0]), Kf[c], dist[c]) for c in (a, b)}
+    for c in (a, b):
+        xy_u[c][~np.isfinite(V[c][0])] = np.nan
+    ok = {c: (V[c][1] >= vmin) & (V[c][2] >= vmin) & np.isfinite(V[c][0][..., 0]) for c in (a, b)}
+    person = {c: ok[c].sum(axis=1) >= 4 for c in (a, b)}
+    Ps = np.stack([pk.projection_matrix(Kf[a], *poses[a]), pk.projection_matrix(Kf[b], *poses[b])])
+    long_side = max(tracks[a]['w'], tracks[a]['h'])
+    gate = settings['reproj_gate_pct'] / 100 * long_side
     X = np.full((n, pk.N_LM, 3), np.nan)
     E = np.full((n, pk.N_LM), np.nan)
-    long_side = max(tracks[a]['w'], tracks[a]['h'])
-    gate = MAX_REPROJ_FRAC * long_side
-    both = oka & okb
-    for i in range(n):
+    S = np.full((n, pk.N_LM), -1, int)
+    C = np.full((n, pk.N_LM), np.nan)
+    both = ok[a] & ok[b]
+    for i in range(n):                                            # 1) two views
         m = both[i]
         if m.any():
-            Xi, err = pk.triangulate(Ps, np.stack([xya_u[i, m], xyb_u[i, m]]))
+            Xi, err = pk.triangulate(Ps, np.stack([xy_u[a][i, m], xy_u[b][i, m]]))
             e = err.max(axis=0)
             good = e <= gate
-            idx = np.flatnonzero(m)
-            X[i, idx[good]] = Xi[good]
-            E[i, idx[good]] = e[good]
-        if i % 50 == 0:
-            rep.progress('triangulation', i, n, t0, 'triangulating')
-    raw_ok = ~np.isnan(E)
-    Xs = pk.smooth_track(ta, X, min_cutoff=2.0, beta=0.7)   # light: little lag on fast moves
-    # frame of camB nearest to each camA frame (for reference in the CSV)
+            idx = np.flatnonzero(m)[good]
+            X[i, idx], E[i, idx], S[i, idx] = Xi[good], e[good], pk.SRC_TWO
+            C[i, idx] = np.clip(np.sqrt(V[a][1][i, idx] * V[b][1][i, idx]) * (1 - 0.5 * e[good] / gate), 0, 1)
+        if i % 100 == 0:
+            rep.progress('triangulation', i, 2 * n, t0, 'two views')
+    two = S == pk.SRC_TWO
+    body_scale = pk.body_scale_ratio(pk.bone_lengths(X, two))
+    lengths, link_src = pk.link_lengths(X, two, body_scale)
+    one_joint = whole = 0
+    if settings['single_view']:                                   # 2) one view
+        lh, rh = pk.IDX['left_hip'], pk.IDX['right_hip']
+        hip_two = (two[:, lh] & two[:, rh])[:, None]
+        hints, away = pk.root_hints(ta, np.where(hip_two, (X[:, lh] + X[:, rh]) / 2, np.nan), ONE_VIEW_EDGE_S,
+                                    ONE_VIEW_BRIDGE_S)
+        last_two = np.full(pk.N_LM, -np.inf)                      # when each joint was last seen by both
+        for i in range(n):
+            prev = X[i - 1] if i and ta[i] - ta[i - 1] < 0.25 else None
+            last_two[two[i]] = ta[i]
+            anchored = ta[i] - last_two <= pk.ANCHOR_S
+            if person[a][i] and person[b][i]:
+                views = {c: (xy_u[c][i], V[c][1][i], V[c][2][i]) for c in (a, b)}
+                world = {c: V[c][3][i] for c in (a, b)}
+                one_joint += pk.complete_frame(X[i], S[i], C[i], E[i], views, Kf, poses, lengths, prev, world, vmin,
+                                               anchored)
+            elif (person[a][i] or person[b][i]) and np.isfinite(hints[i, 0]):
+                c = a if person[a][i] else b
+                r = pk.place_one_view(xy_u[c][i], V[c][1][i], V[c][2][i], V[c][3][i], Kf[c], *poses[c], lengths,
+                                      hints[i], prev, vmin, anchored)
+                if r is not None:
+                    Xw, cw = r
+                    put = np.isfinite(Xw[:, 0]) & ~np.isfinite(X[i, :, 0])
+                    X[i, put], S[i, put], E[i, put] = Xw[put], pk.SRC_ONE, np.nan
+                    C[i, put] = np.round(cw[put] * 0.5 * max(0.25, 1 - away[i] / ONE_VIEW_BRIDGE_S), 3)
+                    whole += 1
+            if i % 100 == 0:
+                rep.progress('triangulation', n + i, 2 * n, t0, 'one view')
+    filled = pk.fill_gaps(ta, X, S, C, settings['max_gap_s'])     # 3) short gaps
+    params = pose_settings.smoothing_params(settings)             # 4) smoothing
+    Xs = pk.smooth_track(ta, X, min_cutoff=params[0], beta=params[1]) if params else X
+    have = S >= 0
+    tb = tracks[b]['t_ns'] / 1e9
     jb = np.clip(np.searchsorted(tb, ta), 0, len(tb) - 1)
     jb_prev = np.clip(jb - 1, 0, len(tb) - 1)
     near = np.where(np.abs(tb[jb_prev] - ta) < np.abs(tb[jb] - ta), jb_prev, jb)
@@ -463,19 +560,31 @@ def triangulate_take(tracks, Kf, poses, dist, fps_a, rep):
     for i in range(n):
         row = [int(tracks[a]['t_ns'][i]), i, int(near[i]) if near[i] >= 0 else '']
         for k in range(pk.N_LM):
-            if raw_ok[i, k]:
-                row += [f'{Xs[i, k, 0]:.4f}', f'{Xs[i, k, 1]:.4f}', f'{Xs[i, k, 2]:.4f}', f'{E[i, k]:.2f}']
+            if have[i, k] and np.isfinite(Xs[i, k, 0]):
+                row += [f'{Xs[i, k, 0]:.4f}', f'{Xs[i, k, 1]:.4f}', f'{Xs[i, k, 2]:.4f}',
+                        f'{E[i, k]:.2f}' if np.isfinite(E[i, k]) else '', int(S[i, k]),
+                        f'{C[i, k]:.3f}' if np.isfinite(C[i, k]) else '0']
             else:
-                row += ['', '', '', '']
+                row += [''] * 6
         rows.append(row)
-    frames_with = int(raw_ok.any(axis=1).sum())
-    lengths = pk.bone_lengths(Xs, raw_ok)
-    stats = {'frames': n, 'frames_with_points': frames_with,
-             'points_ok_pct': round(100 * raw_ok.sum() / max(1, both.sum()), 1) if both.sum() else 0.0,
-             'points_ok_of_all_pct': round(100 * raw_ok.mean(), 1),
-             'median_reproj_px': round(float(np.nanmedian(E)), 2) if raw_ok.any() else None,
-             'reproj_gate_px': round(gate, 1), 'bone_lengths_m': lengths,
-             'bones_outside_adult_range': pk.bone_check(lengths),
+    any_person = person[a] | person[b]
+    lengths_m = pk.bone_lengths(Xs, two)
+    ratio = pk.body_scale_ratio(lengths_m)
+    stats = {'frames': n, 'frames_with_points': int(have.any(axis=1).sum()),
+             'points_ok_pct': round(100 * two.sum() / max(1, both.sum()), 1) if both.sum() else 0.0,
+             'points_ok_of_all_pct': round(100 * have.mean(), 1),
+             'median_reproj_px': round(float(np.nanmedian(E[two])), 2) if two.any() else None,
+             'reproj_gate_px': round(gate, 1), 'bone_lengths_m': lengths_m,
+             'bones_outside_adult_range': pk.bone_check(lengths_m),
+             'body_scale_vs_typical_adult': None if ratio is None else round(ratio, 2),
+             'person_frames': {'both': int((person[a] & person[b]).sum()), 'only_camA': int((person[a] & ~person[b]).sum()),
+                               'only_camB': int((person[b] & ~person[a]).sum()), 'neither': int((~any_person).sum())},
+             'completion': {'one_view_joints': one_joint, 'whole_person_frames': whole, 'filled_points': filled,
+                            'whole_person_limits_s': {'between_two_view': ONE_VIEW_BRIDGE_S, 'edge': ONE_VIEW_EDGE_S},
+                            'links_typical': sorted(f'{pk.LANDMARKS[c]}<-{pk.LANDMARKS[p]}'
+                                                    for (c, p), v in link_src.items() if v == 'typical')},
+             'coverage_3d_pct': pk.coverage(S, any_person),
+             'bone_jitter': pk.bone_jitter(Xs, have),
              'camB_time_offset_note': 'camB landmarks are interpolated to camA frame times (gaps over 1.5 frames '
                                       'skipped); residual timing uncertainty about +-1 frame',
              'seconds': round(time.monotonic() - t0, 1)}
@@ -487,7 +596,10 @@ def triangulate_take(tracks, Kf, poses, dist, fps_a, rep):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--take', type=Path)
-    ap.add_argument('--model', choices=('full', 'heavy'), default='full')
+    ap.add_argument('--model', choices=('full', 'heavy'),
+                    help="pose model; overrides the settings' offline_model (calibration/pose_settings.json)")
+    ap.add_argument('--settings', type=Path, help='JSON object of setting overrides (pose_settings.py keys), on top '
+                    'of calibration/pose_settings.json; for experiments')
     ap.add_argument('--models', default=str(HERE / 'models'))
     ap.add_argument('--calibration', default=str(HERE / 'calibration'))
     ap.add_argument('--overlay', action='store_true', help='also write low-res overlay_<cam>.mp4 for checking')
@@ -510,7 +622,9 @@ def main(argv=None):
     rep = Reporter()
     started, t_start = time.time(), time.monotonic()
     warnings, files, stages_stats = [], [], {}
-    pose = {'status': 'failed', 'worker_version': WORKER_VERSION, 'model': f'pose_landmarker_{args.model}',
+    settings = load_settings(args, warnings)
+    pose = {'status': 'failed', 'worker_version': WORKER_VERSION,
+            'model': f"pose_landmarker_{settings['offline_model']}", 'settings': settings,
             'started_at': iso(started), 'files': files, 'stages': stages_stats, 'warnings': warnings}
     take = args.take.resolve()
     try:
@@ -555,7 +669,7 @@ def main(argv=None):
                         'timecode': (infos[s].get('timecode') or {}).get('text'),
                         'timecode_minus_phone_start_s': None if tc_minus is None else round(tc_minus, 3),
                         'frames': infos[s]['frames'], 'fps': infos[s]['fps']}
-            stats, f, tracks[s] = run_camera(s, clips[s], infos[s], args, rep, start_unix, anchor_ns, take)
+            stats, f, tracks[s] = run_camera(s, clips[s], infos[s], args, rep, start_unix, anchor_ns, take, settings)
             files += f
             stages_stats[st] = stats
             rep.send({'event': 'stage_done', 'stage': st, 'ok': True, 'skipped': False,
@@ -677,7 +791,7 @@ def main(argv=None):
 
     if cal_ok:
         try:
-            rows, tri = triangulate_take(tracks, Kf, poses, distf, infos['camA']['fps'] or 24.0, rep)
+            rows, tri = build_3d(tracks, Kf, poses, distf, infos['camA']['fps'] or 24.0, settings, rep)
             write_csv(take / 'pose3d.csv', pk.POSE3D_HEAD, rows)
             files.append('pose3d.csv')
             stages_stats['triangulation'] = tri

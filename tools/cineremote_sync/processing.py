@@ -60,10 +60,17 @@ class PoseJob:
 # ---- runners: the real worker process, or a simulation for --demo and tests --------------
 
 class WorkerRunner:
-    """Runs pose_worker.py for one take and feeds its JSON-lines events to on_event."""
+    """Runs pose_worker.py for one take and feeds its JSON-lines events to on_event. The worker reads the pose
+    settings (calibration/pose_settings.json) itself; `model` (from --pose-model) overrides their model."""
 
-    def __init__(self, python, script, model='full', overlay=False):
+    def __init__(self, python, script, model=None, overlay=False):
         self.python, self.script, self.model, self.overlay = str(python), Path(script), model, overlay
+
+    def _model(self):
+        if self.model:
+            return self.model
+        import pose_settings
+        return pose_settings.load(self.script.parent / 'calibration')['offline_model']
 
     @property
     def error(self):
@@ -71,13 +78,15 @@ class WorkerRunner:
             return f'3D pose is not set up ({self.python} is missing): run setup.sh'
         if not self.script.exists():
             return f'{self.script.name} is missing'
-        model = self.script.parent / 'models' / f'pose_landmarker_{self.model}.task'
+        model = self.script.parent / 'models' / f'pose_landmarker_{self._model()}.task'
         if not model.exists():
             return f'the pose model {model.name} is missing: run setup.sh'
         return None
 
     def __call__(self, job, on_event):
-        cmd = [self.python, '-B', str(self.script), '--take', str(job.folder), '--model', self.model]
+        cmd = [self.python, '-B', str(self.script), '--take', str(job.folder)]
+        if self.model:
+            cmd += ['--model', self.model]
         if self.overlay:
             cmd.append('--overlay')
         tail = deque(maxlen=40)
@@ -264,6 +273,32 @@ class PoseManager:
         return True, f'{take_id} queued for 2D pose, calibration and 3D' + (
             ' (after the take that is recording)' if self.capture.active else '')
 
+    def reprocess_all(self):
+        """Queue every processed (or failed) take again, e.g. after the pose settings changed. Takes that never
+        had their clips copied are left alone. Returns how many were queued."""
+        if not self.available:
+            return 0
+        n = 0
+        try:
+            folders = sorted(p for p in self.output.iterdir() if (p / 'take.json').is_file())
+        except OSError:
+            return 0
+        for folder in folders:
+            if self.capture.active and self.capture.folder == folder:
+                continue
+            m = self._manifest(folder.name)
+            if m is None or not self.ready(m, folder):
+                continue
+            with self.lock:
+                j = self.jobs.get(m.get('take_id') or folder.name)
+                if j is not None and j.thread is not None:
+                    continue
+            if self._queue(m.get('take_id') or folder.name, m, 'reprocess', force=True):
+                n += 1
+        if n:
+            log.info('3D pose: %d take(s) queued to reprocess with the current settings', n)
+        return n
+
     def scan(self, days=None):
         """Catch up: queue recorder-controlled takes whose clips are in and which have no pose yet."""
         if not self.available:
@@ -364,8 +399,15 @@ class PoseManager:
             pose['warnings'] = sorted(set((pose.get('warnings') or []) + list(outcome['warnings'])))
         pose.setdefault('finished_at', iso(time.time()))
         pose['reason'] = job.reason
+        def write(m):
+            before = (m.get('pose') or {})
+            if quality(before) is not None:     # keep the last run's coverage, for a before/after readout
+                pose['previous'] = previous_record(before)
+            elif isinstance(before.get('previous'), dict):
+                pose['previous'] = before['previous']
+            m['pose'] = pose
         try:
-            update_manifest(job.folder, lambda m: m.__setitem__('pose', pose))
+            update_manifest(job.folder, write)
         except (OSError, ValueError) as e:
             log.warning('3D pose: cannot write %s/take.json: %s', job.take_id, e)
         ok = pose['status'] in ('done', 'partial')
@@ -380,6 +422,62 @@ class PoseManager:
         """In-memory only (cheap enough for /api/latest at 10 Hz)."""
         with self.lock:
             return [j.view() for j in self.jobs.values()]
+
+
+# ---- 3D quality per take: coverage per body part, bone-length steadiness ------------------------------------
+
+BODY_PARTS = ('head', 'torso', 'left_arm', 'right_arm', 'left_leg', 'right_leg')
+
+
+def quality(pose):
+    """From a take.json `pose` section: per body part, % of the frames with a person that have a 3D point (total,
+    and from both cameras), and the median over bones of the bone length's coefficient of variation. None when
+    the take has no coverage figures (not processed, or by a worker before coverage was recorded)."""
+    tri = ((pose or {}).get('stages') or {}).get('triangulation') or {}
+    groups = (tri.get('coverage_3d_pct') or {}).get('groups') if isinstance(tri, dict) else None
+    if not isinstance(groups, dict):
+        return None
+    cov = {}
+    for g in BODY_PARTS:
+        v = groups.get(g)
+        if isinstance(v, dict) and isinstance(v.get('total'), (int, float)):
+            cov[g] = {'total': v['total'], 'two_view': v.get('two_view')}
+    if not cov:
+        return None
+    cvs = sorted(v['cv'] for v in (tri.get('bone_jitter') or {}).values()
+                 if isinstance(v, dict) and isinstance(v.get('cv'), (int, float)))
+    cv = None
+    if cvs:
+        k = len(cvs) // 2
+        cv = round(cvs[k] if len(cvs) % 2 else (cvs[k - 1] + cvs[k]) / 2, 3)
+    return {'coverage': cov, 'bone_cv': cv}
+
+
+def previous_record(pose):
+    """What take.json keeps of the run before a Reprocess (pose.previous)."""
+    q = quality(pose) or {}
+    return {'finished_at': pose.get('finished_at'), 'model': pose.get('model'), 'settings': pose.get('settings'),
+            'coverage': q.get('coverage'), 'bone_cv': q.get('bone_cv')}
+
+
+def pose_readout(pose, current_settings=None):
+    """For the dashboard's take list: quality(), the same for the previous run if kept, and which offline settings
+    differ from the current ones (None when unknown)."""
+    q = quality(pose)
+    if q is None:
+        return None
+    prev = (pose or {}).get('previous')
+    out = dict(q, model=(pose.get('model') or '').replace('pose_landmarker_', '') or None,
+               previous={'coverage': prev.get('coverage'), 'bone_cv': prev.get('bone_cv'),
+                         'finished_at': prev.get('finished_at')}
+               if isinstance(prev, dict) and prev.get('coverage') else None,
+               settings_changed=None)
+    if current_settings is not None and isinstance(pose.get('settings'), dict):
+        import pose_settings
+        out['settings_changed'] = [{'key': k, 'used': a, 'now': b}
+                                   for k, a, b in pose_settings.offline_differences(pose['settings'],
+                                                                                    current_settings)]
+    return out
 
 
 # ---- one stage list per take, for the dashboard ----------------------------------------------

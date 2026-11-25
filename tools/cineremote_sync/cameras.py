@@ -448,6 +448,9 @@ class PreviewEncoder:
         self._times = deque(maxlen=24)
         self._ctx = self._reformatter = None
         self._pts = 0
+        self.last_frame = None          # the newest decoded frame (full size), for snapshot()
+        self._snap_lock = threading.Lock()
+        self._snap = None               # (reformatter, ctx, pts) used only by snapshot()
         self.errors = 0
         self._logged_errors = set()
         self._thread = threading.Thread(target=self._run, name=f'preview-{name}', daemon=True)
@@ -456,12 +459,37 @@ class PreviewEncoder:
     def submit(self, frame):
         with self._lock:
             self._pending = frame
+            self.last_frame = frame
             self._work.notify()
+
+    def snapshot(self, max_side=1920):
+        """The newest decoded frame as a JPEG with its long side at most max_side (e.g. for AprilTag detection,
+        which the 640 px previews are too small for), or None. Thread-safe; its own reformatter and encoder."""
+        frame = self.last_frame
+        if frame is None:
+            return None
+        import av
+        from av.video.reformatter import VideoReformatter
+        with self._snap_lock:
+            scale = min(1.0, max_side / max(frame.width, frame.height))
+            w = max(2, int(frame.width * scale) // 2 * 2)
+            h = max(2, int(frame.height * scale) // 2 * 2)
+            if self._snap is None or (self._snap[1].width, self._snap[1].height) != (w, h):
+                ctx = av.CodecContext.create('mjpeg', 'w')
+                ctx.width, ctx.height, ctx.pix_fmt = w, h, 'yuvj420p'
+                ctx.time_base = Fraction(1, 1000)
+                self._snap = [VideoReformatter(), ctx, 0]
+            ref, ctx, pts = self._snap
+            img = ref.reformat(frame, width=w, height=h, format='yuvj420p', interpolation='BILINEAR')
+            img.time_base, img.pts = ctx.time_base, pts
+            self._snap[2] += 1
+            return b''.join(bytes(pk) for pk in ctx.encode(img)) or None
 
     def clear(self):
         """No live picture any more: never serve the last frame as if it were live."""
         with self._lock:
             self._pending = None
+            self.last_frame = None
             if self.jpeg is not None:
                 self.jpeg, self.mono = None, None
                 self.seq += 1

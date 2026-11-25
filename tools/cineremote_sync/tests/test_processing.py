@@ -10,15 +10,16 @@ import time
 import unittest
 
 import session_server
-from processing import PoseManager, WorkerRunner, pipeline_summary, take_stages
+from processing import PoseManager, WorkerRunner, pipeline_summary, pose_readout, quality, take_stages
+import pose_settings
 from tests.test_transfers import PHONE_A, PHONE_B, Rig, clip, make_take, wait_for
 
 session_server.VERBOSE = False
 logging.getLogger('mde.processing').setLevel(logging.ERROR)     # the crash test's worker log is expected
 
 
-def fake_runner(log, seconds=0.3, fail=None):
-    """A runner that walks the stages; `fail` names a stage that fails."""
+def fake_runner(log, seconds=0.3, fail=None, pose_extra=None):
+    """A runner that walks the stages; `fail` names a stage that fails; `pose_extra` goes into the result's pose."""
     def run(job, on_event):
         log.append(('start', job.take_id, time.monotonic()))
         stages = ['pose2d_camA', 'pose2d_camB', 'calibration', 'triangulation']
@@ -34,7 +35,8 @@ def fake_runner(log, seconds=0.3, fail=None):
             on_event({'event': 'stage_done', 'stage': st, 'ok': st != fail, 'skipped': False,
                       'detail': 'ok', 'error': 'boom' if st == fail else None, 'stats': {}})
         on_event({'event': 'result', 'ok': fail is None, 'warnings': [], 'error': 'boom' if fail else None,
-                  'pose': {'status': 'failed' if fail else 'done', 'model': 'fake', 'files': []}})
+                  'pose': {'status': 'failed' if fail else 'done', 'model': 'fake', 'files': [],
+                           **(pose_extra or {})}})
         log.append(('end', job.take_id, time.monotonic()))
     run.error = None
     return run
@@ -140,6 +142,33 @@ class TestPoseQueue(unittest.TestCase):
         self.assertTrue(wait_for(lambda: (self.pose_of('T0004_F') or {}).get('status') == 'done'))
         self.assertFalse(pm.reprocess('../etc')[0])
 
+    def test_reprocess_keeps_the_previous_quality(self):
+        rig = self.rig
+        start = time.time() - 120
+        folder = make_take(self.td.name, 'T0005_R', start, 20.0, phones=(PHONE_A, PHONE_B))
+        for s in ('camA', 'camB'):
+            (folder / f'T0005_R_{s}.mov').write_bytes(b'x')
+        old = dict(tri_stats(4.7), settings=pose_settings.clean({'offline_model': 'full'}))
+        self.pm = pm = PoseManager(rig.capture, None, fake_runner(self.log, pose_extra=old), auto=False,
+                                   tick_s=0.02)
+        pm.start()
+        pm.scan()
+        self.assertTrue(wait_for(lambda: (self.pose_of('T0005_R') or {}).get('status') == 'done'))
+        self.assertNotIn('previous', self.pose_of('T0005_R'))
+        pm.runner = fake_runner(self.log, pose_extra=dict(tri_stats(73.0), settings=pose_settings.clean({})))
+        self.assertTrue(pm.reprocess('T0005_R')[0])
+        self.assertTrue(wait_for(lambda: (self.pose_of('T0005_R') or {}).get('reason') == 'reprocess'))
+        pose = self.pose_of('T0005_R')
+        self.assertEqual(pose['previous']['coverage']['left_arm']['total'], 4.7)
+        self.assertEqual(pose['previous']['settings']['offline_model'], 'full')
+        r = pose_readout(pose, pose_settings.clean({}))
+        self.assertEqual((r['coverage']['left_arm']['total'], r['previous']['coverage']['left_arm']['total']),
+                         (73.0, 4.7))
+        self.assertEqual(r['settings_changed'], [])
+        takes = session_server.list_takes(self.td.name, 5, None, None, pm, None, pose_settings.clean({}))
+        q = next(t for t in takes if t['take_id'] == 'T0005_R')['pose']['quality']
+        self.assertEqual(q['previous']['coverage']['left_arm']['total'], 4.7)
+
     def test_copy_stage_states_for_the_dashboard(self):
         rig = self.rig
         start = time.time() - 120
@@ -179,12 +208,49 @@ FAKE_WORKER = textwrap.dedent('''
 ''')
 
 
+def tri_stats(left_arm, cvs=(0.02, 0.03, 0.05)):
+    """A pose section's triangulation stats, as pose_worker.py writes them (coverage and bone jitter only)."""
+    groups = {g: {'total': 90.0, 'two_view': 80.0, 'one_view': 8.0, 'filled': 2.0}
+              for g in ('head', 'torso', 'right_arm', 'left_leg', 'right_leg')}
+    groups['left_arm'] = {'total': left_arm, 'two_view': min(left_arm, 4.7), 'one_view': max(0, left_arm - 4.7),
+                          'filled': 0.0}
+    return {'stages': {'triangulation': {'coverage_3d_pct': {'person_frames': 100, 'joints': {}, 'groups': groups},
+                                         'bone_jitter': {f'b{i}': {'median_m': 0.3, 'cv': c}
+                                                         for i, c in enumerate(cvs)}}}}
+
+
+class TestQualityReadout(unittest.TestCase):
+    def test_quality_from_the_pose_section(self):
+        self.assertIsNone(quality(None))
+        self.assertIsNone(quality({'status': 'done', 'stages': {'triangulation': {'frames': 10}}}))
+        q = quality(tri_stats(73.0))
+        self.assertEqual(q['coverage']['left_arm'], {'total': 73.0, 'two_view': 4.7})
+        self.assertEqual(list(q['coverage']), ['head', 'torso', 'left_arm', 'right_arm', 'left_leg', 'right_leg'])
+        self.assertEqual(q['bone_cv'], 0.03)
+        self.assertEqual(quality(tri_stats(50.0, cvs=(0.02, 0.04)))['bone_cv'], 0.03)
+
+    def test_settings_changed_ignores_live_and_inactive_values(self):
+        cur = pose_settings.clean({})
+        pose = dict(tri_stats(73.0), settings=dict(cur, live_fps=4, smooth_beta=2.0, contrast_strength=5.0),
+                    model='pose_landmarker_heavy')
+        r = pose_readout(pose, cur)
+        self.assertEqual(r['settings_changed'], [])
+        self.assertEqual(r['model'], 'heavy')
+        self.assertIsNone(r['previous'])
+        pose['settings'] = dict(cur, offline_model='full', max_gap_s=0.0)
+        keys = [c['key'] for c in pose_readout(pose, cur)['settings_changed']]
+        self.assertEqual(keys, ['offline_model', 'max_gap_s'])
+        self.assertIsNone(pose_readout(dict(tri_stats(73.0)), cur)['settings_changed'])   # older takes: unknown
+        self.assertIsNone(pose_readout(pose, None)['settings_changed'])
+
+
 class TestWorkerRunner(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         root = Path(self.td.name)
         (root / 'models').mkdir()
-        (root / 'models' / 'pose_landmarker_full.task').write_bytes(b'model')
+        for m in ('full', 'heavy'):
+            (root / 'models' / f'pose_landmarker_{m}.task').write_bytes(b'model')
         self.script = root / 'pose_worker.py'
         self.script.write_text(FAKE_WORKER)
         self.runner = WorkerRunner(sys.executable, self.script)
@@ -235,6 +301,11 @@ class TestWorkerRunner(unittest.TestCase):
     def test_missing_environment(self):
         r = WorkerRunner('/nonexistent/python', self.script)
         self.assertIn('setup.sh', r.error)
+
+    def test_model_comes_from_the_settings_unless_overridden(self):
+        (self.script.parent / 'models' / 'pose_landmarker_heavy.task').unlink()
+        self.assertIn('pose_landmarker_heavy.task', WorkerRunner(sys.executable, self.script).error)   # default heavy
+        self.assertIsNone(WorkerRunner(sys.executable, self.script, model='full').error)
 
 
 if __name__ == '__main__':

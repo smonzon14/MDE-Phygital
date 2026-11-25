@@ -154,7 +154,7 @@ It never runs while a take records: a running job is frozen and continues after 
 
 **AprilTags.** Print tags **0–3** of the **tag25h9** family and lay them flat around the bed. Their positions don't need measuring: the cameras are located from the tags (and the person) in every take, and the lowest-numbered tag both cameras see defines the origin and the axes.
 
-**Measure the printed black square.** Every 3D distance scales with it. The default is 100 mm. If yours differs, write it to `calibration/tags.json` as `{"size_m": 0.065}` (for example), then **Reprocess**. The first two takes came out about 1.5 times too large, which suggests the printed squares are about 63–68 mm.
+**Tag size.** Every 3D distance scales with the black square's side. Online generators quote the outer size, including the white border; for tag25h9 the black square is 7/9 of that, so a "181 mm" tag has a 140.8 mm square. Put the measured value in `calibration/tags.json`, e.g. `{"family": "tag25h9", "size_m": 0.1408}`. **Record all** copies it into each take, so changing it for new tags leaves earlier takes as they were filmed.
 
 For a good calibration:
 - **Shared tags:** each camera should see at least **two, better three or four, tags that the other camera also sees**, spread out rather than bunched.
@@ -165,6 +165,27 @@ For a good calibration:
 - **Keep still:** don't move the tags or the phones during a take. The recorder compares the start with the end and warns.
 
 If the cameras don't see a common tag, the take still gets its 2D pose, and the calibration says why it failed.
+
+**Mat in 3D (optional).** To draw the mat's pressure under the skeleton, tell the recorder where the mat lies relative to one tag. Create `calibration/mat.json` with the four corners of the mat's sensing area, in metres, in that tag's frame: x towards the tag's right edge and y towards its top edge as printed, z out of its face, measured from the tag's centre with a tape.
+
+```json
+{"tag_id": 3, "rows": 18, "cols": 64,
+ "corners_m": {"r1c1": [0.20, 0.10, 0.0], "r1c64": [2.10, 0.10, 0.0],
+               "r18c64": [2.10, 0.70, 0.0], "r18c1": [0.20, 0.70, 0.0]}}
+```
+
+`r1c1` is the cell the mat sends first (row 1, column 1). The other corners follow along row 1, then row 18. Use a tag that lies flat next to the mat and doesn't move. Live 3D and playback then show the mat in place. Without the file, the mat stays in its own panel.
+
+**Pose settings.** **⚙ Pose settings** on the Live 3D card adjusts how the pose is found. Each setting has a short explanation; **Reset to defaults** undoes everything.
+- **Detection:** the model used after a take (heavy by default) and the model's three confidence thresholds.
+- **Joints:** how visible a joint must be, how closely the two cameras must agree, completing joints from one camera, filling short gaps.
+- **Smoothing**, the **contrast boost** for white-on-white scenes, and live 3D's frame rate and model.
+
+Live 3D uses changes within seconds. A take uses the settings at the time it's processed, and records them in its `take.json`; **Reprocess** (per take) or **Reprocess all…** in the panel runs takes again with the current ones. The settings live in `calibration/pose_settings.json` (gitignored).
+
+Joints placed from one camera only (the other camera can't see them, e.g. the far arm) are drawn dimmer with dashed bones, and filled ones fainter and dotted. A key appears in the corner of the 3D view while any are shown.
+
+**3D quality per take.** Once a take has its 3D skeleton, Recent takes shows a line like `3D % head 97 torso 99 L arm 73 R arm 92 L leg 88 R leg 90 bones ±3.1%`: for each body part, the share of the frames with a person that have a 3D point (left and right are the person's own), then how much bone lengths vary from frame to frame. Hover for how much came from both cameras. After a Reprocess, the change from the previous run follows each part (e.g. `+68`). **older settings** means the Pose settings changed since the take was processed; hover to see which.
 
 **Lens calibration (optional).** Without one, each camera's focal length is estimated for every take from the tags and the person; that works, but a calibrated lens is steadier. To calibrate:
 
@@ -179,6 +200,27 @@ If the cameras don't see a common tag, the take still gets its 2D pose, and the 
 
 **Stop MDE Capture.app** shuts the recorder down. If a take is running, it stops the phones and saves the take first, then disconnects every phone cleanly. Opening MDE Capture.app while the recorder already runs just reopens the dashboard.
 
+## Live 3D
+
+The **Live 3D** card under the mat shows the person in 3D while you watch, with the two cameras, the tags and, if registered, the mat. It also draws 2D skeletons on the camera previews.
+- It runs MediaPipe on the dashboard's previews of both phones and triangulates them, using the camera positions from the most recent processed take with the same two phones.
+- The card says which take that is. If you've moved a phone or a tag since, record and stop a short take so the positions are worked out again.
+- Before any take has been processed there is no 3D yet: the card says so, and the previews still get their 2D skeletons.
+- It runs only while a dashboard tab shows it: hide the tab, collapse the card or switch it off, and it stops. It lowers its frame rate when the Mac is busy, and while a take records.
+- Drag to turn the view, scroll to zoom, shift-drag to pan, double-click to reset.
+
+## Playing back a take
+
+**▶** next to a take in Recent takes plays it back:
+- both phones' clips (upright; **⟳** turns a clip if needed);
+- the 3D skeleton with the cameras and tags;
+- the mat;
+- heart rate and the room;
+
+all on one clock, with the take's events and markers on the timeline. The clips follow the take clock to within a frame or two.
+
+Controls: **space** plays and pauses; **←/→** step a frame, **shift+←/→** 5 s; **+/−** change the speed (0.25×–4×); **Home/End**; **Esc** closes. Drag on the timeline to scrub. Long takes load in pieces around the playhead. A clip the browser can't play gets a **Show in Finder** button.
+
 ## The dashboard
 
 | Panel | Shows |
@@ -186,9 +228,10 @@ If the cameras don't see a common tag, the take still gets its 2D pose, and the 
 | Top bar | Record all / Stop all, Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk; **Clips** for the copies and 3D processing; and a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
 | camA, camB | Preview (about 12 fps, 640 px), REC badge with the phone's own elapsed time, battery, storage free and recording time left, format and fps, slate scene |
 | Pressure mat | Heat map (same colours as the full viewer) with Decouple, full scale, noise floor and Tare; total load, contact area, peak, saturated cells |
+| Live 3D | The person in 3D now, with the cameras, tags and (if registered) the mat; 2D skeletons on the previews |
 | Heart rate | bpm, the last 2–10 minutes of bpm and beat intervals, RMSSD, strap battery |
 | Room | Temperature and humidity from the board's BME280 |
-| Recent takes | The latest take folders: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). Click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
+| Recent takes | The latest take folders: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). **▶** plays a take back; click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
 | Phones | Connect, password, Identify, Add camera by IP, camA / camB assignment |
 
 The full mat viewer is still at http://127.0.0.1:8765/viewer?bridge=1. The dashboard's previews close while its browser tab is hidden. Keep at most two dashboard tabs open: each live preview holds one of the browser's six connections to the recorder.
@@ -223,10 +266,22 @@ Other options:
 | `--pose-model full\|heavy` | The pose model (default `full`; `heavy` is about half as fast, slightly better) |
 | `--pose-overlay` | Also write small overlay videos of the 2D pose, for checking |
 | `--pose-python PATH` | The pose environment's Python (default `.venv-pose/bin/python`) |
+| `--no-live` | No live 3D |
+| `--live-fps N` | A cap on live 3D's frame rate per camera (the rate itself is in Pose settings, default 12) |
+| `--live-fps-recording N` | Live 3D's frame rate while a take records (default 6) |
+| `--live-cpu PCT` | Live 3D slows down when its worker uses more than this much CPU (default 150, i.e. 1.5 cores) |
+| `--no-playback` | No take playback |
 
 The recorder connects to the strap itself. If the `tools/hr_monitor` page is connected to the same strap in Chrome, close it before recording: the strap may not show up for a second connection from the same Mac.
 
 API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON), `POST /api/record_all`, `/api/stop_all`, `/api/mark` `{"label": "..."}`. `POST /api/start` and `/api/stop` start and stop a take without touching the phones. `POST /api/takes/<take id>/reveal` and `/api/sessions/reveal` show a take folder, or `sessions/`, in Finder (only folders directly inside `sessions/`). `GET /api/transfers` lists the clip copies and `GET /api/pipeline` every take's stages; `POST /api/transfers/retry` `{"take_id": "...", "slot": "camA"}`, `/api/transfers/scan`, `/api/transfers/find_pairing` `{"key": "..."}` and `/api/pose/reprocess` `{"take_id": "..."}` do what the dashboard's buttons do.
+- **Live 3D:** `GET /api/live_pose` (also the settings in effect, and `pose3d.src`: 2 = both cameras, 1 = one camera, 0 = held), and `POST /api/live_pose/settings` `{"enabled": false}`.
+- **Pose settings:** `GET /api/pose_settings` (values, defaults, schema), `POST /api/pose_settings` `{"settings": {...}}`, `POST /api/pose_settings/reset`, `POST /api/pose/reprocess_all`.
+- **Playback**, all under `/api/playback/<take id>/`:
+  - `summary`: what the take holds, its clips' start times, heart rate, room, events and the 3D scene;
+  - `pose3d.bin`: the 3D skeleton, binary;
+  - `pressure_index.bin`: the time of each mat frame;
+  - `file/<name>`: `pressure.bin` and the clips, with HTTP Range.
 
 ## Using CineRemote's window instead (alternative)
 
@@ -280,6 +335,10 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 | `processing.py` | The 3D pose queue (after the copies, paused while recording) and the per-take stages the dashboard shows |
 | `pose_worker.py`, `posekit.py` | 2D pose, AprilTag calibration and triangulation, run as a separate process in `.venv-pose` |
 | `calibrate_camera.py` | Lens calibration of a phone from a board clip, into `calibration/` |
+| `live.py`, `live_pose_worker.py`, `static/live.js` | Live 3D: the queue of preview frames, the MediaPipe worker (`.venv-pose`), the dashboard card |
+| `playback.py`, `static/playback.js` | Playing back a take: its data and clips (with HTTP Range), the modal |
+| `static/view3d.js` | The 3D view both use (canvas, no libraries) |
+| `matreg.py` | The optional mat registration (`calibration/mat.json`) |
 | `dashboard.html` | The dashboard page |
 | `original_viewer.html` | The full mat viewer (`/viewer?bridge=1`) |
 | `load_take.py`, `align_video.py` | Reading takes, lining up video |

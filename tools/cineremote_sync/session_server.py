@@ -1230,6 +1230,10 @@ class Orchestrator:
         self.capture, self.cameras = capture, cameras
         self.transfers = transfers                 # transfers.TransferManager: clips over Wi-Fi after Stop all
         self.poses = poses                         # processing.PoseManager: 2D pose, calibration, 3D
+        # Extensions (live.py, playback.py): objects with name, prefixes, start(), close(), status() -> dict|None
+        # (merged into /api/latest under `name`) and handle(handler, method, path, query, body) -> bool.
+        self.extensions = []
+        self.calibration = None                  # calibration folder (None: calibration/ next to this file)
         self.opener = opener or open_in_finder
         self.stop_delay_s = stop_delay_s
         self.cameras_off_reason = cameras_off_reason or 'Camera control is off (--no-cameras)'
@@ -1359,6 +1363,11 @@ class Orchestrator:
                           else {'available': False, 'error': 'off', 'active': 0}),
             'pipeline': self.pipeline_summary(),
         })
+        for x in self.extensions:
+            try:
+                st[x.name] = x.status()
+            except Exception as e:
+                st[x.name] = {'error': _short(e)}
         return st
 
     def pipeline_summary(self):
@@ -1576,6 +1585,54 @@ class Orchestrator:
                                       'folder': str(cap.folder) if cap.folder else None,
                                       'warnings': warnings, 'cameras': _plain(results)}
 
+    # -- pose settings (calibration/pose_settings.json): the offline pipeline reads them per take, live at once
+    def calibration_dir(self):
+        return self.calibration if self.calibration is not None else HERE / 'calibration'
+
+    def current_pose_settings(self):
+        import pose_settings
+        return pose_settings.load(self.calibration_dir())
+
+    def pose_settings(self):
+        import pose_settings
+        path = pose_settings.path_for(self.calibration_dir())
+        return {'settings': pose_settings.load(self.calibration_dir()), 'defaults': dict(pose_settings.DEFAULTS),
+                'schema': pose_settings.schema(), 'saved': path.exists(),
+                'pose_available': self.poses is not None and self.poses.available}
+
+    def save_pose_settings(self, values, reset=False):
+        import pose_settings
+        try:
+            saved = pose_settings.save(self.calibration_dir(), {} if reset else values)
+        except OSError as e:
+            return 500, {'ok': False, 'message': f'Could not save the pose settings: {_short(e)}'}
+        self.apply_live_settings(saved)
+        log('pose settings ' + ('reset to defaults' if reset else 'saved'))
+        return 200, {'ok': True, 'settings': saved,
+                     'message': ('Pose settings reset to defaults' if reset else 'Pose settings saved')
+                     + ': live 3D uses them now; takes use them when (re)processed'}
+
+    def apply_live_settings(self, values=None):
+        import pose_settings
+        values = values if values is not None else pose_settings.load(self.calibration_dir())
+        for x in self.extensions:
+            apply = getattr(x, 'apply_settings', None)
+            if apply is not None:
+                try:
+                    apply(dict(values))
+                except Exception:
+                    log(f'{getattr(x, "name", x)}: applying the pose settings failed:\n' + traceback.format_exc(limit=3))
+
+    def reprocess_all(self):
+        if self.poses is None:
+            return 409, {'ok': False, 'message': '3D pose is off'}
+        if not self.poses.available:
+            return 409, {'ok': False, 'message': self.poses.error}
+        n = self.poses.reprocess_all()
+        return 200, {'ok': True, 'queued': n,
+                     'message': f'{n} take(s) queued to reprocess with the current settings' if n
+                     else 'No takes to reprocess'}
+
     # -- Finder
     def reveal(self, take_id=None):
         """Open a take folder (or, without take_id, the sessions folder) in Finder. Only folders directly
@@ -1612,6 +1669,11 @@ class Orchestrator:
                     self._stop_all('server_exit', stop_delay_s=0.5)
                 except Exception:
                     log('exit: stopping the phones failed:\n' + traceback.format_exc(limit=3))
+            for x in self.extensions:
+                try:
+                    x.close()
+                except Exception:
+                    log(f'exit: closing {getattr(x, "name", x)} failed:\n' + traceback.format_exc(limit=3))
             self.capture.close()
             if self.poses is not None:
                 self.poses.close()               # an unfinished take is processed again next time
@@ -1633,7 +1695,7 @@ def _plain(results):
     return out
 
 
-def list_takes(output, limit=12, capture=None, transfers=None, poses=None, cameras=None):
+def list_takes(output, limit=12, capture=None, transfers=None, poses=None, cameras=None, current_settings=None):
     """The newest take folders (by take.json time), summarised for the dashboard."""
     import processing
     root = Path(output)
@@ -1682,7 +1744,8 @@ def list_takes(output, limit=12, capture=None, transfers=None, poses=None, camer
                     'counts': {k: counts.get(k) for k in ('pressure', 'hr', 'env', 'events')},
                     'warnings': list(m.get('warnings') or []), 'cameras': cams,
                     'stages': [] if active else processing.take_stages(m, folder, transfers, poses, cameras),
-                    'pose': {k: (m.get('pose') or {}).get(k) for k in ('status', 'error', 'finished_at')}
+                    'pose': dict({k: (m.get('pose') or {}).get(k) for k in ('status', 'error', 'finished_at')},
+                                 quality=processing.pose_readout(m['pose'], current_settings))
                     if m.get('pose') else None})
     return out
 
@@ -1702,7 +1765,7 @@ async function refresh(){try{const j=await (await fetch('/api/latest')).json();s
 HERE = Path(__file__).resolve().parent
 LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
 QUIET_PATHS = ('/api/latest', '/api/status', '/api/hr_history', '/api/takes', '/api/cameras', '/api/pipeline',
-               '/api/transfers', '/preview/')
+               '/api/transfers', '/preview/', '/static/', '/api/live', '/api/playback/')
 MJPEG_BOUNDARY = b'mdeframe'
 MJPEG_IDLE_S = 15.0       # end a preview stream after this long without a picture; the page reconnects
 
@@ -1750,11 +1813,29 @@ def make_handler(capture, orch=None):
                 return None
             return path.read_text(encoding='utf-8')
 
+        def _extension(self, path):
+            return next((x for x in orch.extensions if path.startswith(tuple(x.prefixes))), None)
+
         def do_GET(self):
             if not self._host_ok():
                 return self._reply(403, {'ok': False, 'message': 'forbidden'})
             url = urlparse(self.path)
             query = parse_qs(url.query)
+            m = re.fullmatch(r'/static/([a-z0-9_-]{1,40}\.(js|css))', url.path)
+            if m:
+                f = HERE / 'static' / m.group(1)
+                if not f.is_file():
+                    return self._reply(404, '/* missing */', 'text/javascript' if m.group(2) == 'js' else 'text/css')
+                return self._reply(200, f.read_text(encoding='utf-8'),
+                                   'text/javascript' if m.group(2) == 'js' else 'text/css')
+            ext = self._extension(url.path)
+            if ext is not None:
+                try:
+                    if ext.handle(self, 'GET', url.path, query, None):
+                        return
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                return self._reply(404, {'error': 'not_found'})
             if url.path in ('/', '/dashboard'):
                 if 'bridge=1' in url.query:            # old bookmarks of the mat viewer
                     return self._redirect('/viewer?bridge=1')
@@ -1776,6 +1857,8 @@ def make_handler(capture, orch=None):
                 return self._reply(200, orch.camera_snapshot())
             if url.path == '/api/pipeline':
                 return self._reply(200, orch.pipeline())
+            if url.path == '/api/pose_settings':
+                return self._reply(200, orch.pose_settings())
             if url.path == '/api/transfers':
                 tr = orch.transfers
                 return self._reply(200, tr.snapshot() if tr is not None else {'available': False, 'error': 'off',
@@ -1792,7 +1875,7 @@ def make_handler(capture, orch=None):
                 except ValueError:
                     limit = 12
                 return self._reply(200, {'takes': list_takes(capture.output, limit, capture, orch.transfers,
-                                                             orch.poses, orch.cameras)})
+                                                             orch.poses, orch.cameras, orch.current_pose_settings())})
             m = re.fullmatch(r'/preview/(camA|camB)\.(mjpg|jpg)', url.path)
             if m:
                 return self._preview(m.group(1), m.group(2) == 'mjpg')
@@ -1855,9 +1938,11 @@ def make_handler(capture, orch=None):
             path = urlparse(self.path).path
             known = ('/api/start', '/api/stop', '/api/mark', '/api/record_all', '/api/stop_all',
                      '/api/sessions/reveal', '/api/transfers/retry', '/api/transfers/scan',
-                     '/api/transfers/find_pairing', '/api/pose/reprocess')
+                     '/api/transfers/find_pairing', '/api/pose/reprocess', '/api/pose/reprocess_all',
+                     '/api/pose_settings', '/api/pose_settings/reset')
             reveal = re.fullmatch(r'/api/takes/([^/]+)/reveal', path)
-            if path not in known and not reveal and not path.startswith('/api/cameras/'):
+            ext = self._extension(path)
+            if path not in known and not reveal and not ext and not path.startswith('/api/cameras/'):
                 return self._reply(404, {'ok': False, 'message': 'unknown_route'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -1869,6 +1954,10 @@ def make_handler(capture, orch=None):
             except (ValueError, UnicodeDecodeError) as e:
                 return self._reply(400, {'ok': False, 'message': str(e)})
             source = str(body.get('source', 'api'))[:60]
+            if ext is not None:
+                if ext.handle(self, 'POST', path, {}, body):
+                    return
+                return self._reply(404, {'ok': False, 'message': 'unknown_route'})
             if reveal or path == '/api/sessions/reveal':
                 code, reply = orch.reveal(unquote(reveal.group(1)) if reveal else None)
                 return self._reply(code, reply)
@@ -1880,6 +1969,15 @@ def make_handler(capture, orch=None):
                 return self._reply(code, reply)
             if path.startswith('/api/cameras/'):
                 return self._camera_command(path.rsplit('/', 1)[1], body)
+            if path in ('/api/pose_settings', '/api/pose_settings/reset'):
+                values = body.get('settings')
+                if path == '/api/pose_settings' and not isinstance(values, dict):
+                    return self._reply(400, {'ok': False, 'message': 'expected {"settings": {...}}'})
+                code, reply = orch.save_pose_settings(values or {}, reset=path.endswith('/reset'))
+                return self._reply(code, reply)
+            if path == '/api/pose/reprocess_all':
+                code, reply = orch.reprocess_all()
+                return self._reply(code, reply)
             if path == '/api/pose/reprocess':
                 if orch.poses is None:
                     return self._reply(409, {'ok': False, 'message': '3D pose is off'})
@@ -2039,11 +2137,21 @@ def main(argv=None):
                      help='keep copying clips while a take records (default: copies pause during a take)')
     pose = p.add_argument_group('3D pose (after the clips are copied)')
     pose.add_argument('--no-pose', action='store_true', help="don't run 2D pose / calibration / 3D on the clips")
-    pose.add_argument('--pose-model', choices=('full', 'heavy'), default='full',
-                      help='MediaPipe pose model (default full: about 6x real time; heavy: about 3x, a bit better)')
+    pose.add_argument('--pose-model', choices=('full', 'heavy'), default=None,
+                      help='MediaPipe pose model after a take, overriding the Pose settings panel (full: about '
+                           '6x real time per camera; heavy: about 3x, finds arms and legs more reliably)')
     pose.add_argument('--pose-overlay', action='store_true', help='also write low-res overlay videos for checking')
     pose.add_argument('--pose-python', type=Path, default=HERE / '.venv-pose' / 'bin' / 'python',
                       help='Python of the pose environment (default: .venv-pose, made by setup.sh)')
+    extension_modules = []
+    for name in ('live', 'playback'):        # optional dashboard features, each in its own module
+        try:
+            mod = __import__(name)
+        except ImportError as e:
+            print(f'{name}.py not loaded: {e}', flush=True)
+            continue
+        mod.add_arguments(p)
+        extension_modules.append(mod)
     args = p.parse_args(argv)
     if args.config is not None:
         settings = read_local_config(args.config)
@@ -2086,6 +2194,14 @@ def main(argv=None):
             args.pose_python, HERE / 'pose_worker.py', model=args.pose_model, overlay=args.pose_overlay)
         poses = processing.PoseManager(cap, transfers, runner, demo=args.demo)
     orch = Orchestrator(cap, cams, transfers=transfers, poses=poses)
+    for mod in extension_modules:
+        try:
+            x = mod.create(args, cap, cams, orch, HERE)
+        except Exception as e:
+            log(f'{mod.__name__}: not started: {_short(e)}')
+            continue
+        if x is not None:
+            orch.extensions.append(x)
     try:
         server = ThreadingHTTPServer(('127.0.0.1', args.http_port), make_handler(cap, orch))
     except OSError as e:
@@ -2103,6 +2219,9 @@ def main(argv=None):
         poses.start()
         if not poses.available:
             log(f'3D pose off: {poses.error}')
+    for x in orch.extensions:
+        x.start()
+    orch.apply_live_settings()
 
     def on_term(signum, frame):
         raise KeyboardInterrupt   # Stop MDE Capture sends SIGTERM: close the take and the phones cleanly

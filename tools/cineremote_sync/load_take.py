@@ -16,7 +16,9 @@
                          #   t_ns, t_s, frame, pts_s, detected (n,), xy (n,33,2) px upright, visibility, presence
                          #   (n,33), names (33 landmark names)
     take.pose3d          # from pose3d.csv, else None: t_ns, t_s, frame_camA, frame_camB, xyz (n,33,3) metres in
-                         #   the tag world frame (NaN where dropped), err_px (n,33), names
+                         #   the tag world frame (NaN where dropped), err_px (n,33) (NaN: no two-view error),
+                         #   src (n,33) int: 2 two views, 1 one view, 0 interpolated, -1 none; conf (n,33) 0-1;
+                         #   src and conf are None for files from before worker 1.1; names
     take.camera_geometry # cameras.json (intrinsics, camera poses, tags, world frame), else None
 
 All times share one clock: host receipt time, ns since take start. take.unix_ns(t_ns)
@@ -219,17 +221,26 @@ def read_pose2d(path):
 
 
 def read_pose3d(path):
-    """pose3d.csv (pose_worker.py) -> dict of numpy arrays; NaN where a point was dropped."""
+    """pose3d.csv (pose_worker.py) -> dict of numpy arrays; NaN where a point was dropped. Columns are found by
+    name; src / conf (worker 1.1+) are None for older files."""
     import numpy as np
     cols, names, n = _landmark_table(path, ('x', 'y', 'z', 'err_px'))
     t = _ints(cols['t_ns'])
     xyz = np.stack([np.stack([_floats(cols[f'{nm}_{k}']) for k in 'xyz'], axis=-1) for nm in names], axis=1)
+    xyz = xyz.reshape(n, len(names), 3)
+    src = conf = None
+    if names and all(f'{nm}_src' in cols and f'{nm}_conf' in cols for nm in names):
+        have = np.isfinite(xyz[..., 0])
+        s = np.stack([_floats(cols[f'{nm}_src']) for nm in names], axis=1).reshape(n, len(names))
+        src = np.where(have & np.isfinite(s), np.nan_to_num(s, nan=-1), -1).astype(np.int8)
+        conf = np.where(have, np.stack([_floats(cols[f'{nm}_conf']) for nm in names], axis=1).reshape(n, len(names)),
+                        np.nan)
     return {'t_ns': t, 't_s': t / 1e9,
             'frame_camA': np.array([int(v) if v else -1 for v in cols['frame_camA']]),
             'frame_camB': np.array([int(v) if v else -1 for v in cols['frame_camB']]),
-            'xyz': xyz.reshape(n, len(names), 3),
+            'xyz': xyz,
             'err_px': np.stack([_floats(cols[f'{nm}_err_px']) for nm in names], axis=1).reshape(n, len(names)),
-            'names': names}
+            'src': src, 'conf': conf, 'names': names}
 
 
 def load_take(folder, mmap=False):
@@ -389,6 +400,8 @@ def export_npz(take, path):
                        f'pose2d_{slot}_visibility': p2['visibility'], f'pose2d_{slot}_presence': p2['presence']})
     if take.pose3d is not None:
         arrays.update(pose3d_t_ns=take.pose3d['t_ns'], pose3d_xyz=take.pose3d['xyz'], pose3d_err_px=take.pose3d['err_px'])
+        if take.pose3d.get('src') is not None:
+            arrays.update(pose3d_src=take.pose3d['src'], pose3d_conf=take.pose3d['conf'])
     if take.pose2d or take.pose3d is not None:
         names = (take.pose3d or next(iter(take.pose2d.values())))['names']
         arrays['pose_landmark_names'] = np.array(names, dtype=str)
@@ -430,8 +443,13 @@ def summary(take):
         lines.append(f'  pose 2D {slot}: {len(p2["t_ns"])} frames, person in {100 * p2["detected"].mean():.0f}%')
     if take.pose3d is not None:
         ok = np.isfinite(take.pose3d['xyz'][..., 0])
-        lines.append(f'  pose 3D: {len(take.pose3d["t_ns"])} frames, {int(ok.any(axis=1).sum())} with points, '
-                     f'{100 * ok.mean():.0f}% of landmarks')
+        text = (f'  pose 3D: {len(take.pose3d["t_ns"])} frames, {int(ok.any(axis=1).sum())} with points, '
+                f'{100 * ok.mean():.0f}% of landmarks')
+        src = take.pose3d.get('src')
+        if src is not None and ok.any():
+            text += ' (' + ', '.join(f'{100 * (src == v).sum() / ok.sum():.0f}% {k}' for v, k in
+                                     ((2, 'two views'), (1, 'one view'), (0, 'interpolated'))) + ')'
+        lines.append(text)
     for w in take.warnings:
         lines.append(f'  WARNING: {w}')
     return '\n'.join(lines)

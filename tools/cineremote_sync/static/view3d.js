@@ -1,0 +1,406 @@
+// MDE3D: a small, self-contained 3D view for the dashboard (live 3D) and take playback.
+// Canvas 2D, no libraries (the tool may run offline). Draws the tag world frame: a ground grid, the AprilTags,
+// the mat (if registered), the two cameras as frustums, and the skeleton (33 MediaPipe landmarks) coloured
+// by confidence; joints placed from one camera are dashed and dimmer, filled ones dotted and fainter (a key
+// appears while any are shown). Drag = orbit, wheel / pinch = zoom, shift-drag or right-drag = pan, double-click = reset.
+//
+//   const view = MDE3D.create(container);
+//   view.setScene({cameras: [{name, position, R /* world->camera */, K: {fx, fy, cx, cy}, size: [w, h], color}],
+//                  tags: [{id, R /* tag->world */, centre, size_m}],
+//                  mat: {corners: [r1c1, r1cN, rRcN, rRc1], rows, cols} | null});
+//   view.setSkeleton(points /* 33 x ([x,y,z] | null) */, conf /* 33 x 0..1 | null */,
+//                    src /* 33 x (2 two cameras | 1 one camera | 0 interpolated) | null */);
+//   Joints placed from one camera are drawn dimmer with dashed bones, interpolated ones fainter and dotted.
+//   view.setMat(values /* rows*cols, row-major */, fullScale);
+//   view.setLabel(text); view.resize(); view.destroy();
+'use strict';
+(function () {
+  // MediaPipe pose landmark connections.
+  const BONES = [[0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10], [11, 12], [11, 13],
+    [13, 15], [15, 17], [15, 19], [15, 21], [17, 19], [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
+    [11, 23], [12, 24], [23, 24], [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30], [29, 31], [30, 32],
+    [27, 31], [28, 32]];
+  // The mat colour scale of the dashboard and the original viewer (dark -> violet -> red -> orange -> pale yellow).
+  const RAMP = [[0.00, 27, 31, 40], [0.08, 40, 16, 72], [0.25, 87, 16, 110], [0.42, 140, 35, 105],
+    [0.58, 199, 63, 75], [0.72, 239, 108, 35], [0.86, 252, 165, 10], [1.00, 252, 246, 176]];
+  function ramp(t) {
+    t = Math.max(0, Math.min(1, t || 0));
+    for (let i = 1; i < RAMP.length; i++) {
+      const [t1, r1, g1, b1] = RAMP[i];
+      if (t <= t1) {
+        const [t0, r0, g0, b0] = RAMP[i - 1];
+        const k = (t - t0) / (t1 - t0);
+        return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k].map(Math.round);
+      }
+    }
+    return RAMP[RAMP.length - 1].slice(1);
+  }
+
+  // ---- small vector helpers ----
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = (a) => Math.hypot(a[0], a[1], a[2]);
+  const unit = (a) => { const n = norm(a) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+  const matT = (R) => [[R[0][0], R[1][0], R[2][0]], [R[0][1], R[1][1], R[2][1]], [R[0][2], R[1][2], R[2][2]]];
+  const mv = (R, v) => [dot(R[0], v), dot(R[1], v), dot(R[2], v)];
+  const finite = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+  const COLORS = { camA: '#fca50a', camB: '#4cc9f0' };
+
+  function create(container, opts = {}) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'mde3d';
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', opts.ariaLabel || '3D view of the skeleton, cameras and tags');
+    if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+    container.append(canvas);
+    const ctx = canvas.getContext('2d');
+    const st = {
+      scene: { cameras: [], tags: [], mat: null }, skel: null, conf: null, src: null, mat: null, fullScale: 1, label: '',
+      up: [0, 0, 1], target: [0, 0, 0], yaw: -0.8, pitch: 0.45, dist: 6, home: null, dirty: true, raf: 0,
+      w: 0, h: 0, dpr: 1, empty: opts.emptyText || '',
+    };
+
+    // "Up" in the world: tags lie in all orientations, but phones film upright, so their image "down" axes
+    // (camera +y in world coordinates) point at the floor. Without cameras, the world tag's z.
+    // A tag lying flat (its normal within 25 degrees of that estimate) then gives the exact floor normal.
+    function estimateUp(cams, tags) {
+      let g = [0, 0, 0];
+      for (const c of cams) if (c.R) g = add(g, matT(c.R)[1]);
+      const est = norm(g) > 0.3 ? unit(mul(g, -1)) : [0, 0, 1];
+      let flat = [0, 0, 0];
+      for (const t of tags || []) {
+        if (!t.R) continue;
+        const n = [t.R[0][2], t.R[1][2], t.R[2][2]];          // the tag's z axis in the world
+        const c = dot(n, est);
+        if (Math.abs(c) > Math.cos(25 * Math.PI / 180)) flat = add(flat, mul(n, Math.sign(c)));
+      }
+      return norm(flat) > 0.5 ? unit(flat) : est;
+    }
+    function sceneBounds() {
+      const pts = [];
+      for (const c of st.scene.cameras) if (finite(c.position)) pts.push(c.position);
+      for (const t of st.scene.tags) if (finite(t.centre)) pts.push(t.centre);
+      if (st.scene.mat) pts.push(...st.scene.mat.corners);
+      if (st.skel) for (const p of st.skel) if (finite(p)) pts.push(p);
+      if (!pts.length) pts.push([0, 0, 0]);
+      const c = mul(pts.reduce(add, [0, 0, 0]), 1 / pts.length);
+      const r = Math.max(1, ...pts.map((p) => norm(sub(p, c))));
+      return { c, r };
+    }
+    function fit() {
+      // Aim at the middle of the tags / mat (where the person is), from between the cameras, looking down a bit.
+      const focus = [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
+      const b = sceneBounds();
+      st.target = focus.length ? mul(focus.reduce(add, [0, 0, 0]), 1 / focus.length) : b.c;
+      st.target = add(st.target, mul(st.up, 0.5));
+      const cams = st.scene.cameras.filter((c) => finite(c.position));
+      if (cams.length) {
+        const mid = mul(cams.reduce((a, c) => add(a, c.position), [0, 0, 0]), 1 / cams.length);
+        const d = sub(mid, st.target);
+        const [e1, e2] = basis();
+        st.yaw = Math.atan2(dot(d, e2), dot(d, e1));
+      }
+      st.pitch = 0.5;
+      // Back off until everything (cameras, tags, mat, skeleton) is inside the view, with a margin.
+      const pts = [...st.scene.cameras.map((c) => c.position), ...st.scene.tags.map((t) => t.centre),
+        ...(st.scene.mat ? st.scene.mat.corners : []), ...(st.skel || [])].filter(finite);
+      st.dist = Math.max(1.5, b.r * 0.8);
+      if (st.w > 1 && st.h > 1 && pts.length) {
+        for (let k = 0; k < 40; k++) {
+          setupProjection();
+          const inside = pts.every((q) => {
+            const s2 = project(q);
+            return s2 && s2[0] > st.w * 0.08 && s2[0] < st.w * 0.92 && s2[1] > st.h * 0.1 && s2[1] < st.h * 0.92;
+          });
+          if (inside) break;
+          st.dist *= 1.12;
+        }
+      } else {
+        st.dist = Math.max(2.5, b.r * 2.2);
+      }
+      st.home = { target: st.target.slice(), yaw: st.yaw, pitch: st.pitch, dist: st.dist };
+    }
+    function basis() {                       // two horizontal axes perpendicular to "up"
+      const a = Math.abs(st.up[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      const e1 = unit(cross(a, st.up));
+      return [e1, cross(st.up, e1)];
+    }
+    function eye() {
+      const [e1, e2] = basis();
+      const h = Math.cos(st.pitch), v = Math.sin(st.pitch);
+      const dir = add(add(mul(e1, Math.cos(st.yaw) * h), mul(e2, Math.sin(st.yaw) * h)), mul(st.up, v));
+      return add(st.target, mul(dir, st.dist));
+    }
+    let P = null;                            // projection of the current frame
+    function setupProjection() {
+      const E = eye();
+      const f = unit(sub(st.target, E));
+      const r = unit(cross(f, st.up));
+      const u = cross(r, f);
+      const focal = 0.5 * st.h / Math.tan((opts.fovDeg || 45) * Math.PI / 360);
+      P = { E, f, r, u, focal, cx: st.w / 2, cy: st.h / 2 };
+    }
+    function project(p) {                    // -> [x, y, depth] or null behind the eye
+      const d = sub(p, P.E);
+      const z = dot(d, P.f);
+      if (z < 0.05) return null;
+      return [P.cx + P.focal * dot(d, P.r) / z, P.cy - P.focal * dot(d, P.u) / z, z];
+    }
+    function line(a, b, color, width = 1, alpha = 1, dash = null) {
+      const pa = project(a), pb = project(b);
+      if (!pa || !pb) return;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+      if (dash) ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    function poly(pts, fill, stroke, alpha = 1) {
+      const pp = pts.map(project);
+      if (pp.some((p) => !p)) return;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      pp.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+    function text(p, s, color, dx = 4, dy = -4) {
+      const q = project(p);
+      if (!q) return;
+      ctx.fillStyle = color; ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(s, q[0] + dx, q[1] + dy);
+    }
+
+    function drawGrid() {
+      // A 0.5 m grid on the floor plane: through the lowest tag or mat corner, perpendicular to "up".
+      const pts = [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
+      const h = pts.length ? Math.min(...pts.map((p) => dot(p, st.up))) : 0;
+      const [e1, e2] = basis();
+      const c0 = add(sub(st.target, mul(st.up, dot(st.target, st.up))), mul(st.up, h));
+      const n = 8, s = 0.5;
+      for (let i = -n; i <= n; i++) {
+        const major = i % 2 === 0;
+        line(add(c0, add(mul(e1, i * s), mul(e2, -n * s))), add(c0, add(mul(e1, i * s), mul(e2, n * s))), '#262b36', 1, major ? 0.9 : 0.5);
+        line(add(c0, add(mul(e2, i * s), mul(e1, -n * s))), add(c0, add(mul(e2, i * s), mul(e1, n * s))), '#262b36', 1, major ? 0.9 : 0.5);
+      }
+    }
+    function drawAxes() {
+      const o = [0, 0, 0];
+      line(o, [0.3, 0, 0], '#f25f5c', 2); line(o, [0, 0.3, 0], '#3ccf91', 2); line(o, [0, 0, 0.3], '#4cc9f0', 2);
+    }
+    function tagCorners(t) {
+      const s = (t.size_m || 0.1) / 2;
+      return [[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]].map((c) => add(mv(t.R, c), t.centre));
+    }
+    function drawTags() {
+      for (const t of st.scene.tags) {
+        if (!t.R || !finite(t.centre)) continue;
+        const c = tagCorners(t);
+        poly(c, '#e6e8ee', '#8b93a7', 0.85);
+        const s = (t.size_m || 0.1) * 0.3;     // an inner black square, like a printed tag
+        poly([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]].map((q) => add(mv(t.R, q), t.centre)), '#151820', null, 0.9);
+        text(c[1], `tag ${t.id}`, '#c7ccd8');
+      }
+    }
+    function matPoint(c, u, v) {
+      const [a, b, d, e] = c;   // r1c1, r1cN, rRcN, rRc1; u along columns, v along rows
+      return [0, 1, 2].map((k) => (1 - u) * (1 - v) * a[k] + u * (1 - v) * b[k] + u * v * d[k] + (1 - u) * v * e[k]);
+    }
+    function drawMat() {
+      const m = st.scene.mat;
+      if (!m || !m.corners || m.corners.length !== 4) return;
+      poly(m.corners, '#1b1f28', '#4b5468', 0.9);
+      const vals = st.mat, R = m.rows || 18, C = m.cols || 64;
+      if (vals && vals.length === R * C) {
+        const fs = st.fullScale || 1;
+        for (let r = 0; r < R; r++) {
+          for (let c = 0; c < C; c++) {
+            const t = vals[r * C + c] / fs;
+            if (!(t > 0.02)) continue;
+            const [cr, cg, cb] = ramp(t);
+            poly([matPoint(m.corners, c / C, r / R), matPoint(m.corners, (c + 1) / C, r / R),
+              matPoint(m.corners, (c + 1) / C, (r + 1) / R), matPoint(m.corners, c / C, (r + 1) / R)],
+            `rgb(${cr},${cg},${cb})`, null, 0.95);
+          }
+        }
+      }
+      text(m.corners[0], 'mat r1c1', '#8b93a7');
+    }
+    function drawCameras() {
+      for (const cam of st.scene.cameras) {
+        if (!cam.R || !finite(cam.position)) continue;
+        const color = cam.color || COLORS[cam.name] || '#e6e8ee';
+        const Rt = matT(cam.R), C = cam.position, K = cam.K || {};
+        const [w, h] = cam.size || [1, 1];
+        const d = 0.35;
+        const corners = [[0, 0], [w, 0], [w, h], [0, h]].map(([u, v]) => {
+          const x = K.fx ? ((u - K.cx) / K.fx) * d : (u / w - 0.5) * d;
+          const y = K.fy ? ((v - K.cy) / K.fy) * d : (v / h - 0.5) * d;
+          return add(mv(Rt, [x, y, d]), C);
+        });
+        for (const c of corners) line(C, c, color, 1.2, 0.9);
+        poly(corners, null, color, 0.9);
+        line(corners[0], corners[1], color, 2.5, 0.9);           // the image's top edge
+        const q = project(C);
+        if (q) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 2 * Math.PI); ctx.fill(); }
+        text(C, cam.name, color, 6, -6);
+      }
+    }
+    function confColor(c) {
+      if (c == null) return '#e6e8ee';
+      return c >= 0.7 ? '#3ccf91' : c >= 0.4 ? '#f2b84b' : '#f25f5c';
+    }
+    // How a joint was placed: 2 = both cameras (solid), 1 = one camera (dimmer, dashed), 0 = interpolated (faint, dotted).
+    const SRC_STYLE = { 2: { alpha: 0.95, dash: null, r: 3 }, 1: { alpha: 0.6, dash: [6, 4], r: 2.5 }, 0: { alpha: 0.35, dash: [2, 4], r: 2 } };
+    function srcOf(i) {
+      const v = st.src ? st.src[i] : 2;
+      return v === 0 || v === 1 ? v : 2;
+    }
+    function drawSkeleton() {
+      const pts = st.skel;
+      if (!pts) return;
+      const conf = st.conf;
+      ctx.lineCap = 'round';
+      for (const [i, j] of BONES) {
+        const a = pts[i], b = pts[j];
+        if (!finite(a) || !finite(b)) continue;
+        const c = conf ? Math.min(conf[i] ?? 1, conf[j] ?? 1) : null;
+        const sty = SRC_STYLE[Math.min(srcOf(i), srcOf(j))];
+        line(a, b, confColor(c), 3, sty.alpha, sty.dash);
+      }
+      const order = pts.map((p, i) => [p, i]).filter(([p]) => finite(p))
+        .map(([p, i]) => [project(p), i]).filter(([q]) => q).sort((x, y) => y[0][2] - x[0][2]);
+      for (const [q, i] of order) {
+        const sty = SRC_STYLE[srcOf(i)];
+        ctx.globalAlpha = sty.alpha;
+        ctx.fillStyle = confColor(conf ? conf[i] : null);
+        ctx.beginPath(); ctx.arc(q[0], q[1], i === 0 ? sty.r + 1 : sty.r, 0, 2 * Math.PI); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    // A key for the line styles, shown only while some joint was placed from one camera or filled.
+    function drawSourceKey() {
+      const pts = st.skel, src = st.src;
+      if (!pts || !src) return;
+      let seen = 0;
+      for (let i = 0; i < pts.length; i++) if (finite(pts[i]) && (src[i] === 0 || src[i] === 1)) { seen = 1; break; }
+      if (!seen) return;
+      const items = [[2, 'both cameras'], [1, 'one camera'], [0, 'filled']];
+      ctx.font = '10px ui-monospace, "SF Mono", Menlo, monospace';
+      let x = 8;
+      const y = st.h - 9;
+      for (const [k, text] of items) {
+        const sty = SRC_STYLE[k];
+        ctx.globalAlpha = sty.alpha; ctx.strokeStyle = '#e6e8ee'; ctx.lineWidth = 2;
+        if (sty.dash) ctx.setLineDash(sty.dash);
+        ctx.beginPath(); ctx.moveTo(x, y - 3); ctx.lineTo(x + 18, y - 3); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+        ctx.fillStyle = '#8b93a7'; ctx.fillText(text, x + 22, y);
+        x += 22 + ctx.measureText(text).width + 12;
+      }
+    }
+    function draw() {
+      st.raf = 0;
+      if (!st.dirty) return;
+      st.dirty = false;
+      ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+      ctx.fillStyle = opts.background || '#0f1218';
+      ctx.fillRect(0, 0, st.w, st.h);
+      if (!st.w || !st.h) return;
+      setupProjection();
+      drawGrid();
+      drawMat();
+      drawTags();
+      drawAxes();
+      drawCameras();
+      drawSkeleton();
+      drawSourceKey();
+      ctx.fillStyle = '#8b93a7'; ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
+      if (st.label) ctx.fillText(st.label, 8, 15);
+      if (!st.scene.cameras.length && !st.scene.tags.length && !st.skel && st.empty) {
+        ctx.textAlign = 'center'; ctx.fillText(st.empty, st.w / 2, st.h / 2); ctx.textAlign = 'left';
+      }
+    }
+    function redraw() {
+      st.dirty = true;
+      if (!st.raf) st.raf = requestAnimationFrame(draw);
+    }
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      const first = st.w <= 1 || st.h <= 1;
+      st.dpr = window.devicePixelRatio || 1;
+      st.w = Math.max(1, r.width); st.h = Math.max(1, r.height);
+      canvas.width = Math.round(st.w * st.dpr); canvas.height = Math.round(st.h * st.dpr);
+      if (first && st.home && st.w > 1) fit();      // the first fit had no size to work with
+      redraw();
+    }
+
+    // ---- interaction ----
+    let drag = null;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2 };
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) {
+        setupProjection();
+        const k = st.dist / P.focal;
+        st.target = add(st.target, add(mul(P.r, -dx * k), mul(P.u, dy * k)));
+      } else {
+        st.yaw -= dx * 0.008;
+        st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch + dy * 0.008));
+      }
+      redraw();
+    });
+    const end = () => { drag = null; canvas.style.cursor = 'grab'; };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      st.dist = Math.max(0.5, Math.min(60, st.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
+      redraw();
+    }, { passive: false });
+    canvas.addEventListener('dblclick', () => { if (st.home) Object.assign(st, structuredClone(st.home)); else fit(); redraw(); });
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+    if (ro) ro.observe(container); else window.addEventListener('resize', resize);
+    resize();
+
+    const view = {
+      canvas,
+      setScene(scene) {
+        const had = st.scene.cameras.length || st.scene.tags.length;
+        st.scene = { cameras: (scene && scene.cameras) || [], tags: (scene && scene.tags) || [], mat: (scene && scene.mat) || null };
+        st.up = scene && Array.isArray(scene.up) ? unit(scene.up) : estimateUp(st.scene.cameras, st.scene.tags);
+        if (!had || (scene && scene.refit)) fit();
+        redraw();
+      },
+      setSkeleton(points, conf, src) {
+        st.skel = Array.isArray(points) ? points : null;
+        st.conf = Array.isArray(conf) ? conf : null;
+        st.src = Array.isArray(src) || ArrayBuffer.isView(src) ? src : null;
+        if (!st.home && st.skel) fit();
+        redraw();
+      },
+      setMat(values, fullScale) { st.mat = values || null; st.fullScale = fullScale || 1; if (st.scene.mat) redraw(); },
+      setLabel(t) { st.label = t || ''; redraw(); },
+      resetView() { fit(); redraw(); },
+      resize,
+      destroy() { if (ro) ro.disconnect(); else window.removeEventListener('resize', resize); if (st.raf) cancelAnimationFrame(st.raf); canvas.remove(); },
+    };
+    return view;
+  }
+
+  window.MDE3D = { create, BONES, ramp };
+})();

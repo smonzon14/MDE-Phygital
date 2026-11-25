@@ -76,6 +76,35 @@ class TestCalibration(unittest.TestCase):
         self.assertTrue(any('moved' in n for n in notes))
 
 
+class TestContrastBoost(unittest.TestCase):
+    def test_clahe_lifts_a_dim_flat_frame_and_keeps_colour(self):
+        rng = np.random.default_rng(1)
+        h, w = 240, 320
+        base = np.linspace(40, 70, w)[None, :] + rng.normal(0, 3, (h, w))       # dim, low contrast
+        bgr = np.clip(np.stack([base * 0.8, base, base * 1.2], axis=-1), 0, 255).astype(np.uint8)
+        bgr[100:140, 120:200] += 12                                             # a faint shape
+        orig = bgr.copy()
+
+        def lum(img):
+            return cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[..., 0].astype(float)
+
+        def shape_contrast(L):                    # the shape against the bands just above and below it
+            return L[100:140, 120:200].mean() - np.r_[L[80:100, 120:200].ravel(), L[140:160, 120:200].ravel()].mean()
+
+        L0 = lum(bgr)
+        ab0 = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 1:].astype(int)
+        got = {}
+        for k in (2.0, 3.0):
+            out = pk.clahe(bgr, k)
+            self.assertEqual((out.shape, out.dtype), (bgr.shape, bgr.dtype))
+            got[k] = shape_contrast(lum(out))
+            ab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB)[..., 1:].astype(int)
+            self.assertLess(np.abs(ab - ab0).mean(), 3.0)                       # colours kept
+        self.assertGreater(got[2.0], 2 * shape_contrast(L0))
+        self.assertGreater(got[3.0], got[2.0])                                  # stronger = more
+        self.assertTrue(np.array_equal(bgr, orig))                              # the input is not touched
+
+
 class TestWorkerEndToEnd(unittest.TestCase):
     """pose_worker.py on a tiny synthetic take: tags, no person. Checks the protocol and the files."""
 
@@ -105,8 +134,11 @@ class TestWorkerEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             take = self.make_take(td)
             before = hashlib.sha256((take / 'take.json').read_bytes()).hexdigest()
+            over = Path(td) / 'settings.json'
+            over.write_text(json.dumps({'offline_model': 'full', 'contrast_boost': True, 'contrast_strength': 3.0,
+                                        'max_gap_s': 0.5, 'smoothing': 'high'}))
             r = subprocess.run([sys.executable, '-B', str(HERE / 'pose_worker.py'), '--take', str(take), '--overlay',
-                                '--calibration', str(Path(td) / 'nocal')],
+                                '--calibration', str(Path(td) / 'nocal'), '--settings', str(over)],
                                capture_output=True, text=True, timeout=300, cwd=str(HERE))
             lines = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
@@ -136,6 +168,17 @@ class TestWorkerEndToEnd(unittest.TestCase):
             self.assertEqual(cj['world']['tag_id'], 0)
             self.assertEqual(hashlib.sha256((take / 'take.json').read_bytes()).hexdigest(), before)
             self.assertIn(res['pose']['status'], ('done', 'partial'))
+            used = res['pose']['settings']
+            self.assertEqual((used['offline_model'], used['contrast_boost'], used['contrast_strength'],
+                              used['max_gap_s'], used['smoothing']), ('full', True, 3.0, 0.5, 'high'))
+            self.assertEqual(res['pose']['model'], 'pose_landmarker_full')
+            p2stats = next(x for x in done if x['stage'] == 'pose2d_camA')['stats']
+            self.assertEqual((p2stats['model'], p2stats['contrast_boost']), ('full', 3.0))
+            head3 = (take / 'pose3d.csv').read_text().splitlines()[0].split(',')
+            self.assertEqual(head3, pk.POSE3D_HEAD)
+            tri = next(x for x in done if x['stage'] == 'triangulation')['stats']
+            for k in ('coverage_3d_pct', 'bone_jitter', 'person_frames', 'completion'):
+                self.assertIn(k, tri)
 
     def test_one_clip_skips_3d(self):
         with tempfile.TemporaryDirectory() as td:
@@ -143,7 +186,8 @@ class TestWorkerEndToEnd(unittest.TestCase):
             m = json.loads((take / 'take.json').read_text())
             m['cameras']['camB']['enabled'] = False
             (take / 'take.json').write_text(json.dumps(m))
-            r = subprocess.run([sys.executable, '-B', str(HERE / 'pose_worker.py'), '--take', str(take)],
+            r = subprocess.run([sys.executable, '-B', str(HERE / 'pose_worker.py'), '--take', str(take),
+                                '--model', 'full', '--calibration', str(Path(td) / 'nocal')],
                                capture_output=True, text=True, timeout=300, cwd=str(HERE))
             lines = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
             done = {x['stage']: x for x in lines if x['event'] == 'stage_done'}
@@ -152,6 +196,7 @@ class TestWorkerEndToEnd(unittest.TestCase):
             self.assertTrue(done['triangulation']['skipped'])
             self.assertTrue(lines[-1]['ok'])
             self.assertEqual(lines[-1]['pose']['status'], 'partial')
+            self.assertEqual(lines[-1]['pose']['settings']['offline_model'], 'full')       # --model wins
 
 
 if __name__ == '__main__':

@@ -249,9 +249,17 @@ One row per camA frame. camB's landmarks are interpolated to camA's frame times;
 | `t_ns` | the camA frame's time on the take clock |
 | `frame_camA`, `frame_camB` | camA's frame, and camB's frame nearest to it in time (empty if none within 1.5 frames) |
 | `<name>_x`, `<name>_y`, `<name>_z` | the landmark in metres, in the tag world frame (below); empty when it was dropped |
-| `<name>_err_px` | its reprojection error, the larger of the two cameras', px |
+| `<name>_err_px` | its reprojection error, the larger of the two cameras', px; empty for a point placed from one camera |
+| `<name>_src` | how the point was placed: `2` both cameras, `1` one camera, `0` filled across a short gap; empty when there is no point |
+| `<name>_conf` | a confidence for the point, 0–1 (from the cameras' visibility and, for two cameras, the reprojection error; one-camera and filled points are rated lower) |
 
-A landmark is triangulated from both cameras, weighted by visibility. It is dropped when it's poorly visible or its reprojection error is too large, then smoothed lightly (One-Euro filter).
+Each landmark is placed in four steps, with the take's Pose settings (`pose.settings`):
+1. **Both cameras:** triangulated where both rate it at least `visibility_min` visible, and kept if it lands within `reproj_gate_pct` of where the cameras saw it.
+2. **One camera** (`single_view`): a joint only one camera sees is placed on that camera's line of sight at the person's bone length from its already-placed neighbour (bone lengths from this take's two-camera frames, else a typical adult's scaled to the person). Of the two points at that distance, it takes the one nearest the joint's last position just after the other camera lost it, and later the one MediaPipe's own 3D bone direction points to. When only one camera sees the person at all, both hips go on their lines of sight a hip width apart, placed nearest where the two-camera frames around put them (between two-camera frames up to 2 s apart, or for 0.5 s at the start or end of a run; otherwise nothing is placed), and the rest of the body follows as above. Typical error: about 5 cm (p90 12–16 cm) for a joint, 4–8 cm for the torso of a whole person.
+3. **Gaps** up to `max_gap_s` are interpolated (linear).
+4. **Smoothing** (One-Euro filter, `smoothing`).
+
+`_src` and `_conf` were added in worker 1.1. `load_take.py` gives them as `take.pose3d['src']` and `['conf']` (None for older files).
 
 ### cameras.json
 
@@ -270,17 +278,22 @@ The cameras' positions are worked out jointly from the tags at rest and the pers
 
 ### take.json `pose`
 
-`status` (`done`, `partial`: e.g. 2D only, because the cameras share no tag or one clip is missing; `failed`), `worker_version`, `model`, `mediapipe`, `opencv`, `started_at`, `finished_at`, `seconds`, `files`, `time_alignment`, `warnings`, `reason` (`after_copy`, `catch_up`, `reprocess`), `error`, and:
+`status` (`done`, `partial`: e.g. 2D only, because the cameras share no tag or one clip is missing; `failed`), `worker_version`, `model`, `settings` (the Pose settings it ran with), `mediapipe`, `opencv`, `started_at`, `finished_at`, `seconds`, `files`, `time_alignment`, `warnings`, `reason` (`after_copy`, `catch_up`, `reprocess`), `error`, and:
 - `stage_results`: per stage (`pose2d_camA`, `pose2d_camB`, `calibration`, `triangulation`), `status` (`done`, `skipped`, `failed`) and `detail`.
 - `stages`, the numbers to check a take by:
   - `pose2d_<slot>`: `frames`, `detected_pct`, `fps`, `seconds`, `rotation_deg`, `size`, `tags_seen`;
   - `calibration`: `shared_tags`, `world_tag`, `tag_size_m`, `intrinsics`, `focal_px`, `reproj_err_px` (`tags`, `body_median`), `tag_sides_m`, `baseline_m`, `angle_deg`, `camera_moved`;
-  - `triangulation`: `frames`, `frames_with_points`, `points_ok_pct`, `median_reproj_px`, `bone_lengths_m` (median per bone), `bones_outside_adult_range`, `body_scale_vs_typical_adult`.
+  - `triangulation`: `frames`, `frames_with_points`, `points_ok_pct` (of the points both cameras saw, how many passed), `points_ok_of_all_pct`, `median_reproj_px`, `reproj_gate_px`, `bone_lengths_m` (median per bone), `bones_outside_adult_range`, `body_scale_vs_typical_adult`, `person_frames` (`both`, `only_camA`, `only_camB`, `neither`), `completion` (`one_view_joints`, `whole_person_frames`, `filled_points`, and the bone lengths that had to use a typical adult's), and:
+    - `coverage_3d_pct`: of the frames where either camera sees a person (`person_frames`), the % with a 3D point, per joint (`joints.<name>`) and per body part (`groups`: `head`, `torso`, `left_arm`, `right_arm`, `left_leg`, `right_leg`), each split into `total`, `two_view`, `one_view` and `filled`. Left and right are the person's own;
+    - `bone_jitter`: per bone, `median_m` and `cv`, the coefficient of variation of its length over the frames (lower is steadier).
+- `previous` (after a Reprocess): the run before it, `finished_at`, `model`, `settings`, `coverage` (per body part, `total` and `two_view`) and `bone_cv` (median over bones), so the dashboard can show what changed.
 - A `body_scale_vs_typical_adult` well away from 1 means the tag size is wrong: see below.
 
 ### Settings it reads (gitignored, in `tools/cineremote_sync/calibration/`)
 
 - `tags.json`: `{"family": "tag25h9", "size_m": 0.1408}`, the black square's measured side. Every 3D distance scales with it. Online generators usually quote the outer size including the white border; for tag25h9 the black square is 7/9 of that (a "181 mm" tag has a 140.8 mm black square). At **Record all** the recorder copies these settings into the take's `take.json` as `"tags": {"family", "size_m", "source"}`, and the pipeline uses the take's own value first (then `tags.json`, then 0.100 m). So reprocessing an old take keeps the tag size it was filmed with after `tags.json` changes for new tags.
+- `pose_settings.json`: the dashboard's **Pose settings**, written by the panel: `{"version": 1, "settings": {...}}`. The keys, their defaults and ranges are in `tools/cineremote_sync/pose_settings.py`: `offline_model`, `detection_conf`, `presence_conf`, `tracking_conf`, `visibility_min`, `reproj_gate_pct`, `single_view`, `max_gap_s`, `smoothing` (with `smooth_min_cutoff`, `smooth_beta`), `contrast_boost`, `contrast_strength`, `live_fps`, `live_model`. Missing or out-of-range values fall back to the defaults. A take records the values it was processed with in `pose.settings`.
+- `mat.json` (optional): where the mat lies, for drawing it in 3D. Fields: `tag_id`, `rows`, `cols`, and `corners_m`, the four corners of the sensing area (`r1c1`, `r1c<cols>`, `r<rows>c<cols>`, `r<rows>c1`) in metres in that tag's frame. `tools/cineremote_sync/matreg.py` places it in a take's world frame through the take's `cameras.json` `tags_world`.
 - `<phone name>.json`: a lens calibration from `calibrate_camera.py clip <board clip> --name "<phone name as on the dashboard>"`. The name has characters other than letters, digits, `.`, `_` and `-` replaced by `_`. Fields: `format`, `version`, `device_name`, `width`, `height`, `fx`, `fy`, `cx`, `cy`, `dist` (5), `rms_px`, `frames_used`, `board`, `source_clip`, `created_at`. It's used only for clips of the same width and height.
 
 ## Derived files
