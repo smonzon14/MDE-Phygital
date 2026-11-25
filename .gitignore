@@ -22,6 +22,10 @@ compile_commands.json
 
 # MDE capture local runtime / private experiment data
 tools/cineremote_sync/.venv/
+tools/cineremote_sync/.venv-ios/
+tools/cineremote_sync/.venv-pose/
+tools/cineremote_sync/models/
+tools/cineremote_sync/calibration/
 tools/cineremote_sync/venv/
 tools/cineremote_sync/cineremote_onebutton_source/
 tools/cineremote_sync/sessions/

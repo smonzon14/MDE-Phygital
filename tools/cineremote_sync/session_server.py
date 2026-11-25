@@ -823,6 +823,7 @@ class Capture:
                 'take_id': take_id,
                 'record_source': source, 'stop_source': None,
                 'started_at': iso_local(anchor_unix), 'stopped_at': None, 'duration_s': None,
+                'tags': current_tag_settings(),
                 'clock': {
                     'column': 't_ns', 'type': 'int64', 'units': 'ns',
                     'definition': 'host receipt time: time.monotonic_ns() on the recording computer '
@@ -1224,8 +1225,11 @@ class Orchestrator:
     Stop all: stop the phones, then the take about stop_delay_s later.
     """
 
-    def __init__(self, capture, cameras=None, stop_delay_s=1.0, cameras_off_reason=None, opener=None):
+    def __init__(self, capture, cameras=None, stop_delay_s=1.0, cameras_off_reason=None, opener=None,
+                 transfers=None, poses=None):
         self.capture, self.cameras = capture, cameras
+        self.transfers = transfers                 # transfers.TransferManager: clips over Wi-Fi after Stop all
+        self.poses = poses                         # processing.PoseManager: 2D pose, calibration, 3D
         self.opener = opener or open_in_finder
         self.stop_delay_s = stop_delay_s
         self.cameras_off_reason = cameras_off_reason or 'Camera control is off (--no-cameras)'
@@ -1315,6 +1319,16 @@ class Orchestrator:
         else:
             import cameras as cameras_mod
             out += cameras_mod.camera_warnings(snap, st['active'], tuple(self._take_slots))
+        if self.transfers is not None:
+            for j in self.transfers.failures():
+                out.append({'level': 'warn', 'code': 'transfer_failed', 'slot': j['slot'],
+                            'text': f"{j['slot']} clip of {j['take_id']} not copied: {j['detail'] or j['error']}"})
+            for cam in snap.get('list') or []:
+                w = cam.get('wifi') or {}
+                if cam.get('slot') and w.get('state') == 'needs_pairing' \
+                        and (snap['slots'].get(cam['slot']) or {}).get('enabled'):
+                    out.append({'level': 'info', 'code': 'wifi_pairing', 'slot': cam['slot'],
+                                'text': f"{cam['slot']} ({cam['name']}): Wi-Fi transfer needs one-time pairing"})
         free, _ = self.disk()
         if free is not None and free < DISK_WARN_BYTES:
             out.append({'level': 'error' if free < DISK_ERROR_BYTES else 'warn', 'code': 'disk_low', 'slot': None,
@@ -1325,6 +1339,10 @@ class Orchestrator:
         """Capture.status plus the dashboard's view of the cameras, warnings and readiness."""
         st = self.capture.status(include_frame)
         snap = self.camera_snapshot()
+        tr = self.transfers
+        if tr is not None:
+            for cam in snap.get('list') or []:
+                cam['wifi'] = tr.wifi_status(cam)
         free, total = self.disk()
         op = self.op
         st.update({
@@ -1337,8 +1355,39 @@ class Orchestrator:
             'ready': self.readiness(st),
             'hr_seq': self.capture.hr_seq,
             'cameras': snap,
+            'transfers': ({k: v for k, v in tr.snapshot().items() if k != 'jobs'} if tr is not None
+                          else {'available': False, 'error': 'off', 'active': 0}),
+            'pipeline': self.pipeline_summary(),
         })
         return st
+
+    def pipeline_summary(self):
+        import processing
+        out = processing.pipeline_summary(self.transfers, self.poses)
+        out['pose_available'] = self.poses is not None and self.poses.available
+        out['pose_error'] = None if self.poses is None else self.poses.error
+        return out
+
+    def pipeline(self):
+        """Per take, every stage (copies, 2D pose, calibration, 3D) for the takes the queues know about."""
+        import processing
+        ids = set(self.pipeline_summary()['takes'])
+        if self.poses is not None:
+            ids |= set(self.poses.jobs)
+        if self.transfers is not None:
+            ids |= {k[0] for k in self.transfers.jobs}
+        takes = []
+        for take_id in ids:
+            folder = self.capture.output / take_id
+            try:
+                m = json.loads((folder / FILES['manifest']).read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            takes.append({'take_id': take_id, 'started_at': m.get('started_at'),
+                          'anchor': m['clock']['anchor_unix_ns'],
+                          'stages': processing.take_stages(m, folder, self.transfers, self.poses, self.cameras)})
+        takes.sort(key=lambda t: t.pop('anchor'), reverse=True)
+        return {'summary': self.pipeline_summary(), 'takes': takes[:30]}
 
     # -- Record all
     def record_all(self, source='dashboard'):
@@ -1385,6 +1434,7 @@ class Orchestrator:
                     initial[slot] = {'enabled': True, 'status': 'starting', 'device': d.get('device'),
                                      'recording_format': d.get('recording_format'),
                                      'frame_rate': d.get('frame_rate'),
+                                     'lens': d.get('lens'), 'zoom': d.get('zoom'),
                                      'battery_pct_at_start': d.get('battery_pct'),
                                      'storage_free_bytes_at_start': d.get('storage_free_bytes'),
                                      'storage_runtime_s_at_start': d.get('storage_runtime_s')}
@@ -1513,6 +1563,14 @@ class Orchestrator:
         self._take_slots = {}
         if ok:
             message = f'Saved {take_id}' + (' (with warnings)' if warnings else '') + f' in {message}'
+            if self.transfers is not None and source != 'server_exit':
+                try:
+                    n = self.transfers.queue_take(take_id)
+                except Exception as e:
+                    n = 0
+                    log(f'transfer: could not queue {take_id}: {_short(e)}')
+                if n:
+                    message += f'; copying {n} clip(s) over Wi-Fi'
         log(message)
         return (200 if ok else 409), {'ok': ok, 'message': message, 'take_id': take_id,
                                       'folder': str(cap.folder) if cap.folder else None,
@@ -1555,6 +1613,10 @@ class Orchestrator:
                 except Exception:
                     log('exit: stopping the phones failed:\n' + traceback.format_exc(limit=3))
             self.capture.close()
+            if self.poses is not None:
+                self.poses.close()               # an unfinished take is processed again next time
+            if self.transfers is not None:
+                self.transfers.close()           # a copy in progress resumes from its .part next time
             if self.cameras is not None:
                 self.cameras.close()
         finally:
@@ -1571,8 +1633,9 @@ def _plain(results):
     return out
 
 
-def list_takes(output, limit=12, capture=None):
+def list_takes(output, limit=12, capture=None, transfers=None, poses=None, cameras=None):
     """The newest take folders (by take.json time), summarised for the dashboard."""
+    import processing
     root = Path(output)
     try:
         folders = [p for p in root.iterdir() if p.is_dir() and (p / FILES['manifest']).is_file()]
@@ -1594,18 +1657,33 @@ def list_takes(output, limit=12, capture=None):
         if active:
             counts.update(live['take_counts'] or {})
         cams = {}
+        live_tr = transfers.take_overlay(take_id) if transfers is not None else {}
         for slot in SLOT_NAMES:
             c = (m.get('cameras') or {}).get(slot) or {}
             f = c.get('file') or f'{take_id}_{slot}.mov'
+            t = c.get('transfer') or {}
+            clips = t.get('clips') or []
+            tr = {'status': t.get('status'), 'error': t.get('error'), 'clips': len(clips),
+                  'bytes': sum(e.get('size_bytes') or 0 for e in clips),
+                  'mb_per_s': next((e.get('mb_per_s') for e in clips if e.get('mb_per_s')), None)} if t else None
+            if slot in live_tr and live_tr[slot]['status'] not in ('done',):
+                v = live_tr[slot]
+                tr = {**(tr or {}), 'status': v['status'], 'detail': v['detail'], 'pct': v['pct'],
+                      'mb_per_s': v['mb_per_s'], 'retry_in_s': v['retry_in_s'], 'error': v['error'],
+                      'clip_index': v['clip_index'], 'clip_count': v['clip_count']}
             cams[slot] = {'enabled': c.get('enabled'), 'device_name': (c.get('device') or {}).get('name'),
-                          'status': c.get('status'), 'file': f, 'file_present': (folder / f).exists()}
+                          'status': c.get('status'), 'file': f, 'file_present': (folder / f).exists(),
+                          'original_name': c.get('original_name'), 'transfer': tr}
         out.append({'take_id': take_id, 'folder': str(folder), 'started_at': m.get('started_at'),
                     'stopped_at': m.get('stopped_at'),
                     'duration_s': live['take_elapsed_s'] if active else m.get('duration_s'),
                     'active': active, 'complete': m.get('stopped_at') is not None,
                     'record_source': m.get('record_source'),
                     'counts': {k: counts.get(k) for k in ('pressure', 'hr', 'env', 'events')},
-                    'warnings': list(m.get('warnings') or []), 'cameras': cams})
+                    'warnings': list(m.get('warnings') or []), 'cameras': cams,
+                    'stages': [] if active else processing.take_stages(m, folder, transfers, poses, cameras),
+                    'pose': {k: (m.get('pose') or {}).get(k) for k in ('status', 'error', 'finished_at')}
+                    if m.get('pose') else None})
     return out
 
 
@@ -1623,7 +1701,8 @@ async function refresh(){try{const j=await (await fetch('/api/latest')).json();s
 
 HERE = Path(__file__).resolve().parent
 LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
-QUIET_PATHS = ('/api/latest', '/api/status', '/api/hr_history', '/api/takes', '/api/cameras', '/preview/')
+QUIET_PATHS = ('/api/latest', '/api/status', '/api/hr_history', '/api/takes', '/api/cameras', '/api/pipeline',
+               '/api/transfers', '/preview/')
 MJPEG_BOUNDARY = b'mdeframe'
 MJPEG_IDLE_S = 15.0       # end a preview stream after this long without a picture; the page reconnects
 
@@ -1695,6 +1774,12 @@ def make_handler(capture, orch=None):
                 return self._reply(200, orch.status(include_frame=True))
             if url.path == '/api/cameras':
                 return self._reply(200, orch.camera_snapshot())
+            if url.path == '/api/pipeline':
+                return self._reply(200, orch.pipeline())
+            if url.path == '/api/transfers':
+                tr = orch.transfers
+                return self._reply(200, tr.snapshot() if tr is not None else {'available': False, 'error': 'off',
+                                                                               'jobs': []})
             if url.path == '/api/hr_history':
                 try:
                     since = int(query.get('since', ['0'])[0])
@@ -1706,7 +1791,8 @@ def make_handler(capture, orch=None):
                     limit = int(query.get('limit', ['12'])[0])
                 except ValueError:
                     limit = 12
-                return self._reply(200, {'takes': list_takes(capture.output, limit, capture)})
+                return self._reply(200, {'takes': list_takes(capture.output, limit, capture, orch.transfers,
+                                                             orch.poses, orch.cameras)})
             m = re.fullmatch(r'/preview/(camA|camB)\.(mjpg|jpg)', url.path)
             if m:
                 return self._preview(m.group(1), m.group(2) == 'mjpg')
@@ -1768,7 +1854,8 @@ def make_handler(capture, orch=None):
                 return self._reply(403, {'ok': False, 'message': 'forbidden'})
             path = urlparse(self.path).path
             known = ('/api/start', '/api/stop', '/api/mark', '/api/record_all', '/api/stop_all',
-                     '/api/sessions/reveal')
+                     '/api/sessions/reveal', '/api/transfers/retry', '/api/transfers/scan',
+                     '/api/transfers/find_pairing', '/api/pose/reprocess')
             reveal = re.fullmatch(r'/api/takes/([^/]+)/reveal', path)
             if path not in known and not reveal and not path.startswith('/api/cameras/'):
                 return self._reply(404, {'ok': False, 'message': 'unknown_route'})
@@ -1793,6 +1880,24 @@ def make_handler(capture, orch=None):
                 return self._reply(code, reply)
             if path.startswith('/api/cameras/'):
                 return self._camera_command(path.rsplit('/', 1)[1], body)
+            if path == '/api/pose/reprocess':
+                if orch.poses is None:
+                    return self._reply(409, {'ok': False, 'message': '3D pose is off'})
+                ok, msg = orch.poses.reprocess(str(body.get('take_id', ''))[:80])
+                return self._reply(200 if ok else 409, {'ok': ok, 'message': msg})
+            if path.startswith('/api/transfers/'):
+                tr = orch.transfers
+                if tr is None:
+                    return self._reply(409, {'ok': False, 'message': 'Wi-Fi transfer is off'})
+                action = path.rsplit('/', 1)[1]
+                if action == 'retry':
+                    ok, msg = tr.retry(str(body.get('take_id', ''))[:80], body.get('slot'))
+                elif action == 'scan':
+                    ok, msg = tr.scan()
+                else:
+                    key = body.get('key')
+                    ok, msg = tr.find_pairing(str(key)[:200] if key else None, log_scan=bool(body.get('log', True)))
+                return self._reply(200 if ok else 409, {'ok': ok, 'message': msg})
             if path == '/api/start':
                 ok, msg = capture.start(source, body.get('take_id'))
             elif path == '/api/stop':
@@ -1843,6 +1948,24 @@ def make_handler(capture, orch=None):
             if not self.path.startswith(QUIET_PATHS):
                 super().log_message(fmt, *args)
     return Handler
+
+
+def current_tag_settings():
+    """The AprilTags in use, stamped into each take at Record all so the 3D pipeline uses the size the take was
+    filmed with even after calibration/tags.json changes. size_m is the black square's edge (an online generator's
+    "N mm" usually includes the white border: for tag25h9 the black square is 7/9 of it)."""
+    out = {'family': 'tag25h9', 'size_m': None, 'source': None}
+    path = Path(__file__).resolve().parent / 'calibration' / 'tags.json'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        v = float(data['size_m'])
+        if 0.01 < v < 1.0:
+            out.update(size_m=v, source='calibration/tags.json')
+            if data.get('family'):
+                out['family'] = str(data['family'])[:40]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return out
 
 
 def read_local_config(path):
@@ -1908,6 +2031,19 @@ def main(argv=None):
     cam.add_argument('--camera-debug', action='store_true',
                      help="log what the phones send that the session doesn't handle (message kinds, extra data "
                           'channels, undecodable messages) to logs/camera_<phone>.log')
+    cam.add_argument('--no-transfer', action='store_true',
+                     help="don't copy clips from the phones over Wi-Fi after Stop all")
+    cam.add_argument('--ios-python', type=Path, default=HERE / '.venv-ios' / 'bin' / 'python',
+                     help='Python of the Wi-Fi transfer environment (default: .venv-ios, made by setup.sh)')
+    cam.add_argument('--transfer-while-recording', action='store_true',
+                     help='keep copying clips while a take records (default: copies pause during a take)')
+    pose = p.add_argument_group('3D pose (after the clips are copied)')
+    pose.add_argument('--no-pose', action='store_true', help="don't run 2D pose / calibration / 3D on the clips")
+    pose.add_argument('--pose-model', choices=('full', 'heavy'), default='full',
+                      help='MediaPipe pose model (default full: about 6x real time; heavy: about 3x, a bit better)')
+    pose.add_argument('--pose-overlay', action='store_true', help='also write low-res overlay videos for checking')
+    pose.add_argument('--pose-python', type=Path, default=HERE / '.venv-pose' / 'bin' / 'python',
+                      help='Python of the pose environment (default: .venv-pose, made by setup.sh)')
     args = p.parse_args(argv)
     if args.config is not None:
         settings = read_local_config(args.config)
@@ -1927,7 +2063,29 @@ def main(argv=None):
             demo=args.demo, cineremote_root=args.cineremote_root, config_path=config,
             preview_fps=args.preview_fps, preview_size=args.preview_size,
             debug_dir=(HERE / 'logs') if args.camera_debug else None)
-    orch = Orchestrator(cap, cams)
+    transfers = None
+    if cams is not None and not args.no_transfer:
+        import transfers as transfers_mod
+        if args.demo:
+            backend = transfers_mod.FakeBackend(rate=3e6)
+            for key, udid in (('demo-a', '00000000-0000000000000DA1'), ('demo-b', '00000000-0000000000000DB2'),
+                              ('demo-c', '00000000-0000000000000DC3')):
+                backend.add_phone(udid, key, clips=cameras_mod.FAKE_PHONE_CLIPS.setdefault(key, {}),
+                                  name=f'Demo phone {key[-1].upper()}')
+            backend.usb = ['00000000-0000000000000DA1']          # as if phone A were plugged in
+            scanner = lambda: ['00000000-0000000000000DB2', '00000000-0000000000000DC3']   # noqa: E731
+        else:
+            backend = transfers_mod.WorkerBackend(args.ios_python, HERE / 'ios_transfer_worker.py')
+            scanner = transfers_mod.scan_system_log
+        transfers = transfers_mod.TransferManager(cap, cams, backend, demo=args.demo, log_scanner=scanner,
+                                                  pause_while_recording=not args.transfer_while_recording)
+    poses = None
+    if transfers is not None and not args.no_pose:
+        import processing
+        runner = processing.simulated_runner() if args.demo else processing.WorkerRunner(
+            args.pose_python, HERE / 'pose_worker.py', model=args.pose_model, overlay=args.pose_overlay)
+        poses = processing.PoseManager(cap, transfers, runner, demo=args.demo)
+    orch = Orchestrator(cap, cams, transfers=transfers, poses=poses)
     try:
         server = ThreadingHTTPServer(('127.0.0.1', args.http_port), make_handler(cap, orch))
     except OSError as e:
@@ -1937,6 +2095,14 @@ def main(argv=None):
     cap.run_hr()
     if cams is not None:
         cams.start()
+    if transfers is not None:
+        transfers.start()
+        if not transfers.available:
+            log(f'Wi-Fi transfer off: {transfers.backend.error}')
+    if poses is not None:
+        poses.start()
+        if not poses.available:
+            log(f'3D pose off: {poses.error}')
 
     def on_term(signum, frame):
         raise KeyboardInterrupt   # Stop MDE Capture sends SIGTERM: close the take and the phones cleanly

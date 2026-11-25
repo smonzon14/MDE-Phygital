@@ -12,6 +12,12 @@
     take.mat_info        # dict of arrays from the board's I lines: t_ns, t_s, fps, scan_ms, ...
     take.manifest        # take.json
     take.warnings        # from the manifest, plus anything odd found while loading
+    take.pose2d          # {'camA': {...}, 'camB': {...}} from pose2d_<cam>.csv (pose_worker.py), else {}:
+                         #   t_ns, t_s, frame, pts_s, detected (n,), xy (n,33,2) px upright, visibility, presence
+                         #   (n,33), names (33 landmark names)
+    take.pose3d          # from pose3d.csv, else None: t_ns, t_s, frame_camA, frame_camB, xyz (n,33,3) metres in
+                         #   the tag world frame (NaN where dropped), err_px (n,33), names
+    take.camera_geometry # cameras.json (intrinsics, camera poses, tags, world frame), else None
 
 All times share one clock: host receipt time, ns since take start. take.unix_ns(t_ns)
 converts to Unix time. pandas users: pd.DataFrame(take.hr), pd.DataFrame(take.events).
@@ -145,6 +151,7 @@ class Take:
         self.rows = self.cols = self.units = None
         self.hr = self.beats = self.env = self.mat_info = None
         self.events, self.status = [], []
+        self.pose2d, self.pose3d, self.camera_geometry = {}, None, None
 
     @property
     def stopped_cleanly(self):
@@ -185,6 +192,44 @@ def _objects(items):
 def _floats(values):
     import numpy as np
     return np.array([float(v) if v not in ('', None) else np.nan for v in values], dtype=np.float64)
+
+
+def _landmark_table(path, keys):
+    """A pose CSV -> (columns dict, landmark names in column order, number of rows); keys: the per-landmark
+    column suffixes, e.g. ('x', 'y', 'vis', 'pres')."""
+    with open(path, newline='', encoding='utf-8') as f:
+        rows = list(csv.reader(f))
+    head, rows = rows[0], rows[1:]
+    names = [h[:-2] for h in head if h.endswith('_x') and all(f'{h[:-2]}_{k}' in head for k in keys)]
+    cols = {h: [r[i] if i < len(r) else '' for r in rows] for i, h in enumerate(head)}
+    return cols, names, len(rows)
+
+
+def read_pose2d(path):
+    """pose2d_<cam>.csv (pose_worker.py) -> dict of numpy arrays; NaN where no person was found."""
+    import numpy as np
+    cols, names, n = _landmark_table(path, ('x', 'y', 'vis', 'pres'))
+    t = _ints(cols['t_ns'])
+    xy = np.stack([np.stack([_floats(cols[f'{nm}_x']), _floats(cols[f'{nm}_y'])], axis=-1) for nm in names], axis=1)
+    return {'t_ns': t, 't_s': t / 1e9, 'frame': _ints(cols['frame']), 'pts_s': _floats(cols['pts_s']),
+            'detected': np.array([v == '1' for v in cols['detected']]), 'xy': xy.reshape(n, len(names), 2),
+            'visibility': np.stack([_floats(cols[f'{nm}_vis']) for nm in names], axis=1).reshape(n, len(names)),
+            'presence': np.stack([_floats(cols[f'{nm}_pres']) for nm in names], axis=1).reshape(n, len(names)),
+            'names': names}
+
+
+def read_pose3d(path):
+    """pose3d.csv (pose_worker.py) -> dict of numpy arrays; NaN where a point was dropped."""
+    import numpy as np
+    cols, names, n = _landmark_table(path, ('x', 'y', 'z', 'err_px'))
+    t = _ints(cols['t_ns'])
+    xyz = np.stack([np.stack([_floats(cols[f'{nm}_{k}']) for k in 'xyz'], axis=-1) for nm in names], axis=1)
+    return {'t_ns': t, 't_s': t / 1e9,
+            'frame_camA': np.array([int(v) if v else -1 for v in cols['frame_camA']]),
+            'frame_camB': np.array([int(v) if v else -1 for v in cols['frame_camB']]),
+            'xyz': xyz.reshape(n, len(names), 3),
+            'err_px': np.stack([_floats(cols[f'{nm}_err_px']) for nm in names], axis=1).reshape(n, len(names)),
+            'names': names}
 
 
 def load_take(folder, mmap=False):
@@ -291,6 +336,25 @@ def load_take(folder, mmap=False):
                 take.mat_info[k] = np.array([np.nan if v is None else v for v in values], dtype=np.float64)
             else:
                 take.mat_info[k] = np.array(['' if v is None else str(v) for v in values], dtype=str)
+
+    # 2D / 3D skeleton and camera geometry (pose_worker.py), when the take has been processed
+    for slot in ('camA', 'camB'):
+        path = folder / f'pose2d_{slot}.csv'
+        if path.exists():
+            try:
+                take.pose2d[slot] = read_pose2d(path)
+            except (OSError, ValueError, KeyError) as e:
+                take.warnings.append(f'{path.name} unreadable: {e}')
+    if (folder / 'pose3d.csv').exists():
+        try:
+            take.pose3d = read_pose3d(folder / 'pose3d.csv')
+        except (OSError, ValueError, KeyError) as e:
+            take.warnings.append(f'pose3d.csv unreadable: {e}')
+    if (folder / 'cameras.json').exists():
+        try:
+            take.camera_geometry = json.loads((folder / 'cameras.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError) as e:
+            take.warnings.append(f'cameras.json unreadable: {e}')
     return take
 
 
@@ -320,6 +384,14 @@ def export_npz(take, path):
                   event_name=np.array([e['event'] for e in take.events], dtype=str),
                   event_source=np.array([e['source'] for e in take.events], dtype=str),
                   event_label=np.array([e['label'] for e in take.events], dtype=str))
+    for slot, p2 in take.pose2d.items():
+        arrays.update({f'pose2d_{slot}_t_ns': p2['t_ns'], f'pose2d_{slot}_xy': p2['xy'],
+                       f'pose2d_{slot}_visibility': p2['visibility'], f'pose2d_{slot}_presence': p2['presence']})
+    if take.pose3d is not None:
+        arrays.update(pose3d_t_ns=take.pose3d['t_ns'], pose3d_xyz=take.pose3d['xyz'], pose3d_err_px=take.pose3d['err_px'])
+    if take.pose2d or take.pose3d is not None:
+        names = (take.pose3d or next(iter(take.pose2d.values())))['names']
+        arrays['pose_landmark_names'] = np.array(names, dtype=str)
     np.savez_compressed(path, **arrays)
 
 
@@ -354,6 +426,12 @@ def summary(take):
     lines.append(f'  mat status lines: {len(take.status)}')
     lines.append('  events: ' + ', '.join(f'{e["event"]}@{e["t_s"]:.2f}s' + (f' "{e["label"]}"' if e['event'] == 'marker' else '')
                                          for e in take.events))
+    for slot, p2 in take.pose2d.items():
+        lines.append(f'  pose 2D {slot}: {len(p2["t_ns"])} frames, person in {100 * p2["detected"].mean():.0f}%')
+    if take.pose3d is not None:
+        ok = np.isfinite(take.pose3d['xyz'][..., 0])
+        lines.append(f'  pose 3D: {len(take.pose3d["t_ns"])} frames, {int(ok.any(axis=1).sum())} with points, '
+                     f'{100 * ok.mean():.0f}% of landmarks')
     for w in take.warnings:
         lines.append(f'  WARNING: {w}')
     return '\n'.join(lines)

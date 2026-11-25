@@ -276,13 +276,16 @@ def default_passwords():
 # ---- cameras.local.json ------------------------------------------------------------------
 
 class SlotConfig:
-    """Slot assignments and manually added phones; saved to `path` (None: memory only). No passwords."""
+    """Slot assignments, manually added phones, and each phone's UDID for Wi-Fi clip transfer (transfers.py);
+    saved to `path` (None: memory only). No passwords, no pairing records."""
 
     def __init__(self, path=None):
         self.path = Path(path) if path else None
         self.slots = {s: {'key': None, 'name': None, 'enabled': True} for s in SLOTS}
         self.manual = []           # [{'host': ..., 'port': ...}]
+        self.phones = []           # [{'key', 'name', 'udid', 'device_name', 'product_type', 'ios', 'learned_at'}]
         self.error = None
+        self._lock = threading.Lock()
         if self.path is not None:
             self._load()
 
@@ -306,21 +309,51 @@ class SlotConfig:
                 continue
             if {'host': host, 'port': port} not in self.manual:
                 self.manual.append({'host': host, 'port': port})
+        for e in data.get('phones') or []:
+            if isinstance(e, dict) and e.get('udid') and (e.get('key') or e.get('name')):
+                self.phones.append({k: e.get(k) for k in ('key', 'name', 'udid', 'device_name', 'product_type',
+                                                          'ios', 'learned_at')})
+
+    def phone_entry(self, key, name):
+        """The stored identity of a dashboard phone entry: by key first, then by name."""
+        with self._lock:
+            for e in self.phones:
+                if key and e.get('key') == key:
+                    return dict(e)
+            for e in self.phones:
+                if name and e.get('name') == name:
+                    return dict(e)
+        return None
+
+    def set_phone(self, key, name, **info):
+        with self._lock:
+            entry = next((e for e in self.phones if key and e.get('key') == key), None) or \
+                next((e for e in self.phones if name and e.get('name') == name), None)
+            if entry is None:
+                entry = {}
+                self.phones.append(entry)
+            # one UDID belongs to one phone entry
+            self.phones[:] = [e for e in self.phones if e is entry or e.get('udid') != info.get('udid')]
+            entry.update(key=key, name=name, learned_at=datetime.now().astimezone().isoformat(timespec='seconds'),
+                         **{k: v for k, v in info.items() if v is not None})
+        self.save()
 
     def save(self):
         if self.path is None:
             return
-        data = {'note': 'Written by session_server.py: which phone is camA / camB, and phones added by IP. '
-                        'Camera passwords are in the macOS Keychain, never here.',
-                'slots': self.slots, 'manual': self.manual}
-        tmp = self.path.with_name(self.path.name + '.tmp')
-        try:
-            tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-            os.replace(tmp, self.path)
-            self.error = None
-        except OSError as e:
-            self.error = f'cannot write {self.path.name}: {e}'
-            log.warning('%s', self.error)
+        with self._lock:
+            data = {'note': 'Written by session_server.py: which phone is camA / camB, phones added by IP, and '
+                            "each phone's UDID for Wi-Fi clip transfer. Camera passwords are in the macOS "
+                            'Keychain and pairing records stay with macOS: neither is ever here.',
+                    'slots': self.slots, 'manual': self.manual, 'phones': self.phones}
+            tmp = self.path.with_name(self.path.name + '.tmp')
+            try:
+                tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+                os.replace(tmp, self.path)
+                self.error = None
+            except OSError as e:
+                self.error = f'cannot write {self.path.name}: {e}'
+                log.warning('%s', self.error)
 
 
 # ---- property helpers (protobuf messages, or the fake's SimpleNamespaces) -----------------
@@ -546,6 +579,12 @@ _FONT = {
 }
 
 
+# Clips the simulated phones "recorded": host -> {name: {'size', 'mtime', 'birth'}}. transfers.FakeBackend reads
+# these in --demo, so Wi-Fi transfer can be shown without phones.
+FAKE_PHONE_CLIPS = {}
+FAKE_CLIP_BYTES_PER_S = 400_000      # small demo clips: about 12 MB for a 30 s take
+
+
 class FakeCameraSession:
     """A simulated phone with CameraSession's surface (connect, start_preview, start/stop_recording,
     set_slate, identify, close, props, on_* callbacks): no network. Frames are a test pattern (needs av
@@ -682,6 +721,10 @@ class FakeCameraSession:
             dur = time.monotonic() - self._rec_t0 if self._rec_t0 else 0.0
             self._rec_t0 = None
             self._store('recording_state', self._rec_state(False, dur))
+            clips = FAKE_PHONE_CLIPS.setdefault(self.host, {})
+            now = time.time()
+            name = f"{self.letter}001_{datetime.fromtimestamp(now - dur).strftime('%m%d%H%M')}_C{len(clips) + 1:03d}.mov"
+            clips[name] = {'size': max(1, int(dur * FAKE_CLIP_BYTES_PER_S)), 'mtime': now, 'birth': now - dur}
         return self.stop_status
 
     async def set_slate(self, **fields):
@@ -951,6 +994,15 @@ class CameraManager:
                 same.sort(key=lambda h: h.session is None)
                 return same[0] if same else None
         return None
+
+    def find(self, key=None, name=None):
+        """The phone entry with this key, else the one with this name (prefer a connected one)."""
+        with self.lock:
+            if key and key in self.handles:
+                return self.handles[key]
+            same = [h for h in self.handles.values() if name and h.name == name]
+        same.sort(key=lambda h: h.session is None)
+        return same[0] if same else None
 
     def _slot_of(self, h):
         for slot in SLOTS:
@@ -1413,6 +1465,10 @@ class CameraManager:
                 d['recorded_duration_s'] = round(_tc_seconds(rs.recorded_duration, fps), 3)
         slate = props.get('slate')
         d['slate_scene'] = getattr(slate, 'scene', None) if slate is not None else None
+        zoom = props.get('cam_zoom')            # the 3D calibration wants to know which lens and zoom filmed
+        d['zoom'] = round(float(zoom.zoom_factor), 3) if zoom is not None and getattr(zoom, 'zoom_factor', 0) else None
+        lens = props.get('active_cam')
+        d['lens'] = (getattr(lens, 'camera_id', None) or None) if lens is not None else None
         return d
 
     def recording_slots(self):

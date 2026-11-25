@@ -80,7 +80,7 @@
   }
   .brand { display: flex; align-items: center; gap: 8px; }
   h1 { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
-  .take { display: flex; align-items: center; gap: 10px; min-width: 250px; }
+  .take { display: flex; align-items: center; gap: 10px; min-width: 205px; }
   .recdot { width: 14px; height: 14px; border-radius: 50%; background: #3a3f4c; flex: none; }
   .recdot.on { background: var(--rec); animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(230, 92, 92, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(230, 92, 92, 0); } }
@@ -89,12 +89,41 @@
   .elapsed { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1.1; letter-spacing: 0.01em; }
   .elapsed.idle { color: var(--off); }
   .stats { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  button.stat { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); padding: 3px 10px;
+  button.stat { display: inline-flex; align-items: center; gap: 5px; font: 12px var(--mono); padding: 3px 8px;
                 border-radius: 999px; background: #1d212b; border: 1px solid var(--line); color: var(--text); }
   button.stat:hover:not(:disabled), button.stat[aria-expanded="true"] { background: #262b38; border-color: #3a4152; }
   button.stat:focus-visible, .pop button:focus-visible { outline: 2px solid var(--beat); outline-offset: 1px; }
   button.stat .lbl { white-space: nowrap; }
   .dot.off { background: var(--off); }
+  .dot.busy { background: var(--beat); box-shadow: 0 0 6px var(--beat); }
+  button.clipsbtn .minibar { width: 34px; height: 5px; border-radius: 3px; background: #2a3040; overflow: hidden; display: inline-block; }
+  button.clipsbtn .minibar i { display: block; height: 100%; width: 0; background: var(--beat); transition: width 300ms linear; }
+  button.clipsbtn .minibar.idle { display: none; }
+  button.clipsbtn .cnt { color: var(--muted); }
+  button.clipsbtn.needs { border-color: #4a3d22; } button.clipsbtn.needs .cnt { color: var(--warn); }
+  button.clipsbtn.bad { border-color: #6b2d2f; } button.clipsbtn.bad .cnt { color: #ff9c99; }
+  /* stage rows: Recent takes and the Clips popover */
+  .stages { white-space: normal; font-family: system-ui, -apple-system, sans-serif; margin-top: 3px; display: grid; grid-template-columns: auto minmax(40px, 1fr) auto auto; gap: 2px 6px; align-items: center; font-size: 11px; }
+  .stages .sl { color: var(--muted); white-space: nowrap; }
+  .stages .sb { height: 6px; border-radius: 3px; background: #232835; overflow: hidden; }
+  .stages .sb i { display: block; height: 100%; background: var(--beat); width: 0; transition: width 400ms linear; }
+  .stages .sb.done i { background: var(--live); width: 100%; }
+  .stages .sb.failed i, .stages .sb.needs_user i { background: var(--bad); width: 100%; opacity: 0.5; }
+  .stages .sb.paused i { background: var(--off); }
+  .stages .sb.queued i, .stages .sb.pending i, .stages .sb.waiting i { width: 0; }
+  .stages .sv { font-family: var(--mono); white-space: nowrap; color: var(--text); }
+  .stages .sv.needs_user, .stages .sv.waiting { color: var(--warn); }
+  .stages .sv.failed { color: #ff9c99; }
+  .stages .sv.done { color: var(--live); }
+  .stages .sv.queued, .stages .sv.pending, .stages .sv.paused, .stages .sv.off, .stages .sv.skipped { color: var(--muted); }
+  .stages .sa button { font-size: 11px; padding: 0 6px; border-radius: 5px; }
+  .stages .why { grid-column: 1 / -1; color: var(--warn); font-size: 11px; margin: -1px 0 2px; }
+  .stages .why.failed { color: #ff9c99; }
+  .stagesdone { white-space: normal; margin-top: 2px; font-size: 11px; color: var(--live); font-family: var(--mono); }
+  .stagesdone button { font-size: 11px; padding: 0 5px; border-radius: 5px; margin-left: 4px; }
+  .pop .ptake { margin-top: 8px; }
+  .pop .ptake:first-child { margin-top: 0; }
+  .pop .ptake .pid { font-family: var(--mono); font-size: 12px; display: flex; gap: 8px; align-items: center; }
   .dot.rec { background: var(--rec); animation: pulse 1.2s ease-in-out infinite; }
   button.warnbtn .icon { font-size: 12px; color: var(--muted); }
   button.warnbtn.warn { border-color: #4a3d22; } button.warnbtn.warn .icon, button.warnbtn.warn .lbl { color: var(--warn); }
@@ -112,10 +141,10 @@
   .pop .sec { margin-top: 8px; font-weight: 600; font-size: 12px; color: var(--muted); }
   .pop .acts { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
   .markbox { display: flex; gap: 6px; align-items: center; }
-  .markbox input { width: 170px; }
+  .markbox input { width: 128px; }
   .recbox { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
   button.rec {
-    font-size: 17px; font-weight: 700; padding: 9px 22px; min-width: 168px; border-radius: 10px;
+    font-size: 17px; font-weight: 700; padding: 9px 18px; min-width: 150px; border-radius: 10px;
     background: var(--accent); border-color: var(--accent); color: #1a1205;
   }
   button.rec:hover:not(:disabled) { background: #ffb733; }
@@ -243,6 +272,9 @@
   .cc.ok { color: var(--live); }
   .cc.bad { color: var(--bad); }
   .cc.off { color: var(--off); }
+  .cc.busy { color: var(--beat); }
+  .cc.warnc { color: var(--warn); }
+  button.retry { font-size: 12px; color: var(--beat); padding: 0 2px; }
   .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 
   /* ---- phones ---- */
@@ -295,11 +327,12 @@
     <button type="button" class="stat" data-k="camA" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">A</span></button>
     <button type="button" class="stat" data-k="camB" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">B</span></button>
     <button type="button" class="stat" data-k="disk" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">Disk</span></button>
+    <button type="button" class="stat clipsbtn" data-k="clips" aria-haspopup="dialog" aria-expanded="false"><span class="dot"></span><span class="lbl">Clips</span><span class="minibar" aria-hidden="true"><i></i></span><span class="cnt"></span></button>
     <button type="button" class="stat warnbtn" data-k="warnings" aria-haspopup="dialog" aria-expanded="false"><span class="icon" aria-hidden="true">⚠</span><span class="lbl">0</span></button>
   </nav>
   <span class="spacer"></span>
   <div class="markbox">
-    <input type="text" id="markNote" maxlength="80" placeholder="Note for Mark (key M)" autocomplete="off">
+    <input type="text" id="markNote" maxlength="80" placeholder="Mark note" title="A note for Mark; press M to mark" autocomplete="off">
     <button id="markBtn" disabled title="Add a marker to events.csv (a button press on the Mac, not a physical sync)">Mark</button>
   </div>
   <div class="recbox">
@@ -353,6 +386,7 @@
 
     <section class="card takes">
       <div class="head">Recent takes <span class="note" id="takesNote"></span><span class="spacer"></span>
+        <button type="button" class="small" id="getClips" style="margin-right:2px" title="Copy clips of earlier takes that are still on the phones (over Wi-Fi)">Get clips</button>
         <button type="button" class="small" id="openSessions" title="Show the sessions folder in Finder">Open folder</button></div>
       <div class="takelist"><table>
         <thead><tr><th>Take</th><th>Cameras</th><th class="n" title="Warnings">!</th></tr></thead>
@@ -634,7 +668,7 @@ function renderTop(L) {
 
 // ---- status chips + one details popover (hover, keyboard focus or click; click pins it) ----------------
 const pop = { k: null, pinned: false };
-const STAT_TITLES = { mat: 'Pressure mat', hr: 'Heart rate', camA: 'Camera A', camB: 'Camera B', disk: 'Mac disk', warnings: 'Warnings' };
+const STAT_TITLES = { mat: 'Pressure mat', hr: 'Heart rate', camA: 'Camera A', camB: 'Camera B', disk: 'Mac disk', clips: 'Clips & 3D', warnings: 'Warnings' };
 
 function camLevel(L, slot) {
   const { sl, cam } = slotInfo(L, slot);
@@ -659,7 +693,18 @@ function statSummary(L) {
   const nErr = warns.filter((w) => w.level === 'error').length;
   const nWarn = warns.filter((w) => w.level === 'warn').length;
   out.warnings = [nErr ? 'bad' : nWarn ? 'warn' : 'ok', String(nErr + nWarn)];
+  const pl = L.pipeline || {};
+  out.clips = [pl.failed ? 'bad' : pl.needs_user ? 'warn' : pl.running ? 'busy' : pl.waiting ? 'off' : 'ok', 'Clips'];
   return out;
+}
+
+function clipsCount(pl) {
+  const parts = [];
+  if (pl.running) parts.push(`${pl.running} running`);
+  if (pl.waiting) parts.push(`${pl.waiting} waiting`);
+  if (pl.needs_user) parts.push(`${pl.needs_user} need you`);
+  if (pl.failed) parts.push(`${pl.failed} failed`);
+  return parts;
 }
 
 const LEVEL_WORD = { ok: 'OK', warn: 'needs attention', bad: 'problem', off: 'off', rec: 'recording' };
@@ -670,6 +715,20 @@ function renderStats(L) {
     if (b.dataset.k === 'warnings') {
       b.className = `stat warnbtn ${lvl}`;
       b.setAttribute('aria-label', `Warnings: ${label}`);
+    } else if (b.dataset.k === 'clips') {
+      const pl = L.pipeline || {};
+      b.className = `stat clipsbtn${pl.failed ? ' bad' : pl.needs_user ? ' needs' : ''}`;
+      b.querySelector('.dot').className = `dot ${lvl}`;
+      const bar = b.querySelector('.minibar');
+      bar.classList.toggle('idle', !pl.running);
+      bar.firstChild.style.width = `${isNum(pl.pct) ? pl.pct : 0}%`;
+      const n = (pl.running || 0) + (pl.waiting || 0);
+      const cnt = pl.failed || pl.needs_user ? `${(pl.failed || 0) + (pl.needs_user || 0)}!` : n ? String(n) : '✓';
+      b.querySelector('.cnt').textContent = cnt;
+      const parts = clipsCount(pl);
+      b.setAttribute('aria-label', `Clips and 3D: ${parts.length ? parts.join(', ') : 'nothing to do'}`);
+      b.title = parts.length ? parts.join(' · ') : 'All clips copied and processed';
+      continue;
     } else {
       b.querySelector('.dot').className = `dot ${lvl}`;
       b.setAttribute('aria-label', `${STAT_TITLES[b.dataset.k]}: ${LEVEL_WORD[lvl]}`);
@@ -724,6 +783,16 @@ function popDetails(k, L) {
       row('Slate scene', cam.slate_scene);
       const pv = cam.preview || {};
       row('Preview', isNum(pv.age_ms) && pv.age_ms < 3000 ? `${pv.width}×${pv.height} · ${isNum(pv.fps) ? pv.fps.toFixed(0) : '--'} fps` : 'no picture');
+      const w = cam.wifi;
+      if (w) {
+        const label = { ready: 'ready', needs_pairing: 'needs one-time pairing', searching: 'searching…',
+          unreachable: 'phone not reachable', unavailable: 'not set up' }[w.state] || w.state;
+        row('Wi-Fi transfer', w.state === 'ready' || !w.detail ? label : `${label}: ${w.detail}`,
+          w.state === 'ready' ? 'live-t' : w.state === 'searching' ? '' : 'warn-t');
+        if (w.state !== 'unavailable' && w.state !== 'searching') {
+          sections.push(['action', w.state === 'ready' ? 'Check Wi-Fi pairing again' : 'Find Wi-Fi pairing', () => findPairing(cam.key)]);
+        }
+      }
     }
   } else if (k === 'disk') {
     const sv = L.server || {};
@@ -755,6 +824,12 @@ function fillPop(L) {
   const k = pop.k;
   const lvl = statSummary(L)[k][0];
   $('popDot').className = `dot ${lvl}`;
+  if (k === 'clips') {
+    const parts = clipsCount(L.pipeline || {});
+    $('popTitle').textContent = `${STAT_TITLES[k]}${parts.length ? ` · ${parts.join(', ')}` : ''}`;
+    fillClipsPop();
+    return;
+  }
   $('popTitle').textContent = `${STAT_TITLES[k]}${k === 'warnings' ? '' : ` · ${LEVEL_WORD[lvl]}`}`;
   const d = popDetails(k, L);
   const sig = JSON.stringify([k, d.rows, d.lines, d.sections.map((x) => [x[0], x[1], typeof x[2] === 'function' ? 0 : x[2]])]);
@@ -778,6 +853,90 @@ function fillPop(L) {
   $('popBody').replaceChildren(...kids);
 }
 
+// ---- Clips & 3D: per take, per stage ---------------------------------------------------------
+const STAGE_WORD = { pending: 'not yet', queued: 'queued', running: '', paused: 'paused', waiting: 'retrying',
+  needs_user: 'needs you', failed: 'failed', done: '✓', skipped: 'skipped', off: 'off' };
+function fmtEta(s) { return isNum(s) && s > 0.5 ? `${fmtDur(s)} left` : ''; }
+function stageValue(st) {
+  if (st.status === 'running') return [isNum(st.pct) ? `${Math.floor(st.pct)}%` : '…', st.rate, fmtEta(st.eta_s)].filter(Boolean).join(' · ');
+  if (st.status === 'done') return '✓';
+  return STAGE_WORD[st.status] || st.status;
+}
+async function reprocessTake(takeId) {
+  const r = await post('/api/pose/reprocess', { take_id: takeId });
+  banner(r.ok ? 'info' : 'error', [r.message || (r.ok ? 'Queued' : 'failed')], r.ok ? 5000 : 0);
+  loadTakes();
+}
+function stageAction(t, st) {
+  if (!st.action) return null;
+  const label = { retry: 'Retry', find_pairing: 'Find pairing', reprocess: 'Reprocess' }[st.action] || st.action;
+  const b = el('button', { type: 'button', class: 'small', text: label });
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (st.action === 'retry') retryTransfer(t.take_id, st.slot);
+    else if (st.action === 'find_pairing') findPairing(st.camera_key);
+    else if (st.action === 'reprocess') reprocessTake(t.take_id);
+  });
+  return b;
+}
+// One take's stages: unfinished ones as bars (with why it waits, and what to do), finished ones on one line.
+function stageBlock(t, stages, compactDone = true) {
+  const wrap = el('div', {});
+  if (!stages || !stages.length) return wrap;
+  const done = stages.filter((s) => ['done', 'skipped'].includes(s.status));
+  const open = compactDone ? stages.filter((s) => !['done', 'skipped'].includes(s.status)) : stages;
+  if (open.length) {
+    const grid = el('div', { class: 'stages' });
+    for (const st of open) {
+      const bar = el('span', { class: `sb ${st.status}`, role: 'progressbar', 'aria-label': st.label,
+        'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': isNum(st.pct) ? String(Math.round(st.pct)) : '0' }, el('i', {}));
+      if (st.status === 'running' && isNum(st.pct)) bar.firstChild.style.width = `${Math.max(2, st.pct)}%`;
+      grid.append(el('span', { class: 'sl', text: st.label }), bar,
+        el('span', { class: `sv ${st.status}`, text: stageValue(st), title: st.detail || '' }),
+        el('span', { class: 'sa' }, stageAction(t, st)));
+      if (['needs_user', 'failed'].includes(st.status) && st.detail) {
+        grid.append(el('span', { class: `why ${st.status}`, text: st.detail }));
+      }
+    }
+    wrap.append(grid);
+  }
+  if (compactDone && done.length) {
+    const line = el('div', { class: 'stagesdone', title: done.map((s) => `${s.label}: ${s.detail || s.status}`).join('\n') },
+      done.length === stages.length ? `✓ ${done.map((s) => s.label).join(' · ')}` : `✓ ${done.map((s) => s.label).join(' · ')}`);
+    if (done.length === stages.length && stages.some((s) => s.kind === 'pose')) {
+      const b = el('button', { type: 'button', class: 'small', text: 'Reprocess', title: 'Run 2D pose, calibration and 3D again for this take' });
+      b.addEventListener('click', () => reprocessTake(t.take_id));
+      line.append(b);
+    }
+    wrap.append(line);
+  }
+  return wrap;
+}
+let pipeTimer = null, pipeSig = '';
+async function fillClipsPop() {
+  clearTimeout(pipeTimer);
+  if (pop.k !== 'clips') return;
+  try {
+    const r = await fetch('/api/pipeline', { cache: 'no-store' });
+    const j = await r.json();
+    const sig = JSON.stringify(j.takes);
+    if (sig !== pipeSig || !$('popBody').firstChild) {
+      pipeSig = sig;
+      const kids = j.takes.length ? j.takes.map((t) => el('div', { class: 'ptake' },
+        el('div', { class: 'pid' }, takeButton(t), el('span', { class: 'muted', text: fmtClock(t.started_at) })),
+        stageBlock(t, t.stages, false)))
+        : [el('div', { class: 'muted', text: 'Nothing to copy or process. Clips are copied after Stop all; 2D pose, calibration and 3D follow.' })];
+      if (j.summary && j.summary.pose_available === false && j.summary.pose_error) {
+        kids.push(el('div', { class: 'muted', style: 'margin-top:8px', text: `3D pose: ${j.summary.pose_error}` }));
+      }
+      $('popBody').replaceChildren(...kids);
+    }
+  } catch (e) {
+    $('popBody').replaceChildren(el('div', { class: 'bad-t', text: `Could not load: ${e.message}` }));
+  }
+  if (pop.k === 'clips') pipeTimer = setTimeout(fillClipsPop, 1000);
+}
+
 function placePop(btn) {
   const r = btn.getBoundingClientRect(), box = $('pop');
   const w = Math.min(430, window.innerWidth - 24);
@@ -786,6 +945,7 @@ function placePop(btn) {
 }
 
 function openPop(k, pinned) {
+  if (k !== 'clips') pipeSig = '';
   const btn = document.querySelector(`#stats button[data-k="${k}"]`);
   if (!btn || !app.latest) return;
   for (const b of document.querySelectorAll('#stats button.stat')) b.setAttribute('aria-expanded', String(b === btn && pinned));
@@ -1584,14 +1744,53 @@ async function loadTakes() {
   } catch (e) {
     $('takesNote').textContent = `(${e.message})`;
   } finally {
-    takesTimer = setTimeout(loadTakes, 5000);
+    const copying = !!(app.latest && ((app.latest.transfers && app.latest.transfers.active > 0)
+      || (app.latest.pipeline && app.latest.pipeline.active)));
+    takesTimer = setTimeout(loadTakes, copying ? 1000 : 5000);
   }
+}
+const TRANSFER_WORD = { queued: 'queued', looking: 'looking', waiting_for_phone: 'waiting', waiting: 'retrying',
+  paused: 'paused', needs_pairing: 'pair?', unavailable: 'no Wi-Fi', failed: 'failed', no_clip: 'no clip', present: '✓' };
+function fmtMB(b) { return isNum(b) && b > 0 ? (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round(b / 1e6)} MB`) : ''; }
+async function retryTransfer(takeId, slot) {
+  const r = await post('/api/transfers/retry', { take_id: takeId, slot });
+  if (!r.ok) banner('error', [`Retry: ${r.message || 'failed'}`]); else loadTakes();
+}
+async function findPairing(key) {
+  const r = await post('/api/transfers/find_pairing', { key });
+  banner(r.ok ? 'info' : 'error', [r.message || (r.ok ? 'Looking' : 'failed')], r.ok ? 6000 : 0);
+}
+function transferChip(t, slot, c, tr) {
+  const letter = SLOT_LETTER[slot], st = tr.status;
+  const title = [c.device_name, c.original_name && `phone clip: ${c.original_name}`, `Wi-Fi transfer: ${st.replace(/_/g, ' ')}`,
+    tr.detail, tr.error && tr.error !== tr.detail ? tr.error : null,
+    tr.clip_count > 1 ? `clip ${tr.clip_index} of ${tr.clip_count}` : null,
+    isNum(tr.retry_in_s) ? `next try in ${tr.retry_in_s} s` : null].filter(Boolean).join('\n');
+  let text, cls;
+  if (st === 'copying') {
+    text = `${letter} ${isNum(tr.pct) ? Math.floor(tr.pct) : 0}%${isNum(tr.mb_per_s) ? ` ${tr.mb_per_s.toFixed(1)} MB/s` : ''}`;
+    cls = 'busy';
+  } else if (st === 'done') {
+    text = `${letter} ✓ ${fmtMB(tr.bytes)}`.trim(); cls = 'ok';
+  } else {
+    text = `${letter} ${TRANSFER_WORD[st] || st.replace(/_/g, ' ')}`;
+    cls = st === 'present' ? 'ok' : ['failed', 'no_clip', 'unavailable'].includes(st) ? 'bad'
+      : ['waiting_for_phone', 'needs_pairing', 'waiting'].includes(st) ? 'warnc' : '';
+  }
+  const span = el('span', { class: `cc ${cls}`, title }, text);
+  if (['failed', 'no_clip'].includes(st)) {
+    const b = el('button', { type: 'button', class: 'link retry', text: '↻', title: 'Try copying this clip again', 'aria-label': `Retry copying ${slot} of ${t.take_id}` });
+    b.addEventListener('click', () => retryTransfer(t.take_id, slot));
+    span.append(' ', b);
+  }
+  return span;
 }
 function camChip(t, slot) {
   const c = t.cameras ? t.cameras[slot] : null;
   const letter = SLOT_LETTER[slot];
   if (!c) return el('span', { class: 'cc off', text: `${letter} –`, title: 'no camera info' });
   if (c.enabled === false) return el('span', { class: 'cc off', text: `${letter} off`, title: 'slot disabled for this take' });
+  if (c.transfer && c.transfer.status && !t.active) return transferChip(t, slot, c, c.transfer);
   const st = c.status || '';
   const good = /record|ok|stopped|complete/i.test(st) && !/fail|error|not/i.test(st);
   const bad = /fail|error|missing/i.test(st);
@@ -1611,10 +1810,15 @@ function takeButton(t) {
   return b;
 }
 $('openSessions').addEventListener('click', () => reveal(null));
+$('getClips').addEventListener('click', async () => {
+  const r = await post('/api/transfers/scan', { source: 'dashboard' });
+  banner(r.ok ? 'info' : 'error', [r.message || (r.ok ? 'Looking for clips' : 'failed')], r.ok ? 5000 : 0);
+  setTimeout(loadTakes, 1500);
+});
 
 function renderTakes(takes) {
   const sig = JSON.stringify(takes);
-  $('takesNote').textContent = takes.length ? `newest first · ${takes.length}` : '';
+  $('takesNote').textContent = takes.length ? String(takes.length) : '';
   $('takesEmpty').hidden = takes.length > 0;
   if (sig === takesSig) return;
   takesSig = sig;
@@ -1628,6 +1832,7 @@ function renderTakes(takes) {
         t.active ? el('span', { class: 'pill active', text: 'active' }) : null,
         !t.active && t.complete === false ? el('span', { class: 'pill incomplete', text: 'incomplete', title: 'take.json has no stop time: the recorder did not stop this take' }) : null),
       el('div', { class: 'sub', text: sub }));
+    if (t.stages && t.stages.length) idCell.append(stageBlock(t, t.stages));
     return el('tr', {}, idCell,
       el('td', { class: 'cams' }, camChip(t, 'camA'), camChip(t, 'camB')),
       el('td', { class: `n ${warns.length ? 'warn-t' : 'muted'}`, text: String(warns.length), title: warns.join('\n') || 'no warnings' }));

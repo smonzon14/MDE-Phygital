@@ -34,7 +34,7 @@ The normal acquisition sequence is:
 5. Press **Record all**.
 6. Perform a visible pressure/contact sync event near the beginning and end of the take.
 7. Press **Stop all**.
-8. Transfer both original iPhone clips into the corresponding Take folder and rename them with the shared Take ID (each clip's slate scene is the Take ID).
+8. The recorder copies both iPhone clips into the take folder over Wi-Fi, named with the shared Take ID (after a one-time cable pairing of each phone with the Mac; see the tool's README). Each clip's slate scene is the Take ID too.
 
 ## Data and privacy
 

@@ -10,8 +10,13 @@ sessions/T0001_20261124_145403/
 ├── env.csv           BME280 temperature / humidity (T and H lines)
 ├── mat_status.csv    the board's other text lines, verbatim (I status, C circuit, ...)
 ├── events.csv        start, stop, markers, link changes, camera commands and recording states
-├── T0001_20261124_145403_camA.mov   copied in after the take (see Cameras)
-└── T0001_20261124_145403_camB.mov
+├── T0001_20261124_145403_camA.mov   copied in after the take, over Wi-Fi or by hand (see Cameras)
+├── T0001_20261124_145403_camB.mov
+├── transfer_log.csv  what the Wi-Fi clip copy did (not part of the format; see Derived files)
+├── pose2d_camA.csv   2D body landmarks per frame of each clip      ┐ written after the take by the
+├── pose2d_camB.csv                                                  │ 3D pose pipeline (see
+├── cameras.json      the cameras: intrinsics, positions, AprilTags  │ "2D pose, calibration and
+└── pose3d.csv        3D skeleton in metres, on the take clock       ┘ 3D skeleton")
 ```
 
 The take id is `T<4-digit counter>_<YYYYMMDD>_<HHMMSS>` (local time of the start), the counter one above the highest `T####_` folder in `sessions/`. A caller can pass its own id instead (`{"take_id": "PILOT_007"}`: letters, digits, `_ - .`). The folder name is the take id.
@@ -180,7 +185,7 @@ Markers from the dashboard are button presses on the Mac, not physical events: t
 
 ## Cameras
 
-The iPhones keep their own clips. After the take, copy each original clip into the take folder under the name in `cameras.camA.file` / `cameras.camB.file` (`<take_id>_camA.mov`, `<take_id>_camB.mov`), and put the clip's original file name in `original_name` if you want to keep the link back to the phone. Each clip's slate scene is the take id, which helps find the right one. `align_video.py --take <folder> --markers markers.csv` then finds the clips by those names and writes `aligned_frames.csv` (pressure frame index, `t_ns`, nearest frame and match error in each video). Because all streams share `t_ns`, the same mapping places HR and environment rows on the video timelines.
+The iPhones record their own clips. After Stop all, the recorder copies each one into the take folder over Wi-Fi under the name in `cameras.camA.file` / `cameras.camB.file` (`<take_id>_camA.mov`, `<take_id>_camB.mov`), and records the clip's name on the phone in `original_name` (see `transfer` below). Without Wi-Fi transfer, copy them in by hand under those names, and fill in `original_name` if you want to keep the link back to the phone. Each clip's slate scene is the take id, which helps find the right one. `align_video.py --take <folder> --markers markers.csv` then finds the clips by those names and writes `aligned_frames.csv` (pressure frame index, `t_ns`, nearest frame and match error in each video). Because all streams share `t_ns`, the same mapping places HR and environment rows on the video timelines.
 
 `cameras.control` is `"session_server.py"` when the recorder drove the phones (Record all), and `null` when the take was started with `/api/start`. With `null`, the slots hold only `file` and `original_name`. Otherwise each slot (`camA`, `camB`) also has:
 
@@ -191,18 +196,96 @@ The iPhones keep their own clips. After the take, copy each original clip into t
 | `device` | `name`, `key` (Bonjour id or `manual-<ip>:<port>`), `host`, `port`, `model`, `simulated` |
 | `recording_format` | the phone's recording format at start: `width`, `height`, `label` (e.g. `4K 16:9`), `open_gate` |
 | `frame_rate` | `num`, `den`, `fps`, e.g. 30000 / 1001 = 29.97 |
+| `lens`, `zoom` | the phone's active camera (lens id as the app reports it) and zoom factor at start, when the app reports them |
 | `slate` | `scene_sent` (the take id; its `T####` part if the phone refused the whole id), `status`, `latency_ms` |
 | `slate_scene_at_stop` | the scene the phone reported at stop |
 | `start`, `stop` | the command's `status` (the phone's answer, e.g. `START_RECORDING_STATUS_OKAY`), `sent_t_ns` and `answered_t_ns` on the take clock, `latency_ms`, and `confirmed`: the phone's recording state followed within 1.5 s |
 | `phone_start` | the phone's own time for the start of its clip, from its recording state: `system_timecode` (`seconds`: Unix seconds; `frame_count`: frames into that second), `unix_s`, `local` (ISO time), and `minus_start_command_s`: phone start minus the Mac's clock when the start command was sent. That last value is start latency plus the difference between the two clocks |
 | `recorded_duration_s` | the clip length the phone reported after it stopped |
 | `battery_pct_at_start` / `_at_stop`, `storage_free_bytes_at_start` / `_at_stop`, `storage_runtime_s_at_start` / `_at_stop` | the phone's battery, free storage and remaining recording time |
+| `original_name` | the clip's file name on the phone, e.g. `A001_11241729_C004.mov` (the first clip, when there are several) |
+| `transfer` | the Wi-Fi copy, added after the take stops, see below |
+
+`transfer`, written by the recorder after the take (take.json is rewritten atomically each time):
+
+| key | |
+|---|---|
+| `status` | `done` (every matching clip is in the folder); `no_clip` (no clip on the phone finished during the take); `failed` (with `error`); `present` (a file was already in the folder, not yet matched to a phone clip); `copying` or `queued` while it runs |
+| `clips` | one entry per copied clip: `file`, `original_name`, `size_bytes`, `phone_mtime` (when the phone finished writing it), `status` (`copied`, or `already_present` for a file that was already in the folder with the same size), and for copies `started_at`, `finished_at`, `seconds`, `mb_per_s`, `resumed_at_bytes` (after an interruption) |
+| `via` | how it was copied |
+| `error`, `attempts`, `updated_at` | the last error, how many tries, when this was written |
+
+A clip is chosen by the time the phone finished writing it. It must fall between the phone's own start time (`phone_start.unix_s`) minus 3 s and that start time plus `recorded_duration_s` plus 20 s. Without the phone's start time, the Mac's command times are used, with 10 s more slack each side. Clips in the phone's `Proxy` folder are never taken, and neither is a clip another take already has. If several clips match (the phone was stopped and started again), they become `<take_id>_camA.mov`, `<take_id>_camA_2.mov`, ...
 
 `phone_start` and `start.sent_t_ns` tell you roughly where each clip begins on the take clock. They are not frame-accurate: use the taps for that.
 
+## 2D pose, calibration and 3D skeleton
+
+After both clips of a take are copied, the recorder runs `pose_worker.py` on them (MediaPipe Pose Landmarker, AprilTags, triangulation; see `tools/cineremote_sync/README.md`). It adds four files, and a `pose` section to `take.json`. Running it again (Reprocess) replaces them. Nothing else in the folder is changed. `load_take.py` reads them as `take.pose2d['camA']`, `take.pose3d` and `take.camera_geometry`.
+
+**Times.** Each clip's frame *k* is placed on the take clock from the phone's own start time: `t_ns = (phone_start.unix_s + pts_s) × 1e9 − clock.anchor_unix_ns`. The clips' timecode tracks only hold whole seconds, so they're recorded but not used. The two phones' clocks agree to about ±1 frame.
+
+### pose2d_camA.csv, pose2d_camB.csv
+
+One row per frame of the clip.
+
+| column | |
+|---|---|
+| `t_ns` | the frame's time on the take clock |
+| `frame` | frame index in the clip, from 0 |
+| `pts_s` | the frame's presentation time in the clip, s |
+| `detected` | `1` if a person was found, else `0` (the landmark cells are then empty) |
+| `<name>_x`, `<name>_y` | the landmark in pixels of the **upright** picture. The phones film portrait: the clips are coded upright, 1214 × 2160, and their −90° display flag is not applied |
+| `<name>_vis`, `<name>_pres` | MediaPipe's visibility and presence, 0–1 |
+
+`<name>` runs over MediaPipe's 33 pose landmarks in their standard order: `nose`, `left_eye_inner`, `left_eye`, `left_eye_outer`, `right_eye_inner`, `right_eye`, `right_eye_outer`, `left_ear`, `right_ear`, `mouth_left`, `mouth_right`, `left_shoulder`, `right_shoulder`, `left_elbow`, `right_elbow`, `left_wrist`, `right_wrist`, `left_pinky`, `right_pinky`, `left_index`, `right_index`, `left_thumb`, `right_thumb`, `left_hip`, `right_hip`, `left_knee`, `right_knee`, `left_ankle`, `right_ankle`, `left_heel`, `right_heel`, `left_foot_index`, `right_foot_index`.
+
+### pose3d.csv
+
+One row per camA frame. camB's landmarks are interpolated to camA's frame times; gaps over 1.5 frames are skipped.
+
+| column | |
+|---|---|
+| `t_ns` | the camA frame's time on the take clock |
+| `frame_camA`, `frame_camB` | camA's frame, and camB's frame nearest to it in time (empty if none within 1.5 frames) |
+| `<name>_x`, `<name>_y`, `<name>_z` | the landmark in metres, in the tag world frame (below); empty when it was dropped |
+| `<name>_err_px` | its reprojection error, the larger of the two cameras', px |
+
+A landmark is triangulated from both cameras, weighted by visibility. It is dropped when it's poorly visible or its reprojection error is too large, then smoothed lightly (One-Euro filter).
+
+### cameras.json
+
+`format: "mde-cameras"`, `version`, `take_id`, `created_at`, `worker_version`, plus:
+
+| key | |
+|---|---|
+| `tag` | `family` (`tag25h9`), `size_m` and where it came from (`size_source`), `ids` |
+| `world` | the world frame: `tag_id` (the lowest-numbered tag both cameras see), `units` (`m`), `definition`. The origin is that tag's centre, x towards its right edge, y towards its top edge (as printed), z out of the printed face: up, for a tag lying face-up |
+| `cameras.<slot>` | `device_name`, `file`, `width`, `height`, `rotation_applied_deg`, `display_rotation_deg`, `lens`, `fps`, `frames`; `intrinsics` (`fx`, `fy`, `cx`, `cy`, `dist`, `source`: a lens-calibration file, or estimated for this take from the tags and the person, with `nominal_fx` and `focal_scale`); `extrinsics` (`R_world_to_cam`, `t_world_to_cam_m`, `position_m`); `time` (clip start and its source); `tags` (per id: detections, how many resting positions, apparent size in px, jitter, corners); `moved` (camera moved during the take?) |
+| `relative` | `camA_to_camB` (`R`, `t_m`, `baseline_m`, `angle_deg`), `shared_tags`, `tags_triangulated` (each tag's triangulated side length and reprojection error: a check of scale), `body_correspondences`, `body_median_reproj_px`, `method` |
+| `tags_world` | each tag's pose in the world frame (`R`, `centre_m`) |
+| `warnings` | e.g. a tag that moved during the take (tags on a mattress move when someone sits down) |
+
+The cameras' positions are worked out jointly from the tags at rest and the person's landmarks seen by both cameras (a two-view bundle adjustment, which also estimates the focal lengths). Metric scale comes from the tag size. A single 25–50 px tag can't fix a camera's orientation on its own.
+
+### take.json `pose`
+
+`status` (`done`, `partial`: e.g. 2D only, because the cameras share no tag or one clip is missing; `failed`), `worker_version`, `model`, `mediapipe`, `opencv`, `started_at`, `finished_at`, `seconds`, `files`, `time_alignment`, `warnings`, `reason` (`after_copy`, `catch_up`, `reprocess`), `error`, and:
+- `stage_results`: per stage (`pose2d_camA`, `pose2d_camB`, `calibration`, `triangulation`), `status` (`done`, `skipped`, `failed`) and `detail`.
+- `stages`, the numbers to check a take by:
+  - `pose2d_<slot>`: `frames`, `detected_pct`, `fps`, `seconds`, `rotation_deg`, `size`, `tags_seen`;
+  - `calibration`: `shared_tags`, `world_tag`, `tag_size_m`, `intrinsics`, `focal_px`, `reproj_err_px` (`tags`, `body_median`), `tag_sides_m`, `baseline_m`, `angle_deg`, `camera_moved`;
+  - `triangulation`: `frames`, `frames_with_points`, `points_ok_pct`, `median_reproj_px`, `bone_lengths_m` (median per bone), `bones_outside_adult_range`, `body_scale_vs_typical_adult`.
+- A `body_scale_vs_typical_adult` well away from 1 means the tag size is wrong: see below.
+
+### Settings it reads (gitignored, in `tools/cineremote_sync/calibration/`)
+
+- `tags.json`: `{"family": "tag25h9", "size_m": 0.1408}`, the black square's measured side. Every 3D distance scales with it. Online generators usually quote the outer size including the white border; for tag25h9 the black square is 7/9 of that (a "181 mm" tag has a 140.8 mm black square). At **Record all** the recorder copies these settings into the take's `take.json` as `"tags": {"family", "size_m", "source"}`, and the pipeline uses the take's own value first (then `tags.json`, then 0.100 m). So reprocessing an old take keeps the tag size it was filmed with after `tags.json` changes for new tags.
+- `<phone name>.json`: a lens calibration from `calibrate_camera.py clip <board clip> --name "<phone name as on the dashboard>"`. The name has characters other than letters, digits, `.`, `_` and `-` replaced by `_`. Fields: `format`, `version`, `device_name`, `width`, `height`, `fx`, `fy`, `cx`, `cy`, `dist` (5), `rms_px`, `frames_used`, `board`, `source_clip`, `created_at`. It's used only for clips of the same width and height.
+
 ## Derived files
 
-Files a tool writes into the take folder later are not part of the format and are not listed in `take.json`: `aligned_frames.csv` (align_video.py), `<take_id>.npz` (`load_take.py --npz`).
+Files a tool writes into the take folder later are not part of the format and are not listed in `take.json`: `aligned_frames.csv` (align_video.py), `<take_id>.npz` (`load_take.py --npz`), and `transfer_log.csv` from the Wi-Fi clip copy: `time` (local ISO time), `slot`, `event` (`queued`, `copy_started`, `copied`, `already_present`, `present`, `waiting_for_phone`, `needs_pairing`, `paused`, `no_clip`, `error`, `failed`, `done`), `detail`. A `<file>.part` is a copy still in progress (or interrupted; it resumes); it is never a finished clip. `events.csv` is closed when the take stops, so nothing about the copy is added there. The pose files above are listed in `take.json`'s `pose.files` rather than in `streams`. An optional `overlay_camA.mp4` / `overlay_camB.mp4` (`--pose-overlay`) shows the 2D landmarks for checking.
 
 ## load_take.py
 

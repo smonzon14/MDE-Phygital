@@ -6,7 +6,7 @@ A single web page that shows everything a WHOOP (or any Bluetooth heart-rate str
 
 1. In the WHOOP app, turn on **Broadcast Heart Rate** (Device Settings). The strap can't be found with it off.
 2. Open `index.html` in Chrome or Edge on desktop. Safari and Firefox don't have Web Bluetooth.
-3. Press **Start** and pick your strap. A WHOOP shows up as `WHOOP <serial>`, and other people's straps nearby show up too, so check the serial. To list only yours, open `index.html?name=WHOOP%205C00690752` (bookmark it).
+3. Press **Start** and pick your strap. A WHOOP shows up as `WHOOP <serial>`, and other people's straps nearby show up too, so check the serial. To list only yours, open `index.html?name=WHOOP%205C00012342` (bookmark it).
 4. **Stop** disconnects. **Start** again carries on in the same session; the stopped stretch is shaded. **Clear** (click twice) starts a new session.
 5. **Mark** (or the M key) adds a timestamped marker, with the note typed next to it ("lay down", "rolled left").
 6. **Save CSV** downloads the session. The page warns before closing with unsaved data.

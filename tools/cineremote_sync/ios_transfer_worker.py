@@ -289,6 +289,12 @@ class Worker:
         self.phones = phones
         self.tasks = {}
         self._out = threading.Lock()
+        self._ip_locks = {}
+
+    def phone_lock(self, ip):
+        """One lockdown / house_arrest session per phone at a time: overlapping sessions to one phone lose
+        lockdown heartbeats (ConnectionTerminatedError) and time out."""
+        return self._ip_locks.setdefault(ip, asyncio.Lock())
 
     def send(self, obj):
         line = json.dumps(obj, separators=(',', ':'))
@@ -318,7 +324,8 @@ class Worker:
 
     async def op_probe(self, req):
         try:
-            return await self.phones.probe(req['ip'], req['udid'])
+            async with self.phone_lock(req['ip']):
+                return await self.phones.probe(req['ip'], req['udid'])
         except WorkerError as e:
             if e.kind == 'not_paired':
                 return {'paired': False, 'reason': str(e)}
@@ -326,22 +333,24 @@ class Worker:
 
     async def op_list_clips(self, req):
         folder = req.get('dir') or '/Documents/Media'
-        async with self.phones.session(req['ip'], req['udid']) as afc:
-            clips = []
-            for name in await afc.listdir(folder):
-                if name.startswith('.') or not name.lower().endswith(VIDEO_EXT):
-                    continue
-                st = await afc.stat(f'{folder}/{name}')
-                if not st['dir']:
-                    clips.append({'name': name, 'size': st['size'], 'mtime': st['mtime'], 'birth': st['birth']})
-            return {'clips': clips}
+        async with self.phone_lock(req['ip']), self.phones.session(req['ip'], req['udid']) as afc:
+            names = [n for n in await afc.listdir(folder)
+                     if not n.startswith('.') and n.lower().endswith(VIDEO_EXT)]
+            gate = asyncio.Semaphore(8)          # AFC calls on one connection may overlap; Wi-Fi RTT dominates
+
+            async def one(name):
+                async with gate:
+                    st = await asyncio.wait_for(afc.stat(f'{folder}/{name}'), READ_TIMEOUT_S)
+                return None if st['dir'] else {'name': name, 'size': st['size'], 'mtime': st['mtime'],
+                                               'birth': st['birth']}
+            return {'clips': [c for c in await asyncio.gather(*(one(n) for n in names)) if c]}
 
     async def op_pull(self, req):
         """Copy src into dst starting at `offset` (dst must hold exactly `offset` bytes already)."""
         rid, src, dst = req.get('id'), req['src'], req['dst']
         offset, size = int(req.get('offset') or 0), int(req['size'])
         t0 = time.monotonic()
-        async with self.phones.session(req['ip'], req['udid']) as afc:
+        async with self.phone_lock(req['ip']), self.phones.session(req['ip'], req['udid']) as afc:
             st = await afc.stat(src)
             if st['size'] != size:
                 raise WorkerError('changed', f'{src} is {st["size"]} bytes on the phone, expected {size}')

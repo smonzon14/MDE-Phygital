@@ -18,7 +18,7 @@ The Mac recorder (`tools/cineremote_sync/session_server.py`) records streams 1 a
 
 **Stop all** stops the phones, then the take about 1 s later. Each command's result and latency, and each change in a phone's recording state, go into the take's `events.csv`. `take.json` records which phone was in each slot, its format and frame rate, its own start time and the clip length. The phones are driven through CineRemote's session code (MIT, pinned clone), used as a library.
 
-The shared Take ID is the primary bookkeeping key. It does not imply frame-perfect synchronization. Video stays on the phones and is copied into the take folder afterwards. Copying it over Wi-Fi automatically is a later experiment.
+The shared Take ID is the primary bookkeeping key. It does not imply frame-perfect synchronization. Video is recorded on the phones. After Stop all, the recorder copies each clip into the take folder over Wi-Fi: Apple's lockdown and house_arrest services, through pymobiledevice3 in a separate worker process. It runs at about 3 MB/s per phone, paused while a take records. The clip is chosen by the phone's own start time and clip length, and its name on the phone is recorded in `take.json`.
 
 The folder format (a `take.json` manifest, binary pressure records, CSVs for heart rate, environment, board status and events) is in [session_format.md](session_format.md); `tools/cineremote_sync/load_take.py` loads it.
 
@@ -32,20 +32,22 @@ Heart rate never holds up pressure: if the strap isn't live when Record all is p
 
 Every stream in a take is stamped on one clock: the Mac's monotonic time when the data arrived, as nanoseconds since the take started, with the Unix time of the start stored once. These are receipt times, not sample times: a mat frame arrives roughly one USB transfer after its scan, a heart-rate update one Bluetooth connection interval or more after the strap sent it, and the strap's own bpm is heavily smoothed. Camera files have their own recording time/timecode (each phone's start time is also in `take.json`, along with when the start command was sent and answered). A visible physical pressure/contact event near the beginning and end of each take is used to estimate offset and drift (`tools/cineremote_sync/align_video.py`); since pressure and heart rate share a clock, the same mapping places heart rate on the video timelines.
 
-## Future computer-vision pipeline
+## Computer-vision pipeline
 
 ```text
-Camera A + Camera B
+Camera A + Camera B          (copied over Wi-Fi after Stop all)
         ↓
-2D body keypoints
+2D body keypoints            pose2d_camA.csv, pose2d_camB.csv   (MediaPipe Pose, 33 points, every frame)
         ↓
-camera calibration / triangulation
+camera calibration           cameras.json   (from the AprilTags in view; tag-fixed world frame, metres)
         ↓
-3D pose labels
-        ↕ time alignment
+triangulation                pose3d.csv     (3D skeleton, smoothed)
+        ↕ time alignment     every row on the take clock t_ns, like the pressure and HR rows
 18×64 pressure frames (+ heart rate)
         ↓
-pressure → pose model
+pressure → pose model        (future)
 ```
+
+The first three steps run by themselves in the recorder once a take's clips are copied (`tools/cineremote_sync/processing.py` queues `pose_worker.py`, frozen while a take records). The cameras are located from AprilTags (tag25h9, 100 mm, IDs 0–3) placed flat, unmeasured, on or around the mattress, re-estimated for every take. Lens intrinsics are approximate until a phone is calibrated with `calibrate_camera.py`. Frames are placed on the take clock from each phone's own start time, to about ±1 frame. The pressure → pose model is the remaining step.
 
 This follows the high-level supervision strategy used by MIT Intelligent Carpet while adapting it to this project's hardware and capture stack.

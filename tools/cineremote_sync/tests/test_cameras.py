@@ -482,8 +482,8 @@ class TestPreviewEncoder(unittest.TestCase):
 
 class TestConnectErrors(unittest.TestCase):
     def test_refused_busy_and_unreachable_are_told_apart(self):
-        kind = lambda t: cameras.explain_connect_error(t, '172.20.10.1')[0]
-        self.assertEqual(kind("camera unavailable: [Errno 61] Connect call failed ('172.20.10.1', 2222)"), 'refused')
+        kind = lambda t: cameras.explain_connect_error(t, '192.0.2.1')[0]
+        self.assertEqual(kind("camera unavailable: [Errno 61] Connect call failed ('192.0.2.1', 2222)"), 'refused')
         self.assertEqual(kind('ConnectionRefusedError'), 'refused')
         self.assertEqual(kind('camera unavailable: camera is already being controlled'), 'busy')
         self.assertEqual(kind('BusyError'), 'busy')

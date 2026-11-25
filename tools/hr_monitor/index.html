@@ -216,7 +216,7 @@ const els = Object.fromEntries([
 
 const params = new URLSearchParams(location.search);
 const SIM = params.has('sim');            // ?sim: fake strap, for trying the page without one
-const WANT_NAME = params.get('name');      // ?name=WHOOP%205C00690752: only offer that device in the picker
+const WANT_NAME = params.get('name');      // ?name=WHOOP%205C00012342: only offer that device in the picker
 const RETRY_MS = 2000;                     // reconnect interval after a dropped link
 const STALE_MS = 3000;                     // no update for this long while connected = "stale"
 const GAP_S = 2.5;                         // break the HR line across gaps longer than this

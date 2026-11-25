@@ -19,11 +19,13 @@ cd tools/cineremote_sync
 ./setup.sh
 ```
 
-This needs Python 3.12 or newer (`brew install python`) and takes a few minutes the first time. It does three things:
+This needs Python 3.12 or newer (`brew install python`) and takes a few minutes the first time. It does five things:
 
 1. creates the recorder's environment (`.venv`): pyserial, bleak, and for the phones aiortc, PyAV, zeroconf and keyring;
 2. downloads CineRemote into `cineremote_onebutton_source/`, pinned to the version the recorder was tested with;
-3. creates `capture.local.sh`.
+3. creates the Wi-Fi clip transfer environment (`.venv-ios`): pymobiledevice3, kept apart from the recorder's packages (`--no-wifi-transfer` skips it);
+4. creates the 3D pose environment (`.venv-pose`: MediaPipe and OpenCV) and downloads the two pose models (about 40 MB) into `models/` (`--no-pose` skips it);
+5. creates `capture.local.sh`.
 
 Re-run it any time; it skips what's already done. Everything it creates is gitignored.
 
@@ -38,6 +40,10 @@ Then edit `capture.local.sh`:
 2. In the app: **Settings ▸ Remote Camera Control ▸ Use This Phone as: Remote Camera**, and choose a password.
 3. In iOS **Settings ▸ Privacy & Security ▸ Local Network**, allow Blackmagic Camera. Without this the phone never shows up.
 4. Set the recording format, resolution and frame rate you want in the app. The phone records at its own quality to its own storage; the Mac only gets a small preview.
+5. For copying clips over Wi-Fi (see [Clips over Wi-Fi](#clips-over-wi-fi)):
+   - plug the phone into this Mac with a cable once, and tap **Trust** on the phone;
+   - in Finder, select the phone and tick **Show this iPhone when on Wi-Fi**;
+   - unplug it.
 
 ### The network
 
@@ -87,7 +93,7 @@ A phone that dropped off Wi-Fi is reconnected automatically. The dashboard says 
    - If a phone fails to start, the take goes on without it and the dashboard says so.
 3. At the start, press firmly on the mat somewhere **both cameras can see**, and press **Mark** (with a note if you like). Do it again before stopping. The taps line up video and mat later. The phones start at slightly different moments over Wi-Fi, so their start times aren't frame-accurate.
 4. Press **Stop all**. The phones stop first, and the take about 1 s later.
-5. Copy each phone's clip into the take folder (`sessions/T0001_<date>_<time>/`) and rename them `<take id>_camA.mov` and `<take id>_camB.mov`. Each clip's slate scene is its take id, so you can match them in the Blackmagic Camera library or in the file metadata. The **Recent takes** list ticks off a clip once it's in the folder.
+5. The recorder copies each phone's clip into the take folder over Wi-Fi, as `<take id>_camA.mov` and `<take id>_camB.mov`. **Recent takes** shows the progress. See [Clips over Wi-Fi](#clips-over-wi-fi). Without Wi-Fi transfer, copy the clips by hand under those names; each clip's slate scene is its take id.
 
 Untick **Use in takes** on a camera to record without that phone, for example a mat-only take. A slot that is ticked but has no phone assigned blocks Record all.
 
@@ -96,7 +102,80 @@ Every command to the phones is logged in the take's `events.csv`, with its resul
 - which phone it was, with its recording format and frame rate;
 - the phone's own clock time for the start of its clip;
 - the clip length;
-- battery and storage at start and stop.
+- battery and storage at start and stop;
+- the copied clip: its name on the phone, size, and when and how fast it was copied.
+
+## Clips over Wi-Fi
+
+After **Stop all**, the recorder copies each phone's clip into the take folder by itself. It uses the same Wi-Fi sync Finder uses: Apple's lockdown service on the phone, and Blackmagic Camera's Documents folder. No cable is needed, and Bonjour isn't needed either, so it works on campus Wi-Fi.
+
+**One-time pairing.** Each phone must be plugged into this Mac once, trusted, and set to **Show this iPhone when on Wi-Fi** in Finder (step 5 under [Each iPhone](#each-iphone-once)).
+
+The recorder then learns which phone is which by itself. It knows a phone by its UDID, which it keeps in `cameras.local.json` next to the dashboard's phone entry.
+- As soon as a phone is on the dashboard without a known UDID, the recorder tries the phones this Mac knows (from USB, earlier matches and the last week of the system log) against the phone's address, until one is accepted. This takes a few seconds.
+- If that fails, it tries again later (after 30 s, 1 min, 2 min, ... up to every 10 min), and straight away when a phone is plugged in over USB.
+- The camera's status popover shows **Wi-Fi transfer: ready** once a phone is known. **Find Wi-Fi pairing** there searches again on demand.
+
+The pairing record itself stays with macOS. The recorder never stores or logs it.
+
+**What gets copied.** In Blackmagic Camera's `Media` folder (not `Proxy`), the recorder looks for the clip the phone finished writing during the take. It uses the phone's own start time and clip length from `take.json`, with a few seconds of slack.
+- If the phone started and stopped more than once during a take, every clip is copied: `<take id>_camA.mov`, `<take id>_camA_2.mov`, ...
+- A clip already copied for another take is never used again.
+
+**Safely.**
+- Copies go to `<file>.part` first. The size is checked, then the file is moved into place.
+- An existing file is never replaced, and nothing is ever deleted from the phone.
+- If the phone drops off Wi-Fi or sleeps, the copy waits and tries again (5 s, 10 s, ... up to every minute), resuming where it stopped.
+- One copy per phone at a time (a phone doesn't cope with two sessions at once), newest take first; the two phones copy in parallel.
+- The copy and its timing go into the take's `take.json` camera slot, and every step goes into `transfer_log.csv` in the take folder.
+
+**Speed.** Expect about 3–6 MB/s per phone on campus Wi-Fi, both phones at once. A take therefore takes roughly 1 to 1.5 times its own length to copy, in the background. A 31 s take (about 140 MB per phone) took 25–50 s.
+
+**During the next take.** Copies pause while a take records and resume after Stop all, so they never compete with a recording or the start/stop commands. `--transfer-while-recording` lets them continue instead.
+
+**Earlier takes.** When the recorder starts, it looks through the last week's takes for clips that are still missing, and copies them if they're still on the phones. A clip that is already in the folder (copied by hand) is matched to its phone clip and recorded. **Get clips** in Recent takes does the same on demand, for every take.
+
+**Where to see it.** The **Clips** chip in the top bar shows what's running, with a small progress bar, and a count; it turns amber when something needs you and red when something failed. Hover or click it for every take's stages: copy A / B, then 2D pose A / B, calibration and 3D, each with a progress bar, speed and time left. **Recent takes** shows the same bars under each take, with what to do when a stage needs you:
+- **phone not reachable**: bring it back on the same Wi-Fi, and wake it;
+- **Wi-Fi pairing not found**: plug the phone in once, tap Trust, tick *Show this iPhone when on Wi-Fi* in Finder (then **Find pairing**);
+- **no matching clip** or **failed**: **Retry**.
+
+## 2D pose, calibration and 3D skeleton
+
+Once both clips of a take are copied, the recorder works out the person's pose by itself, in the background:
+
+1. **2D pose** in each camera's clip, every frame (MediaPipe Pose Landmarker, 33 body points). It runs at about 6 times real time per camera on an M-series Mac.
+2. **Calibration**: where the two cameras are, from the AprilTags in view (see below).
+3. **3D skeleton**: the two cameras' 2D points triangulated into metres, in a frame fixed to the tags, and lightly smoothed.
+
+Every row has the take's clock (`t_ns`), so the skeleton lines up with the pressure and heart-rate rows. The two phones' clocks agree to about ±1 frame.
+
+It never runs while a take records: a running job is frozen and continues after Stop all, so recording and the previews stay smooth. Earlier takes from the last week are caught up when the recorder starts. **Reprocess** (in Recent takes or the Clips popover) runs a take again, e.g. after a new calibration. The results are files in the take folder (`pose2d_camA.csv`, `pose2d_camB.csv`, `cameras.json`, `pose3d.csv`) and a `pose` section in `take.json`; see [`docs/session_format.md`](../../docs/session_format.md). `load_take.py` reads them (`take.pose2d`, `take.pose3d`).
+
+**AprilTags.** Print tags **0–3** of the **tag25h9** family and lay them flat around the bed. Their positions don't need measuring: the cameras are located from the tags (and the person) in every take, and the lowest-numbered tag both cameras see defines the origin and the axes.
+
+**Measure the printed black square.** Every 3D distance scales with it. The default is 100 mm. If yours differs, write it to `calibration/tags.json` as `{"size_m": 0.065}` (for example), then **Reprocess**. The first two takes came out about 1.5 times too large, which suggests the printed squares are about 63–68 mm.
+
+For a good calibration:
+- **Shared tags:** each camera should see at least **two, better three or four, tags that the other camera also sees**, spread out rather than bunched.
+- **Off the mattress:** put them on the floor or the bed frame. Tags on the mattress move when someone sits or lies down; the recorder notices and uses their resting position, but steady is better.
+- **Flat and uncovered:** not folded over an edge, and not under the person.
+- **The world tag:** lay the lowest-numbered shared tag flat, face up, so the world's z axis points up.
+- **Big enough:** each tag should be at least about 40 px across in the video. At 3–5 m from the phones, tags of 15–20 cm help a lot.
+- **Keep still:** don't move the tags or the phones during a take. The recorder compares the start with the end and warns.
+
+If the cameras don't see a common tag, the take still gets its 2D pose, and the calibration says why it failed.
+
+**Lens calibration (optional).** Without one, each camera's focal length is estimated for every take from the tags and the person; that works, but a calibrated lens is steadier. To calibrate:
+
+```bash
+.venv-pose/bin/python calibrate_camera.py board                     # writes charuco_board.pdf / .png
+.venv-pose/bin/python calibrate_camera.py clip board_clip.mov --name "iPhone 15 Pro Max"
+```
+
+1. Print the PDF at 100% (the board is 210 × 150 mm) and lay it on something flat.
+2. Film it with each phone for 20–40 s, in the same camera, zoom and resolution as the takes. Move around it: tilt it, go near and far, cover the corners of the picture.
+3. Run the `clip` command with the phone's name as the dashboard shows it. The result goes into `calibration/` (gitignored) and is used for that phone's clips from then on. **Reprocess** earlier takes to use it.
 
 **Stop MDE Capture.app** shuts the recorder down. If a take is running, it stops the phones and saves the take first, then disconnects every phone cleanly. Opening MDE Capture.app while the recorder already runs just reopens the dashboard.
 
@@ -104,12 +183,12 @@ Every command to the phones is logged in the take's `events.csv`, with its resul
 
 | Panel | Shows |
 |---|---|
-| Top bar | Record all / Stop all, Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk, plus a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
+| Top bar | Record all / Stop all, Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk; **Clips** for the copies and 3D processing; and a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
 | camA, camB | Preview (about 12 fps, 640 px), REC badge with the phone's own elapsed time, battery, storage free and recording time left, format and fps, slate scene |
 | Pressure mat | Heat map (same colours as the full viewer) with Decouple, full scale, noise floor and Tare; total load, contact area, peak, saturated cells |
 | Heart rate | bpm, the last 2–10 minutes of bpm and beat intervals, RMSSD, strap battery |
 | Room | Temperature and humidity from the board's BME280 |
-| Recent takes | The latest take folders: duration, frames, HR rows, each camera's status, warnings. Click a take id to show its folder in Finder; **Open folder** shows `sessions/` |
+| Recent takes | The latest take folders: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). Click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
 | Phones | Connect, password, Identify, Add camera by IP, camA / camB assignment |
 
 The full mat viewer is still at http://127.0.0.1:8765/viewer?bridge=1. The dashboard's previews close while its browser tab is hidden. Keep at most two dashboard tabs open: each live preview holds one of the browser's six connections to the recorder.
@@ -136,11 +215,18 @@ Other options:
 | `--http-port N` | Another port, e.g. to test next to a running recorder |
 | `--cameras-config FILE` | Where slot assignments are kept (default `cameras.local.json`) |
 | `--preview-fps`, `--preview-size` | Preview rate and size (default 12 fps, 640 px) |
-| `--camera-debug` | Writes everything a phone sends that the session doesn't handle to `logs/camera_<phone>.log`: unknown message kinds, extra data channels, undecodable messages. This is groundwork for trying clip transfer over Wi-Fi; no transfer is implemented. |
+| `--camera-debug` | Writes everything a phone sends that the session doesn't handle to `logs/camera_<phone>.log`: unknown message kinds, extra data channels, undecodable messages |
+| `--no-transfer` | No Wi-Fi clip copies |
+| `--transfer-while-recording` | Keep copying clips while a take records (default: pause) |
+| `--ios-python PATH` | The Wi-Fi transfer environment's Python (default `.venv-ios/bin/python`) |
+| `--no-pose` | No 2D pose / calibration / 3D after the copies |
+| `--pose-model full\|heavy` | The pose model (default `full`; `heavy` is about half as fast, slightly better) |
+| `--pose-overlay` | Also write small overlay videos of the 2D pose, for checking |
+| `--pose-python PATH` | The pose environment's Python (default `.venv-pose/bin/python`) |
 
 The recorder connects to the strap itself. If the `tools/hr_monitor` page is connected to the same strap in Chrome, close it before recording: the strap may not show up for a second connection from the same Mac.
 
-API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON), `POST /api/record_all`, `/api/stop_all`, `/api/mark` `{"label": "..."}`. `POST /api/start` and `/api/stop` start and stop a take without touching the phones. `POST /api/takes/<take id>/reveal` and `/api/sessions/reveal` show a take folder, or `sessions/`, in Finder (only folders directly inside `sessions/`).
+API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON), `POST /api/record_all`, `/api/stop_all`, `/api/mark` `{"label": "..."}`. `POST /api/start` and `/api/stop` start and stop a take without touching the phones. `POST /api/takes/<take id>/reveal` and `/api/sessions/reveal` show a take folder, or `sessions/`, in Finder (only folders directly inside `sessions/`). `GET /api/transfers` lists the clip copies and `GET /api/pipeline` every take's stages; `POST /api/transfers/retry` `{"take_id": "...", "slot": "camA"}`, `/api/transfers/scan`, `/api/transfers/find_pairing` `{"key": "..."}` and `/api/pose/reprocess` `{"take_id": "..."}` do what the dashboard's buttons do.
 
 ## Using CineRemote's window instead (alternative)
 
@@ -189,12 +275,19 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 |---|---|
 | `session_server.py` | The recorder: mat, heart rate, Record all / Stop all, HTTP API |
 | `cameras.py` | The phones: discovery, Keychain passwords, slots, previews, record commands, simulated phones |
+| `transfers.py` | Wi-Fi clip copies: which clip, the queue, retries, take.json updates (no pymobiledevice3 here) |
+| `ios_transfer_worker.py` | The part that talks to the phones (pymobiledevice3), run as a separate process in `.venv-ios` |
+| `processing.py` | The 3D pose queue (after the copies, paused while recording) and the per-take stages the dashboard shows |
+| `pose_worker.py`, `posekit.py` | 2D pose, AprilTag calibration and triangulation, run as a separate process in `.venv-pose` |
+| `calibrate_camera.py` | Lens calibration of a phone from a board clip, into `calibration/` |
 | `dashboard.html` | The dashboard page |
 | `original_viewer.html` | The full mat viewer (`/viewer?bridge=1`) |
 | `load_take.py`, `align_video.py` | Reading takes, lining up video |
 | `MDE Capture.app`, `Stop MDE Capture.app` | Launchers. Their shell reads no file in this folder (macOS may block that in Downloads); the recorder reads `capture.local.sh` itself |
 | `patch_cineremote_onebutton.py` | The alternative CineRemote-window setup |
-| `capture.local.sh`, `cameras.local.json` | This Mac's settings (gitignored) |
+| `requirements.txt`, `requirements-ios.txt`, `requirements-pose.txt` | The recorder's packages (`.venv`), Wi-Fi transfer's (`.venv-ios`), and 3D pose's (`.venv-pose`) |
+| `models/`, `calibration/` | The pose models (downloaded by setup.sh) and lens calibrations (gitignored) |
+| `capture.local.sh`, `cameras.local.json` | This Mac's settings, including each phone's UDID (gitignored) |
 
 ## Tests
 
@@ -203,4 +296,4 @@ cd tools/cineremote_sync
 .venv/bin/python -B -m unittest discover -s tests -t .
 ```
 
-The tests use simulated phones and the simulated mat; they never touch real phones, the serial port or Bluetooth.
+The tests use simulated phones, a simulated mat and a fake Wi-Fi transfer worker; they never touch real phones, the serial port or Bluetooth.
