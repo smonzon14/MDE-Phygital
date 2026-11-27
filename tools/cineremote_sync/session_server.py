@@ -48,7 +48,7 @@ import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
 FORMAT = 'mde-take'
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 PRESSURE_LIVE_NS = 3_000_000_000   # no valid frame for this long = pressure not live
 HR_LIVE_NS = 5_000_000_000         # no HR notification for this long = HR not live (strap sends ~1/s)
@@ -56,6 +56,8 @@ FSYNC_EVERY_NS = 5_000_000_000     # take files are fsynced this often (and at s
 HR_HISTORY = 1200                  # HR notifications kept for the dashboard (~20 min at 1/s)
 MAX_TEXT_LINE = 400                # longer non-frame lines are frame fragments, not status lines
 MAX_PENDING_BYTES = 1 << 16        # serial bytes without a newline before we give up on them
+PING_INTERVAL_S = 1.0              # clock pings to the mat board during a take (mat_time.py)
+MAT_TIME_IN_BACKGROUND = True      # sample times after stop in a thread (tests: False, so they finish first)
 
 FILES = {
     'manifest': 'take.json',
@@ -155,7 +157,10 @@ def iso_local(unix_ns):
 # ---- Mat protocol ---------------------------------------------------------------------
 
 def parse_frame(line):
-    """Firmware frame line -> dict, or None. 18x64 M lines (mV) or legacy 3x5 F lines (raw counts)."""
+    """Firmware frame line -> dict, or None. 18x64 M lines (mV) or legacy 3x5 F lines (raw counts).
+
+    mat18x64 firmware from 2026-11-25 on adds its own timing after the cells: ,seq=<n>,t_us=<board µs at scan
+    start>,scan_us=<scan duration>. Those come back as 'board': (seq, t_us, scan_us), else 'board': None."""
     fields = line.strip().split(',')
     if not fields or fields[0] not in ('M', 'F') or len(fields) < 5:
         return None
@@ -164,16 +169,28 @@ def parse_frame(line):
         if not (1 <= rows <= 128 and 1 <= cols <= 128):
             return None
         first = 4 if fields[0] == 'M' else 3
-        if len(fields) != first + rows * cols:
+        end = first + rows * cols
+        if len(fields) < end or (len(fields) > end and fields[0] != 'M'):
             return None
-        nums = [int(x) for x in fields[first:]]
+        extra = {}
+        for item in fields[end:]:
+            key, sep, value = item.partition('=')
+            if not sep or not key.isidentifier() or not value.isdigit():
+                return None
+            extra[key] = int(value)
+        nums = [int(x) for x in fields[first:end]]
         if any(v < 0 or v > 65535 for v in nums):
             return None
+        board = None
+        if all(k in extra for k in ('seq', 't_us', 'scan_us')):
+            board = (extra['seq'], extra['t_us'], extra['scan_us'])
+            if not (board[0] < 2 ** 32 and board[1] < 2 ** 63 and board[2] < 2 ** 32):
+                return None
         return {
             'rows': rows, 'cols': cols, 'values': nums,
             'saturation_mv': int(fields[3]) if fields[0] == 'M' else None,
             'units': 'mV' if fields[0] == 'M' else 'raw_adc',
-            'tag': fields[0],
+            'tag': fields[0], 'board': board,
         }
     except ValueError:
         return None
@@ -244,17 +261,20 @@ def hr_name_matches(wanted, local_name, device_name):
 class TakeWriter:
     """The open files of one take. Callers hold Capture.lock for every call.
 
-    pressure.bin: fixed-size little-endian records (int64 t_ns, uint16[rows*cols]),
-    written unbuffered, one write per record, so a crash can lose at most the record
-    being written; CSVs are line-buffered. Everything is fsynced every few seconds.
+    pressure.bin: fixed-size little-endian records (int64 t_ns, uint16[rows*cols], then the board's timing:
+    uint32 board_seq, int64 board_us, uint32 scan_us; board_us = -1 for a frame without it), written
+    unbuffered, one write per record, so a crash can lose at most the record being written; CSVs are
+    line-buffered. Everything is fsynced every few seconds.
     """
+
+    NO_BOARD = (0, -1, 0)
 
     def __init__(self, folder, anchor_mono_ns, rows, cols, units, with_hr):
         self.folder = Path(folder)
         self.anchor_mono_ns = anchor_mono_ns
         self.rows, self.cols, self.units = rows, cols, units
         self.saturation_mv = None
-        self._record = struct.Struct(f'<q{rows * cols}H')
+        self._record = struct.Struct(f'<q{rows * cols}HIqI')
         self.record_bytes = self._record.size
         self.streams = ['pressure', 'env', 'mat_status', 'events'] + (['hr'] if with_hr else [])
         self.counts = {name: 0 for name in self.streams}
@@ -293,9 +313,9 @@ class TakeWriter:
         self.counts[stream] += 1
         return True
 
-    def pressure(self, mono_ns, values):
+    def pressure(self, mono_ns, values, board=None):
         def write(f):
-            data = self._record.pack(self.t(mono_ns), *values)
+            data = self._record.pack(self.t(mono_ns), *values, *(board or self.NO_BOARD))
             n = f.write(data)
             if n != len(data):
                 # Never leave a torn record behind: every later record would be misaligned.
@@ -348,17 +368,27 @@ class TakeWriter:
 
 def stream_entries(take):
     rows, cols = take.rows, take.cols
+    after = 8 + 2 * rows * cols
     entries = [{
         'name': 'pressure', 'file': FILES['pressure'], 'format': 'binary-records',
-        'description': 'one record per mat frame (M line) received during the take',
+        'description': 'one record per mat frame received during the take (M line over USB, S message over '
+                       'Bluetooth); sample times: pressure_time.csv (see mat_time)',
         'byte_order': 'little-endian', 'header_bytes': 0, 'record_bytes': take.record_bytes,
         'fields': [
             dict(T_NS_DOC, offset=0),
             {'name': 'values', 'type': 'uint16', 'offset': 8, 'shape': [rows, cols],
              'order': 'row-major: row 1 col 1, row 1 col 2, ... row 1 col N, row 2 col 1, ...',
              'units': take.units},
+            {'name': 'board_seq', 'type': 'uint32', 'offset': after,
+             'description': "the board's frame number since it booted; a gap means it skipped frames"},
+            {'name': 'board_us', 'type': 'int64', 'offset': after + 4, 'units': 'us',
+             'description': "the board's clock (µs since boot) when the scan of this frame started; "
+                            '-1: the frame came without board timing (older firmware)'},
+            {'name': 'scan_us', 'type': 'uint32', 'offset': after + 12, 'units': 'us',
+             'description': 'how long the scan took; rows are read in order across it'},
         ],
-        'numpy_dtype': [['t_ns', '<i8'], ['values', '<u2', [rows, cols]]],
+        'numpy_dtype': [['t_ns', '<i8'], ['values', '<u2', [rows, cols]], ['board_seq', '<u4'],
+                        ['board_us', '<i8'], ['scan_us', '<u4']],
         'rows': rows, 'cols': cols, 'units': take.units, 'saturation_mv': take.saturation_mv,
         'count': None, 'rejected_lines': 0, 'shape_mismatch': 0,
     }]
@@ -400,9 +430,18 @@ def camera_slots(take_id, cameras=None, control=None):
 class Capture:
     """Live mat + HR state, and the active take (if any). Thread-safe through self.lock."""
 
-    def __init__(self, output, port=None, baud=115200, demo=False, hr_name=None):
+    LINKS = ('usb', 'ble')
+
+    def __init__(self, output, port=None, baud=115200, demo=False, hr_name=None, link_file=None):
         self.output = Path(output).expanduser().resolve()
         self.port, self.baud, self.demo = port, baud, demo
+        # How the mat board is read: 'usb' (serial) or 'ble' (mat_ble.py). Chosen in the dashboard and kept in
+        # link_file (mat_link.local.json) across restarts.
+        self.link_file = Path(link_file) if link_file else None
+        self.link, self.ble_name = self._load_link()
+        self._ble = None             # mat_ble.BleSession while connected over Bluetooth
+        self._ble_state = None       # (state, detail) of the Bluetooth link
+        self._rx_mono = deque(maxlen=64)   # receipt times of recent frames, for the received frame rate
         self.hr_name = hr_name or None
         self.lock = threading.RLock()
         self._take = None            # TakeWriter while recording
@@ -413,6 +452,10 @@ class Capture:
         self._stop_thread = threading.Event()
         self._thread = None
         self._hr_source = None
+        self._serial = None          # the open mat port, for board commands (send_board)
+        self._board_error_logged = False
+        self._ping_thread = None
+        self._demo_boot_ns = time.monotonic_ns() - 5_000_000_000   # the demo board "booted" 5 s ago
         # mat, live
         self.latest = None           # last valid frame dict
         self.latest_mono = None      # its host receipt time (monotonic ns)
@@ -447,6 +490,22 @@ class Capture:
     def run_serial(self):
         self._thread = threading.Thread(target=self._serial_worker, name='mat-serial', daemon=True)
         self._thread.start()
+        self._ping_thread = threading.Thread(target=self._ping_loop, name='mat-ping', daemon=True)
+        self._ping_thread.start()
+
+    def _ping_loop(self):
+        """During a take, once a second: 'K,<take t_ns now>' to the board, which answers K,<t_ns>,<its clock in
+        µs when the ping arrived>. The answers land in mat_status.csv like the board's other lines; mat_time.py
+        uses them to pin the board's clock to the take clock (the board's reading lies between the two times).
+        Firmware without K ignores it."""
+        while not self._stop_thread.wait(PING_INTERVAL_S):
+            with self.lock:
+                take = self._take
+                if take is None or self.latest is None:
+                    continue
+                token = take.t(time.monotonic_ns())
+            if token >= 0:
+                self.send_board(f'K,{token}')
 
     def run_hr(self, source=None):
         """Start the HR source (a simulated one in demo mode). No-op without --hr-name."""
@@ -494,6 +553,9 @@ class Capture:
             try:
                 if self.demo:
                     self._demo_loop()
+                elif self.link == 'ble':
+                    self._ble_worker()
+                    continue
                 else:
                     import serial
                     # An exact /dev/cu.usbmodem* path can change after an ESP32 reset/replug:
@@ -505,9 +567,10 @@ class Capture:
                         path = self.port
                     # pyserial's default open asserts DTR/RTS, which is right for the ESP32-S3
                     # (clearing DTR while RTS is set resets the chip): don't touch them.
-                    reader = serial.Serial(path, self.baud, timeout=0.25)
+                    reader = serial.Serial(path, self.baud, timeout=0.25, write_timeout=0.2)
                     with self.lock:
                         was_down = self.serial_error is not None
+                        self._serial = reader
                         self.connected_port = path
                         self.serial_error = None
                         if self._take is not None and was_down:
@@ -525,6 +588,8 @@ class Capture:
                 if was_ok:
                     log(f'mat: serial error: {e!r}')
             finally:
+                with self.lock:
+                    self._serial = None
                 if reader is not None:
                     try:
                         reader.close()
@@ -533,11 +598,131 @@ class Capture:
             if not self._stop_thread.is_set():
                 self._stop_thread.wait(0.8)   # retry, even if the macOS port name changes
 
+    def _load_link(self):
+        if self.link_file is None or self.demo:
+            return 'usb', None
+        try:
+            data = json.loads(self.link_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return 'usb', None
+        link = data.get('link') if data.get('link') in self.LINKS else 'usb'
+        name = data.get('ble_name')
+        return link, (str(name)[:40] if name else None)
+
+    def set_link(self, link):
+        """Switch between reading the board over USB and over Bluetooth. Not during a take."""
+        if link not in self.LINKS:
+            return False, f'unknown link {link!r} (usb or ble)'
+        with self.lock:
+            if self.demo:
+                return False, 'The demo mat has no USB or Bluetooth link'
+            if self._take is not None:
+                return False, 'Stop the take first: switching the mat link would leave a gap in it'
+            if link == self.link:
+                return True, f'Already on {"Bluetooth" if link == "ble" else "USB"}'
+            self.link = link
+            self.latest = None           # the dashboard shows "waiting" until the new link delivers
+            self.latest_mono = None
+            self.serial_error = 'switching to ' + ('Bluetooth' if link == 'ble' else 'USB')
+            self.connected_port = None
+            self._rx_mono.clear()
+        if self.link_file is not None:
+            try:
+                tmp = self.link_file.with_suffix('.tmp')
+                tmp.write_text(json.dumps({'link': link, 'ble_name': self.ble_name}, indent=2) + '\n',
+                               encoding='utf-8')
+                os.replace(tmp, self.link_file)
+            except OSError as e:
+                log(f'mat: could not save the link choice: {e!r}')
+        log(f'mat: link set to {link}')
+        if link == 'ble':
+            return True, ('Bluetooth: the board starts advertising about 2 s after nothing reads its USB port; '
+                          'connecting takes a few seconds')
+        return True, 'USB'
+
+    def _ble_worker(self):
+        """One Bluetooth session (scan, connect, stream) in this thread's own asyncio loop."""
+        import mat_ble
+
+        def on_state(state, detail):
+            with self.lock:
+                self._ble_state = (state, detail)
+                if state == 'connected':
+                    self.connected_port = f'Bluetooth {detail}'
+                    self.serial_error = None
+                elif state in ('scanning', 'connecting'):
+                    self.connected_port = None
+                    self.serial_error = f'Bluetooth: {state} ({detail})'
+            if state in ('connected', 'connecting'):
+                log(f'mat: Bluetooth {state} {detail}')
+
+        session = mat_ble.BleSession(on_line=self._safe_handle, on_frame=self._accept_frame_safe,
+                                     on_state=on_state, wanted_name=self.ble_name,
+                                     keep_going=lambda: self.link == 'ble' and not self._stop_thread.is_set())
+        loop = asyncio.new_event_loop()
+        with self.lock:
+            self._ble = session
+            was_ok = self.serial_error is None
+        reason = None
+        try:
+            reason = loop.run_until_complete(session.run())
+        except Exception as e:
+            reason = _short(e)
+        finally:
+            with self.lock:
+                self._ble = None
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            loop.close()
+        if self.link != 'ble' or self._stop_thread.is_set():
+            return
+        if reason == 'not_found':
+            message = ('Bluetooth: no BedMat board found. It advertises only while nothing reads its USB port '
+                       '(close other viewers), and only with Bluetooth firmware (mat18x64).')
+        elif reason == 'lost':
+            message = 'Bluetooth: link lost; reconnecting'
+        else:
+            message = f'Bluetooth: {reason}'
+        with self.lock:
+            self.serial_error = message
+            self.connected_port = None
+            if self._take is not None and reason == 'lost':
+                self._take.link_losses['mat'] += 1
+                self._take.event(time.monotonic_ns(), 'serial_disconnected', 'mat', message)
+        if was_ok or reason == 'lost':
+            log(f'mat: {message}')
+        self._stop_thread.wait(1.0)
+
+    def send_board(self, line):
+        """Send one command line to the mat board (e.g. 'L,start'), if its port is open. Never raises:
+        firmware without the command ignores it, and a failed write only gets logged once."""
+        with self.lock:
+            port, ble = self._serial, self._ble
+        if self.demo and port is None and ble is None:
+            if line.startswith('K,'):            # the demo board answers clock pings like the real one
+                self._safe_handle(f'{line},{(time.monotonic_ns() - self._demo_boot_ns) // 1000}',
+                                  time.monotonic_ns())
+            return False
+        if ble is not None:
+            return ble.send(line)
+        if port is None:
+            return False
+        try:
+            port.write(line.encode('ascii') + b'\n')
+            return True
+        except Exception as e:
+            if not self._board_error_logged:
+                self._board_error_logged = True
+                log(f'mat: could not send {line!r} to the board: {e!r}')
+            return False
+
     def _read_lines(self, reader):
         """Read whatever has arrived and hand complete lines to handle_line.
         Lines that complete in the same read share its receipt time."""
         pending = bytearray()
-        while not self._stop_thread.is_set():
+        while not self._stop_thread.is_set() and self.link == 'usb':
             chunk = reader.read(reader.in_waiting or 1)   # blocks up to the 0.25 s timeout
             if not chunk:
                 continue
@@ -576,7 +761,10 @@ class Capture:
             k = (i // 20) % 64
             for row in range(6, 12):
                 values[row * 64 + k] = 800
-            self.handle_line('M,18,64,3200,' + ','.join(map(str, values)))
+            scan_us = 66_000
+            start_us = (time.monotonic_ns() - self._demo_boot_ns) // 1000 - scan_us
+            self.handle_line('M,18,64,3200,' + ','.join(map(str, values))
+                             + f',seq={i + 1},t_us={start_us},scan_us={scan_us}')
             mono = time.monotonic_ns()
             if mono >= next_status:
                 next_status += 1_000_000_000
@@ -599,18 +787,13 @@ class Capture:
         tag = line[:2]
         if tag in ('M,', 'F,'):
             frame = parse_frame(line)
-            with self.lock:
-                if frame is None:
+            if frame is None:
+                with self.lock:
                     self.rejected_lines += 1
                     if self._take is not None:
                         self._take.rejected_lines += 1
-                    return
-                self.serial_error = None
-                self.latest = frame
-                self.latest_mono = mono_ns
-                self.last_serial_line_ns = time.time_ns()
-                if self._take is not None:
-                    self._record_frame(self._take, frame, mono_ns)
+                return
+            self.accept_frame(frame, mono_ns)
             return
         with self.lock:
             if tag in ('T,', 'H,'):
@@ -638,6 +821,31 @@ class Capture:
             if self._take is not None:
                 self._take.row('mat_status', mono_ns, _clean(line, MAX_TEXT_LINE))
 
+    def accept_frame(self, frame, mono_ns=None):
+        """One parsed frame, from a USB M/F line or a Bluetooth 'Z' message (mat_ble.decode_frame)."""
+        if mono_ns is None:
+            mono_ns = time.monotonic_ns()
+        with self.lock:
+            self.serial_error = None
+            self.latest = frame
+            self.latest_mono = mono_ns
+            self.last_serial_line_ns = time.time_ns()
+            self._rx_mono.append(mono_ns)
+            if self._take is not None:
+                self._record_frame(self._take, frame, mono_ns)
+
+    def _accept_frame_safe(self, frame, mono_ns):
+        try:
+            self.accept_frame(frame, mono_ns)
+        except Exception:
+            log('mat: error handling a frame:\n' + traceback.format_exc(limit=3))
+
+    def _rx_fps_locked(self, mono):
+        recent = [t for t in self._rx_mono if mono - t < 2_000_000_000]
+        if len(recent) < 2 or mono - recent[-1] > 1_000_000_000:
+            return None
+        return round((len(recent) - 1) / ((recent[-1] - recent[0]) / 1e9), 1) if recent[-1] > recent[0] else None
+
     def _record_frame(self, take, frame, mono_ns):
         if (frame['rows'], frame['cols'], frame['units']) != (take.rows, take.cols, take.units):
             take.shape_mismatch += 1
@@ -645,7 +853,7 @@ class Capture:
                 take.event(mono_ns, 'pressure_shape_changed', 'mat',
                            f"{frame['rows']}x{frame['cols']} {frame['units']}: these frames are not recorded")
             return
-        take.pressure(mono_ns, frame['values'])
+        take.pressure(mono_ns, frame['values'], frame.get('board'))
 
     # -- heart rate: called by the HR source's thread --
 
@@ -743,6 +951,7 @@ class Capture:
         mat = {
             'kind': 'ESP32-S3 18x64 mat scanner (firmware/mat18x64)',
             'demo': self.demo,
+            'link': 'demo' if self.demo else self.link,
             'serial_port': self.connected_port, 'requested_port': self.port or ('demo' if self.demo else None),
             'baud': self.baud,
             'protocol': 'M,<rows>,<cols>,<sat_mV>,<row-major mV>; C,<V>,<pulldown ohm>,<row ohm>; '
@@ -833,9 +1042,11 @@ class Capture:
                     'to_unix_ns': 'anchor_unix_ns + t_ns',
                     'stop_t_ns': None,
                     'caveat': 'Times are when each line or notification reached this computer, not when '
-                              'the sensor sampled it: mat frames are about one USB transfer late, HR updates '
-                              'one Bluetooth connection interval or more. The monotonic clock does not '
-                              'jump with clock changes, and does not run while the Mac sleeps.',
+                              'the sensor sampled it: mat frames are about one USB transfer late (over '
+                              'Bluetooth, up to a few hundred ms and uneven), HR updates one Bluetooth '
+                              'connection interval or more. For when each mat frame was scanned, use '
+                              'pressure_time.csv (see mat_time). The monotonic clock does not jump with clock '
+                              'changes, and does not run while the Mac sleeps.',
                 },
                 'host': self._host_info(),
                 'devices': {'mat': mat, 'hr': hr},
@@ -851,6 +1062,7 @@ class Capture:
             self._take, self._manifest = take, manifest
             self.folder, self.take_id = folder, take_id
             log(f'take {take_id} started by {source}' + (f' WARNING: {take.warnings}' if take.warnings else ''))
+            self.send_board('L,start')   # the PCB flashes its LED once
             message = str(folder)
             if take.warnings:
                 message += ' | WARNING: ' + ' '.join(take.warnings)
@@ -865,6 +1077,7 @@ class Capture:
             take.event(mono, 'stop', source, '')
             self._take = None
             take.close()
+            self.send_board('L,stop')    # the PCB flashes its LED twice
             m = self._manifest
             stop_t = take.t(mono)
             m['stop_source'] = source
@@ -904,8 +1117,25 @@ class Capture:
                 take.write_manifest(m)
             except OSError as e:
                 message += f' | WARNING: {FILES["manifest"]} was not updated at stop: {e}'
+            else:
+                self._schedule_mat_time(take.folder)
             log(f"take {m['take_id']} stopped by {source}: {take.counts}")
             return True, message
+
+    def _schedule_mat_time(self, folder):
+        """After stop, in the background: mat frame sample times (pressure_time.csv, take.json mat_time)."""
+        def run():
+            try:
+                import mat_time
+                from transfers import update_manifest     # the lock the clip copier and 3D pose use too
+                block = mat_time.compute_and_write(folder, update_manifest=update_manifest)
+                log(f'mat timing for {Path(folder).name}: {block["quality"]}: {block["summary"]}')
+            except Exception as e:
+                log(f'mat timing for {Path(folder).name} failed: {e!r}')
+        if MAT_TIME_IN_BACKGROUND:
+            threading.Thread(target=run, name='mat-time', daemon=True).start()
+        else:
+            run()
 
     def log_event(self, event, source='', label=''):
         """One events.csv row now, if a take is active (camera commands and state changes)."""
@@ -914,6 +1144,17 @@ class Capture:
             if take is None:
                 return False
             return take.event(time.monotonic_ns(), event, source, label)
+
+    def _ble_status_locked(self):
+        ble = self._ble
+        if self.link != 'ble' or self.demo:
+            return None
+        state, detail = self._ble_state or ('starting', '')
+        out = {'state': state, 'detail': detail}
+        if ble is not None:
+            out.update(name=ble.name, rssi_at_connect=ble.rssi, mtu=ble.mtu, commands=ble.has_command,
+                       dropped_messages=ble.reassembler.dropped, bad_frames=ble.bad_frames)
+        return out
 
     def take_t_ns(self, mono_ns):
         """A monotonic_ns time as the current take's t_ns (None without a take)."""
@@ -963,6 +1204,9 @@ class Capture:
                 'pressure_live': live, 'last_pressure_age_ms': age_ms,
                 'connected_port': self.connected_port,
                 'serial_error': self.serial_error, 'serial_port': self.port or 'demo',
+                'mat_link': 'demo' if self.demo else self.link,
+                'mat_ble': self._ble_status_locked(),
+                'mat_rx_fps': self._rx_fps_locked(mono),
                 'received_pressure': self.latest is not None,
                 'latest_received_ns': self.last_serial_line_ns,
                 'session_folder': str(self.folder) if self.folder else None,
@@ -1939,7 +2183,7 @@ def make_handler(capture, orch=None):
             known = ('/api/start', '/api/stop', '/api/mark', '/api/record_all', '/api/stop_all',
                      '/api/sessions/reveal', '/api/transfers/retry', '/api/transfers/scan',
                      '/api/transfers/find_pairing', '/api/pose/reprocess', '/api/pose/reprocess_all',
-                     '/api/pose_settings', '/api/pose_settings/reset')
+                     '/api/pose_settings', '/api/pose_settings/reset', '/api/mat/link')
             reveal = re.fullmatch(r'/api/takes/([^/]+)/reveal', path)
             ext = self._extension(path)
             if path not in known and not reveal and not ext and not path.startswith('/api/cameras/'):
@@ -1996,6 +2240,9 @@ def make_handler(capture, orch=None):
                     key = body.get('key')
                     ok, msg = tr.find_pairing(str(key)[:200] if key else None, log_scan=bool(body.get('log', True)))
                 return self._reply(200 if ok else 409, {'ok': ok, 'message': msg})
+            if path == '/api/mat/link':
+                ok, msg = capture.set_link(str(body.get('link', '')))
+                return self._reply(200 if ok else 409, {'ok': ok, 'message': msg, 'status': capture.status()})
             if path == '/api/start':
                 ok, msg = capture.start(source, body.get('take_id'))
             elif path == '/api/stop':
@@ -2162,7 +2409,8 @@ def main(argv=None):
     if not args.serial and not args.demo:
         p.error('Specify --serial or --demo')
     setup_logging()
-    cap = Capture(output=args.output, port=args.serial, baud=args.baud, demo=args.demo, hr_name=args.hr_name)
+    cap = Capture(output=args.output, port=args.serial, baud=args.baud, demo=args.demo, hr_name=args.hr_name,
+                  link_file=None if args.demo else HERE / 'mat_link.local.json')
     cams = None
     if not args.no_cameras:
         import cameras as cameras_mod

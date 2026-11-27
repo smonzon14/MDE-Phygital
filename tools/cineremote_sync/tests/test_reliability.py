@@ -13,6 +13,7 @@ import session_server
 from session_server import Capture, SimulatedHRSource, make_handler
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 
 
 class TestReliability(unittest.TestCase):
@@ -39,6 +40,32 @@ class TestReliability(unittest.TestCase):
                 self.assertTrue(ok)
                 m = json.loads((Path(folder) / 'take.json').read_text())
                 self.assertIsNotNone(m['stopped_at'])
+            finally:
+                cap.close()
+
+    def test_take_start_and_stop_flash_the_board_led(self):
+        class FakePort:
+            def __init__(self):
+                self.lines = []
+
+            def write(self, data):
+                self.lines.append(data)
+
+        with tempfile.TemporaryDirectory() as td:
+            cap = Capture(td, demo=True)
+            cap.run_serial()
+            try:
+                self._wait(cap)
+                port = FakePort()
+                with cap.lock:
+                    cap._serial = port
+                self.assertTrue(cap.start()[0])
+                self.assertTrue(cap.stop()[0])
+                self.assertEqual([x for x in port.lines if not x.startswith(b'K,')],   # (clock pings)
+                                 [b'L,start\n', b'L,stop\n'])
+                with cap.lock:
+                    cap._serial = None
+                self.assertFalse(cap.send_board('L,start'))   # no port: nothing sent, no error
             finally:
                 cap.close()
 

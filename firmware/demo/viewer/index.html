@@ -202,7 +202,8 @@
 'use strict';
 
 // ---- Frame formats (one line per frame, row-major) -------------------------
-//   M,<rows>,<cols>,<sat_mV>,<r0c0>,...   column voltages in mV (current firmware)
+//   M,<rows>,<cols>,<sat_mV>,<r0c0>,...   column voltages in mV (current firmware; mat18x64 adds
+//                                         ,seq=..,t_us=..,scan_us=.. after the cells: ignored here)
 //   F,<rows>,<cols>,<r0c0>,...            12-bit ADC counts (older firmware)
 //   C,<row_V>,<pulldown_ohms>,<row_ohms>  the board's circuit values, for Decouple
 //   T,<deg_C>                             room temperature (BME280), shown in the header
@@ -213,7 +214,7 @@
 // lines, plus frames in a compact binary form. Notifications are chunks
 // [seq][index mod 128 | 0x80 on the last][payload]; a whole message is 'L' + one text line
 // or 'Z' rows cols satLo satHi + cells (0x00-0x7F: run of 1-128 zeros; 0x80|hi lo:
-// one cell in mV).
+// one cell in mV), or 'S' + 16 bytes of board timing + a 'Z' message.
 
 const ESPRESSIF_USB_VID = 0x303a;   // native USB on every ESP32-S3
 const BLE_SERVICE = '368f51f3-f23b-4a9c-988e-73f4248b1334';
@@ -546,8 +547,10 @@ function handleLine(line) {
   const cols = Number(parts[2]);
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 128 || cols > 128) return;
   const first = tag === 'M,' ? 4 : 3;
-  if (parts.length !== first + rows * cols) return;
-  for (let i = 3; i < parts.length; i++) {
+  // mat18x64 firmware from 2026-11-25 on adds its timing after the cells (,seq=..,t_us=..,scan_us=..)
+  const extra = parts.length - (first + rows * cols);
+  if (extra < 0 || (extra > 0 && (tag !== 'M,' || !parts.slice(first + rows * cols).every((p) => /^\w+=\d+$/.test(p))))) return;
+  for (let i = 3; i < first + rows * cols; i++) {
     if (!/^\d+$/.test(parts[i])) return;   // torn or corrupted line
   }
   const scale = tag === 'M,' ? 1 : LEGACY_FULL_MV / 4095;
@@ -873,10 +876,13 @@ function onBlePacket(e) {
   ble.parts = [];
   if (msg[0] === 0x4c) handleLine(new TextDecoder().decode(msg.subarray(1)).trim());   // 'L'
   else if (msg[0] === 0x5a) { const f = decodeBleFrame(msg); if (f) onFrame(f); }    // 'Z'
+  else if (msg[0] === 0x53 && msg.length > 17) {                                      // 'S': timing, then a 'Z' frame
+    const f = decodeBleFrame(msg.subarray(17)); if (f) onFrame(f);
+  }
 }
 
 function decodeBleFrame(m) {
-  if (m.length < 5) return null;
+  if (m.length < 5 || m[0] !== 0x5a) return null;
   const rows = m[1], cols = m[2], satMv = m[3] | (m[4] << 8), n = rows * cols;
   if (rows < 1 || cols < 1 || rows > 128 || cols > 128) return null;
   const mv = new Float64Array(n);   // zero runs need no writes

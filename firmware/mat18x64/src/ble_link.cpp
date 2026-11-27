@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <esp_timer.h>
 
 #include <atomic>
 #include <string.h>
@@ -18,6 +19,7 @@ namespace {
 // Random UUIDs for this project; the viewer looks for the same ones.
 constexpr const char* SERVICE_UUID = "368f51f3-f23b-4a9c-988e-73f4248b1334";
 constexpr const char* STREAM_UUID = "7026fdfb-1429-4648-9998-fca6ddc347ae";
+constexpr const char* COMMAND_UUID = "3870747d-14af-4e9e-a336-a938e5f76dca";  // write: one USB-style command
 
 constexpr uint16_t MAX_MTU = 517;               // largest ATT MTU BLE allows
 // The radio's transmit bursts disturb the ADC readings (the breadboard's analog
@@ -28,20 +30,26 @@ constexpr uint32_t FRAME_DEADLINE_MS = 250;     // give up on a frame after this
 constexpr uint32_t LINE_DEADLINE_MS = 200;
 
 struct Line {
-  uint8_t len;
-  char text[160];  // 'L' + the line
+  uint16_t len;
+  char text[320];  // 'L' + the line (the PCB's I line is ~250 characters)
+};
+
+struct Command {
+  char text[COMMAND_MAX];
+  int64_t rxUs;  // when it arrived (for K pings: the board's clock at receipt)
 };
 
 NimBLEServer* server = nullptr;
 NimBLECharacteristic* stream = nullptr;
 TaskHandle_t senderTask = nullptr;
 QueueHandle_t lineQueue = nullptr;
+QueueHandle_t commandQueue = nullptr;
 
 std::atomic<bool> subscribed{false};
 std::atomic<uint16_t> connHandle{BLE_HS_CONN_HANDLE_NONE};
 
-// 'Z' + rows + cols + sat (2) + at most 2 bytes per cell
-uint8_t frameMsg[5 + 2 * MAX_CELLS];
+// 'S' stamp + 'Z' + rows + cols + sat (2) + at most 2 bytes per cell
+uint8_t frameMsg[STAMP_BYTES + 5 + 2 * MAX_CELLS];
 size_t frameLen = 0;
 std::atomic<bool> framePending{false};  // frameMsg belongs to the sender task while set
 
@@ -86,6 +94,23 @@ class StreamCallbacks : public NimBLECharacteristicCallbacks {
   void onSubscribe(NimBLECharacteristic*, ble_gap_conn_desc* desc, uint16_t subValue) override {
     connHandle = desc->conn_handle;
     subscribed = (subValue & 1) != 0;  // bit 0: notifications on
+  }
+};
+
+// A write to the command characteristic is one command line, as on USB. Queued
+// for the main loop (this runs on the NimBLE host task).
+class CommandCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    const std::string v = c->getValue();
+    Command cmd;
+    cmd.rxUs = esp_timer_get_time();
+    size_t n = 0;
+    for (char ch : v) {
+      if (ch == '\n' || ch == '\r' || n >= sizeof(cmd.text) - 1) break;
+      cmd.text[n++] = ch;
+    }
+    cmd.text[n] = 0;
+    if (n) xQueueSend(commandQueue, &cmd, 0);
   }
 };
 
@@ -155,6 +180,10 @@ void begin() {
   NimBLEService* service = server->createService(SERVICE_UUID);
   stream = service->createCharacteristic(STREAM_UUID, NIMBLE_PROPERTY::NOTIFY);
   stream->setCallbacks(new StreamCallbacks());
+  commandQueue = xQueueCreate(4, sizeof(Command));
+  NimBLECharacteristic* command =
+      service->createCharacteristic(COMMAND_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  command->setCallbacks(new CommandCallbacks());
   service->start();
 
   lineQueue = xQueueCreate(8, sizeof(Line));
@@ -181,14 +210,14 @@ void allowAdvertising(bool allowed) {
   else if (!allowed && adv->isAdvertising()) adv->stop();
 }
 
-bool sendFrame(const uint16_t* mv, uint8_t rows, uint8_t cols, uint16_t satMv) {
+bool sendFrame(const uint16_t* mv, uint8_t rows, uint8_t cols, uint16_t satMv, const Stamp& stamp) {
   if (!subscribed) return false;
   if (framePending) {
     ++statDropped;
     return false;
   }
   if (size_t(rows) * cols > MAX_CELLS) return false;
-  frameLen = encodeFrame(mv, rows, cols, satMv, frameMsg);
+  frameLen = encodeStampedFrame(mv, rows, cols, satMv, stamp, frameMsg);
   framePending = true;
   xTaskNotifyGive(senderTask);
   return true;
@@ -201,8 +230,17 @@ void sendLine(const char* text, size_t n) {
   if (n > sizeof(line.text) - 1) n = sizeof(line.text) - 1;
   line.text[0] = 'L';
   memcpy(line.text + 1, text, n);
-  line.len = uint8_t(n + 1);
+  line.len = uint16_t(n + 1);
   if (xQueueSend(lineQueue, &line, 0) == pdTRUE) xTaskNotifyGive(senderTask);
+}
+
+bool takeCommand(char* out, size_t size, int64_t* rxUs) {
+  Command cmd;
+  if (!commandQueue || size == 0 || xQueueReceive(commandQueue, &cmd, 0) != pdTRUE) return false;
+  strncpy(out, cmd.text, size - 1);
+  out[size - 1] = 0;
+  if (rxUs) *rxUs = cmd.rxUs;
+  return true;
 }
 
 Stats takeStats() {

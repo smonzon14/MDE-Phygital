@@ -19,11 +19,13 @@ from playback import HttpError, Playback, parse_range
 from session_server import Capture, Orchestrator, make_handler
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 NAMES = ['nose', 'left_eye_inner', 'left_eye']                    # a short pose3d.csv is enough
 
 
-def m_line(values, rows=18, cols=64):
-    return f'M,{rows},{cols},3137,' + ','.join(map(str, values))
+def m_line(values, rows=18, cols=64, stamp=None):
+    line = f'M,{rows},{cols},3137,' + ','.join(map(str, values))
+    return line + (',seq={},t_us={},scan_us={}'.format(*stamp) if stamp else '')
 
 
 def write_pose3d(folder, with_src=False):
@@ -54,8 +56,11 @@ def make_take(root, with_pose=True, with_video=True):
     ok, msg = cap.start('test')
     assert ok, msg
     anchor = cap._take.anchor_mono_ns
-    for i in range(10):
-        cap.handle_line(m_line([(i * 31 + k) % 3300 for k in range(1152)]), anchor + (i + 1) * 70_000_000)
+    for i in range(10):          # board clock = take clock + 5 s; each frame arrives 1 ms after its scan ended
+        t = (i + 1) * 70_000_000
+        cap.handle_line(m_line([(i * 31 + k) % 3300 for k in range(1152)],
+                               stamp=(i + 1, 5_000_000 + (t - 67_000_000) // 1000, 66_000)), anchor + t)
+    cap.handle_line('K,300000000,5300500', anchor + 301_000_000)       # a clock ping's answer
     rr = round(820 * 1024 / 1000)
     cap.hr_notification(bytes([0x10, 72]) + rr.to_bytes(2, 'little'), anchor + 300_000_000)
     cap.hr_notification(bytes([0x00, 74]), anchor + 600_000_000)
@@ -141,7 +146,7 @@ class TestPlaybackHTTP(unittest.TestCase):
         s = json.loads(body)
         self.assertEqual(s['take_id'], self.take_id)
         self.assertEqual(s['pressure']['count'], 10)
-        self.assertEqual((s['pressure']['rows'], s['pressure']['cols'], s['pressure']['record_bytes']), (18, 64, 2312))
+        self.assertEqual((s['pressure']['rows'], s['pressure']['cols'], s['pressure']['record_bytes']), (18, 64, 2328))
         self.assertEqual(len(s['hr']), 2)
         self.assertEqual(s['hr'][0]['bpm'], 72)
         self.assertAlmostEqual(s['hr'][0]['rr_ms'][0], 820, delta=1)
@@ -222,9 +227,10 @@ class TestPlaybackHTTP(unittest.TestCase):
         code, _, idx = self.get(self.url('pressure_index.bin'))
         self.assertEqual(code, 200)
         t = struct.unpack(f'<{len(idx) // 8}d', idx)
-        self.assertEqual([round(x * 1e9) for x in t], load_take.pressure_times_ns(self.folder))
         take = load_take.load_take(self.folder)
-        rec = 2312
+        self.assertEqual([round(x * 1e9) for x in t], take.t_sample_ns.tolist())    # sample times, not arrivals
+        self.assertEqual(set(take.time_quality), {'precise'})
+        rec = 2328
         for i in (0, 5, 9):                                           # what the client does: one record by Range
             code, hdr, body = self.get(self.url('file/pressure.bin'), {'Range': f'bytes={i * rec}-{(i + 1) * rec - 1}'})
             self.assertEqual(code, 206)

@@ -19,6 +19,7 @@ from session_server import (BATTERY_UUID, DIS_UUIDS, HRM_UUID, BleakHRSource, Ca
                             hr_name_matches, parse_hrm, rr_rejected)
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 NAME = 'WHOOP 5C00012342'
 
 

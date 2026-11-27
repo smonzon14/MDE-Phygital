@@ -21,12 +21,18 @@ import session_server
 from session_server import Capture
 
 session_server.VERBOSE = False
-RECORD = 8 + 2 * 18 * 64
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
+RECORD = 8 + 2 * 18 * 64 + 16      # t_ns, values, board_seq, board_us, scan_us
+BOOT_US = 5_000_000                # the board booted 5 s before the take started (record())
 
 
-def m_line(values=None, rows=18, cols=64, sat=3174):
+def m_line(values=None, rows=18, cols=64, sat=3174, stamp=None):
+    """An M line; stamp = (seq, t_us, scan_us) adds the board timing current firmware sends."""
     values = values if values is not None else [0] * (rows * cols)
-    return f'M,{rows},{cols},{sat},' + ','.join(map(str, values))
+    line = f'M,{rows},{cols},{sat},' + ','.join(map(str, values))
+    if stamp:
+        line += ',seq={},t_us={},scan_us={}'.format(*stamp)
+    return line
 
 
 def csv_rows(path):
@@ -52,8 +58,11 @@ class TakeFormat(unittest.TestCase):
         self.assertTrue(ok, msg)
         anchor = cap._take.anchor_mono_ns
         frames = [[(i * 7 + k) % 3300 for k in range(18 * 64)] for i in range(5)]
+        # board clock = take clock + BOOT_US; each frame arrives 1 ms after its 66 ms scan ends
         for i, values in enumerate(frames):
-            cap.handle_line(m_line(values), anchor + (i + 1) * 70_000_000)
+            t = (i + 1) * 70_000_000
+            cap.handle_line(m_line(values, stamp=(i + 1, BOOT_US + (t - 67_000_000) // 1000, 66_000)), anchor + t)
+        cap.handle_line(f'K,300000000,{BOOT_US + 300_500}', anchor + 301_000_000)   # a clock ping's answer
         cap.handle_line('T,22.84', anchor + 400_000_000)
         cap.handle_line('H,41.3', anchor + 400_100_000)
         cap.handle_line('C,3.30,4700,270', anchor + 500_000_000)
@@ -67,9 +76,10 @@ class TakeFormat(unittest.TestCase):
     def test_folder_holds_manifest_and_one_file_per_stream(self):
         folder, _, frames = self.record()
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
-                         ['env.csv', 'events.csv', 'mat_status.csv', 'pressure.bin', 'take.json'])
+                         ['env.csv', 'events.csv', 'mat_status.csv', 'pressure.bin', 'pressure_time.csv', 'take.json'])
         m = json.loads((folder / 'take.json').read_text())
-        self.assertEqual((m['format'], m['schema_version'], m['take_id']), ('mde-take', 1, folder.name))
+        self.assertEqual((m['format'], m['schema_version'], m['take_id']), ('mde-take', 2, folder.name))
+        self.assertEqual((m['mat_time']['method'], m['mat_time']['quality']), ('board_clock', 'precise'))
         self.assertEqual(m['record_source'], 'unittest')
         self.assertEqual(m['stop_source'], 'unittest')
         self.assertIsNotNone(m['stopped_at'])
@@ -95,16 +105,19 @@ class TakeFormat(unittest.TestCase):
     def test_one_timebase_and_exact_values(self):
         folder, anchor, frames = self.record()
         data = (folder / 'pressure.bin').read_bytes()
-        fmt = struct.Struct('<q1152H')
+        fmt = struct.Struct('<q1152HIqI')
+        self.assertEqual(fmt.size, RECORD)
         for i, values in enumerate(frames):
             rec = fmt.unpack_from(data, i * RECORD)
             self.assertEqual(rec[0], (i + 1) * 70_000_000)
-            self.assertEqual(list(rec[1:]), values)
+            self.assertEqual(list(rec[1:1153]), values)
+            self.assertEqual(rec[1153:], (i + 1, BOOT_US + ((i + 1) * 70_000_000 - 67_000_000) // 1000, 66_000))
         env = csv_rows(folder / 'env.csv')
         self.assertEqual(env[1:], [['400000000', '22.84', ''], ['400100000', '', '41.3']])
         status = csv_rows(folder / 'mat_status.csv')
         self.assertEqual([r[1] for r in status[1:]],
-                         ['C,3.30,4700,270', 'I,scan_ms=66.0,fps=14.2,dropped=0,sensor=BME280@0x76', 'P,-12'])
+                         [f'K,300000000,{BOOT_US + 300_500}', 'C,3.30,4700,270',
+                          'I,scan_ms=66.0,fps=14.2,dropped=0,sensor=BME280@0x76', 'P,-12'])
         events = csv_rows(folder / 'events.csv')
         self.assertEqual(events[0], ['t_ns', 'event', 'source', 'label'])
         self.assertEqual(events[1], ['0', 'start', 'unittest', folder.name])
@@ -159,6 +172,12 @@ class TakeFormat(unittest.TestCase):
         self.assertEqual(take.unix_ns(0), take.manifest['clock']['anchor_unix_ns'])
         self.assertTrue(take.stopped_cleanly)
         self.assertEqual(take.warnings, [])
+        # sample times: when each scan started (arrival - 1 ms - 66 ms), exact here
+        np.testing.assert_allclose(take.t_sample_ns, take.t_ns - 67_000_000, atol=1_000_000)
+        self.assertEqual(set(take.time_quality), {'precise'})
+        np.testing.assert_array_equal(take.board_seq, [1, 2, 3, 4, 5])
+        self.assertEqual(take.row_t_ns().shape, (5, 18))
+        self.assertLess(take.row_t_ns()[0, 0], take.row_t_ns()[0, 17])
         mm = load_take.load_take(folder, mmap=True)
         np.testing.assert_array_equal(mm.pressure, take.pressure)
         self.assertIn('5 frames', load_take.summary(take))
@@ -181,7 +200,8 @@ class TakeFormat(unittest.TestCase):
         csv_out = Path(self.tmp.name) / 'frames.csv'
         with contextlib.redirect_stdout(io.StringIO()):
             load_take.main([str(folder), '--frames-csv', str(csv_out)])
-        self.assertEqual(csv_rows(csv_out)[0], ['frame', 't_ns', 'sum', 'cells_gt_50', 'peak'])
+        self.assertEqual(csv_rows(csv_out)[0], ['frame', 't_ns', 't_sample_ns', 'time_quality', 'sum', 'cells_gt_50',
+                                                'peak'])
 
     def test_take_survives_a_crash(self):
         """While a take is open everything written so far is readable; torn tails are ignored."""

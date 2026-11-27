@@ -7,6 +7,7 @@ import session_server
 from session_server import Capture
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 M_LINE = 'M,18,64,3174,' + ','.join(['0'] * 1152)
 
 

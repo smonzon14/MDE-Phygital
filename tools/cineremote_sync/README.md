@@ -227,7 +227,7 @@ Controls: **space** plays and pauses; **←/→** step a frame, **shift+←/→*
 |---|---|
 | Top bar | Record all / Stop all, Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk; **Clips** for the copies and 3D processing; and a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
 | camA, camB | Preview (about 12 fps, 640 px), REC badge with the phone's own elapsed time, battery, storage free and recording time left, format and fps, slate scene |
-| Pressure mat | Heat map (same colours as the full viewer) with Decouple, full scale, noise floor and Tare; total load, contact area, peak, saturated cells |
+| Pressure mat | Heat map (same colours as the full viewer) with Decouple, full scale, noise floor and Tare; total load, contact area, peak, saturated cells. **USB / Bluetooth** picks how the board is read (kept in `mat_link.local.json`; not during a take); over Bluetooth the status shows frames received of those the board had for the link. Either link records precise mat timing: the board stamps every frame and the recorder pings its clock during the take, so `pressure_time.csv` has each frame's scan time within about ±3 to 4 ms (see `docs/session_format.md`, Mat sample times). **board … °C** is the PCB's own temperature (its clock chip), a degree or two above the room |
 | Live 3D | The person in 3D now, with the cameras, tags and (if registered) the mat; 2D skeletons on the previews |
 | Heart rate | bpm, the last 2–10 minutes of bpm and beat intervals, RMSSD, strap battery |
 | Room | Temperature and humidity from the board's BME280 |
@@ -322,13 +322,15 @@ take.manifest['cameras']['camA']   # the phone, its start time, clip length, com
 .venv/bin/python align_video.py --take sessions/T0001_20261124_145403 --markers markers.csv
 ```
 
-It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (or `--video-a` / `--video-b`) and writes `aligned_frames.csv` there, with each mat frame's `t_ns` and the matching frame of each camera. Two taps (start and end) also correct for clock drift. It needs `ffprobe` (`brew install ffmpeg`).
+It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (or `--video-a` / `--video-b`) and writes `aligned_frames.csv` there, with each mat frame's sample time (`t_sample_ns`, from `pressure_time.csv`; arrival `t_ns` for a take without it) and the matching frame of each camera. Two taps (start and end) also correct for clock drift. It needs `ffprobe` (`brew install ffmpeg`).
 
 ## Files
 
 | File | |
 |---|---|
 | `session_server.py` | The recorder: mat, heart rate, Record all / Stop all, HTTP API |
+| `mat_ble.py` | The mat board over Bluetooth LE: scanning, the message format, frame decoding, commands |
+| `mat_time.py` | When each mat frame was scanned: board clock + clock pings, or an approximate fit for older takes; writes `pressure_time.csv` (`python mat_time.py --all sessions` to redo) |
 | `cameras.py` | The phones: discovery, Keychain passwords, slots, previews, record commands, simulated phones |
 | `transfers.py` | Wi-Fi clip copies: which clip, the queue, retries, take.json updates (no pymobiledevice3 here) |
 | `ios_transfer_worker.py` | The part that talks to the phones (pymobiledevice3), run as a separate process in `.venv-ios` |
@@ -346,7 +348,7 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 | `patch_cineremote_onebutton.py` | The alternative CineRemote-window setup |
 | `requirements.txt`, `requirements-ios.txt`, `requirements-pose.txt` | The recorder's packages (`.venv`), Wi-Fi transfer's (`.venv-ios`), and 3D pose's (`.venv-pose`) |
 | `models/`, `calibration/` | The pose models (downloaded by setup.sh) and lens calibrations (gitignored) |
-| `capture.local.sh`, `cameras.local.json` | This Mac's settings, including each phone's UDID (gitignored) |
+| `capture.local.sh`, `cameras.local.json`, `mat_link.local.json` | This Mac's settings, including each phone's UDID and the mat link (gitignored) |
 
 ## Tests
 

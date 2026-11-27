@@ -9,6 +9,12 @@ cd firmware/mat18x64
 pio run -t upload
 ```
 
+For the 18×64 PCB (`../../pcb_18x64_jst`, ESP32-S3-WROOM-1-N16R2), use `pio run -e pcb -t upload` instead: same pins, but the module has 2 MB quad PSRAM rather than the devboard's 8 MB octal. A new board's flash is blank, so until the first upload it restarts every couple of seconds and drops off USB; the upload still catches it, no BOOT button needed. Close MDE Capture first, since it opens the port as soon as it appears.
+
+On the PCB only:
+- **Status LED (D1):** solid while the board is powered. It blinks once (300 ms) when the board has finished booting, flashes once quickly when MDE Capture starts a take and twice when it stops one. MDE Capture sends `L,start` / `L,stop` over USB for that; the board answers the same line.
+- **Real-time clock (U11, RV-3032):** from the factory it doesn't switch to the CR1220 cell, so it stops whenever USB power goes. At every boot the firmware checks the clock's EEPROM and, only if needed, saves the switchover setting there (level switching to the cell, no charging). Set the time once over USB with `R,<unix seconds, UTC>`; the board answers `R,<its new time>`. The `I` line then carries `rtc=ok|unset|none`, `rtc_utc` (the clock's time, UTC), `rtc_backup` (`on` once saved; `written` on the boot that saved it) `rtc_on_battery` (1 once it has run on the cell since the time was set) and `rtc_temp` (the clock chip's temperature sensor, °C; it sits on the board, so it reads a degree or two above the room, and MDE Capture shows it on the mat card as "board … °C"). `rtc=unset` means it lost power with no working cell: set the time again.
+
 Use the devboard's **USB** (native) port. Then open `../demo/viewer/index.html` in Chrome or Edge, click **Connect USB**, and pick **USB JTAG/serial debug unit**. Close `pio device monitor` first; only one program can hold the port.
 
 ## Bluetooth
@@ -38,14 +44,16 @@ The board tells the viewer its circuit values (4.7 kΩ pulldown, 270 Ω row = 22
 One line each, on native USB:
 
 ```
-M,18,64,<sat_mV>,<r1c1>,...,<r18c64>   every frame: column voltages in mV, row-major
+M,18,64,<sat_mV>,<r1c1>,...,<r18c64>,seq=<n>,t_us=<µs>,scan_us=<µs>   every frame: column voltages in mV, row-major, then its timing
 C,3.30,4700,270                        every second: row drive V, pulldown Ω, row Ω
 I,scan_ms=..,fps=..,dropped=..,sensor=BME280@0x76,ble=on,ble_fps=..,ble_dropped=..,ble_kBps=..,mtu=..,ble_dbm=-12   every second
 T,22.84                                every 2 s: BME280 temperature, °C
 H,41.3                                 every 2 s: BME280 relative humidity, % (not on a BMP280)
 ```
 
-`dropped` counts frames skipped because nothing was reading the USB port. `ble` is `on` while a viewer is connected over Bluetooth, `adv` while advertising, and `off` while advertising is paused for USB; `ble_dbm` is the transmit power; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
+Every frame carries the board's own timing, so a recorder can tell when it was scanned however late it arrives (over Bluetooth that varies by 100 ms and more): `seq` is the frame number since boot (a gap means frames were skipped), `t_us` the board's clock (µs since boot, `esp_timer_get_time()`) when the scan started, `scan_us` how long the scan took (the 18 rows are read one after another across it). Over Bluetooth the same three values come first in each frame message (`S`, see `include/ble_link.h`). MDE Capture keeps them in every take and pings the board's clock once a second during a take with `K,<number>`; the board answers `K,<number>,<its clock in µs when the ping arrived>` on the link it came from. Together these pin each frame to the take's clock within about ±3 to 4 ms (`tools/cineremote_sync/mat_time.py`). Firmware from before 2026-11-25 sends neither.
+
+`dropped` counts frames skipped because nothing was reading the USB port. `adc_stalls` counts ADC conversions that never finished since boot (each is skipped after 200 µs instead of hanging the scan; it should stay 0), and `reset` says why the board last started (`panic` or `int_wdt` means it crashed). `ble` is `on` while a viewer is connected over Bluetooth, `adv` while advertising, and `off` while advertising is paused for USB; `ble_dbm` is the transmit power; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
 
 ## Tuning
 

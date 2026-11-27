@@ -15,6 +15,7 @@ import pose_settings
 from tests.test_transfers import PHONE_A, PHONE_B, Rig, clip, make_take, wait_for
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 logging.getLogger('mde.processing').setLevel(logging.ERROR)     # the crash test's worker log is expected
 
 

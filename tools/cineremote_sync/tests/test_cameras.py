@@ -23,6 +23,7 @@ from cameras import CameraManager, FakeCameraSession, MemoryPasswords, SlotConfi
 from session_server import Capture, Orchestrator, make_handler
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 logging.getLogger('mde.cameras').setLevel(logging.CRITICAL)
 HERE = Path(__file__).resolve().parent.parent
 

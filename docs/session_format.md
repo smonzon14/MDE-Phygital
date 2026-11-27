@@ -1,4 +1,4 @@
-# Take folder format (schema 1)
+# Take folder format (schema 2)
 
 `tools/cineremote_sync/session_server.py` writes one folder per take. A take runs from the dashboard's **Record all** (POST `/api/record_all`, which also starts both iPhones) to **Stop all** (POST `/api/stop_all`). It can also be started with POST `/api/start` and `/api/stop`, which leave the phones alone: the mat viewer's fallback buttons and CineRemote's patched window use these. `tools/cineremote_sync/load_take.py` reads it back.
 
@@ -6,6 +6,7 @@
 sessions/T0001_20261124_145403/
 ├── take.json         manifest: what's in the folder, the clock, the devices, camera slots, warnings
 ├── pressure.bin      mat frames: fixed-size binary records
+├── pressure_time.csv when each mat frame was scanned (written right after the take; see Mat sample times)
 ├── hr.csv            heart-rate notifications (only when the recorder runs with --hr-name)
 ├── env.csv           BME280 temperature / humidity (T and H lines)
 ├── mat_status.csv    the board's other text lines, verbatim (I status, C circuit, ...)
@@ -29,7 +30,7 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
 - **One clock.** Every row in every file has `t_ns`: int64 nanoseconds since the take started, on the recording Mac's monotonic clock. The Unix time of the start is stored once, so `unix_ns = clock.anchor_unix_ns + t_ns`.
 - **Binary pressure, text for the rest.** A frame is 1,152 numbers about 14 times a second, so it gets fixed-size binary records: 2,312 bytes a frame whatever it holds (about 33 kB/s, 120 MB an hour), where the old JSON lines took 2.5–6 kB depending on load and had to be parsed number by number. A fixed size means frame *i* is at byte `i × 2312`, numpy or MATLAB reads the whole file in one call, and a crash can only damage the last record, which readers detect and drop. It isn't compressed, because compression would break both of those; `load_take.py --npz` writes a compressed copy. Everything else arrives at 1 Hz or less, so it stays as CSV you can open in anything.
 - **Append-only and crash-safe.** Files are created when the take starts and only appended to. Each pressure record is one unbuffered write; CSV rows are flushed line by line; everything is fsynced every 5 s and at stop. `take.json` is written at start and rewritten at stop, each time atomically (written to a temporary file, then renamed), so it is never half-written. If the recorder dies mid-take, everything up to the moment it died is readable; only the stop time and the row counts are missing from `take.json`, and those come from the files themselves.
-- **No derived data.** The old per-frame summary CSV (sum, active cells, peak) is `python load_take.py <take> --frames-csv out.csv`.
+- **Raw data stays raw.** Files hold what arrived, as it arrived. The one thing worked out from them, the mat's sample times, goes in its own file (`pressure_time.csv`) with a label saying how good it is, and can be recomputed. The old per-frame summary CSV (sum, active cells, peak) is `python load_take.py <take> --frames-csv out.csv`.
 
 ## The clock
 
@@ -45,7 +46,8 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
 ```
 
 - `t_ns` is `time.monotonic_ns()` at the moment the data reached the recorder, minus `anchor_monotonic_ns` (read at start, right after `anchor_unix_ns`). The start event is at `t_ns = 0`; the stop event at `stop_t_ns`.
-- These are **host receipt times, not sensor sample times.** A mat frame is timestamped when its line finished arriving over USB, roughly one USB transfer after the scan; frames that complete in the same read share a time. A heart-rate notification is timestamped when bleak delivered it, a Bluetooth connection interval or more after the strap sent it, and the strap's own bpm is heavily smoothed. Use physical sync marks against the cameras (see `align_video.py`), not these times, for anything frame-accurate.
+- These are **host receipt times, not sensor sample times.** A mat frame is timestamped when it finished arriving: over USB a few ms after its scan ended, very evenly; over Bluetooth 10 to a few hundred ms after, unevenly. A heart-rate notification is timestamped when bleak delivered it, a Bluetooth connection interval or more after the strap sent it, and the strap's own bpm is heavily smoothed.
+- **For the mat, use the sample times in `pressure_time.csv`** (`take.t_sample_ns` in `load_take.py`), not `pressure.bin`'s `t_ns`: see [Mat sample times](#mat-sample-times-pressure_timecsv). The 3D skeleton's `t_ns` are already when the camera frames were taken. Tap the mat in view of both cameras to check the cameras against the mat.
 - The monotonic clock never jumps (NTP, time-zone changes) but does not advance while the Mac sleeps. Keep the Mac awake during a take.
 
 ## take.json
@@ -53,7 +55,7 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
 ```json
 {
   "format": "mde-take",
-  "schema_version": 1,
+  "schema_version": 2,
   "take_id": "T0001_20261124_145403",
   "record_source": "dashboard",
   "stop_source": "dashboard",
@@ -84,6 +86,7 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
              "phone_start": {...}, "recorded_duration_s": 61.21, ...},
     "camB": {...}
   },
+  "mat_time": { ... },
   "warnings": []
 }
 ```
@@ -92,7 +95,8 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
 - `devices.mat` is a snapshot from the start of the take (anything unknown then is filled in at stop). Every I and C line received during the take is in `mat_status.csv`.
 - `devices.hr` is `null` when the recorder ran without `--hr-name`. The strap's state, liveness and battery are recorded at start and at stop.
 - `cameras` holds one entry per camera slot. See [Cameras](#cameras).
-- `warnings` lists anything that makes the take less than complete: heart rate not live at start, a phone that didn't start or stop recording, a slate that wasn't set, links lost during the take, no HR rows at all, frames of another shape, write errors. The `/api/record_all` and `/api/start` replies carry the start-time warnings too.
+- `warnings` lists anything that makes the take less than complete: heart rate not live at start, a phone that didn't start or stop recording, a slate that wasn't set, links lost during the take, no HR rows at all, frames of another shape, write errors, and mat sample times that are only approximate. The `/api/record_all` and `/api/start` replies carry the start-time warnings too.
+- `mat_time` says how the mat's sample times were worked out and how good they are: see [Mat sample times](#mat-sample-times-pressure_timecsv).
 
 Each stream entry has `name`, `file`, `format`, `description` and `count`. CSV streams add `header_rows: 1` and `columns` (name, type, units, description). The pressure entry is below.
 
@@ -100,15 +104,26 @@ Each stream entry has `name`, `file`, `format`, `description` and `count`. CSV s
 
 ```json
 {"name": "pressure", "file": "pressure.bin", "format": "binary-records",
- "byte_order": "little-endian", "header_bytes": 0, "record_bytes": 2312,
+ "byte_order": "little-endian", "header_bytes": 0, "record_bytes": 2328,
  "fields": [{"name": "t_ns", "type": "int64", "offset": 0, "units": "ns"},
-            {"name": "values", "type": "uint16", "offset": 8, "shape": [18, 64], "order": "row-major ...", "units": "mV"}],
- "numpy_dtype": [["t_ns", "<i8"], ["values", "<u2", [18, 64]]],
+            {"name": "values", "type": "uint16", "offset": 8, "shape": [18, 64], "order": "row-major ...", "units": "mV"},
+            {"name": "board_seq", "type": "uint32", "offset": 2312},
+            {"name": "board_us", "type": "int64", "offset": 2316, "units": "us"},
+            {"name": "scan_us", "type": "uint32", "offset": 2324, "units": "us"}],
+ "numpy_dtype": [["t_ns", "<i8"], ["values", "<u2", [18, 64]], ["board_seq", "<u4"], ["board_us", "<i8"], ["scan_us", "<u4"]],
  "rows": 18, "cols": 64, "units": "mV", "saturation_mv": 3174,
  "count": 856, "rejected_lines": 0, "shape_mismatch": 0, "mean_rate_hz": 13.96}
 ```
 
-One record per `M` line received during the take, in arrival order; no header. A record is `t_ns` (int64) followed by the frame's `rows × cols` values (uint16) in the firmware's order: row 1 columns 1 to 64, then row 2, and so on. Values are the column voltages in mV, exactly as sent (`saturation_mv` is the ADC ceiling the board reported). Legacy `F` boards store raw ADC counts instead, with `units: "raw_adc"`.
+One record per frame received during the take (an `M` line over USB, an `S` message over Bluetooth), in arrival order; no header. A record is `t_ns` (int64, arrival time), the frame's `rows × cols` values (uint16) in the firmware's order (row 1 columns 1 to 64, then row 2, and so on), then the board's own timing for that frame:
+
+- `board_seq`: the board's frame number since it booted. A gap means the board skipped frames (over Bluetooth: the link was busy).
+- `board_us`: the board's clock, µs since boot, when the scan of this frame started. `-1` if the frame came without it (firmware from before 2026-11-25).
+- `scan_us`: how long the scan took. Rows are read one after another across it, so row 18 is about 60 ms younger than row 1.
+
+Values are the column voltages in mV, exactly as sent (`saturation_mv` is the ADC ceiling the board reported). Over Bluetooth the board sends cells under 20 mV as 0. Legacy `F` boards store raw ADC counts instead, with `units: "raw_adc"`.
+
+Schema 1 takes (before 2026-11-25) have 2312-byte records: `t_ns` and the values only. Read `record_bytes` and `fields` (or `numpy_dtype`) from `take.json` rather than assuming either.
 
 - The number of complete records is `file size // record_bytes`. A leftover partial record can only come from a crash mid-write; ignore it.
 - A take has one shape, the one live at start. Frames of another shape are not recorded: they are counted in `shape_mismatch`, logged once as a `pressure_shape_changed` event, and listed in `warnings`.
@@ -119,20 +134,57 @@ Reading it without `load_take.py`:
 ```python
 import json, os, numpy as np
 s = next(s for s in json.load(open('take.json'))['streams'] if s['name'] == 'pressure')
-dt = np.dtype([('t_ns', '<i8'), ('values', '<u2', (s['rows'], s['cols']))])
+dt = np.dtype([(f[0], f[1], tuple(f[2])) if len(f) > 2 else tuple(f) for f in s['numpy_dtype']])
 rec = np.fromfile('pressure.bin', dtype=dt, count=os.path.getsize('pressure.bin') // dt.itemsize)
-frames, t_ns = rec['values'], rec['t_ns']   # (n, 18, 64), (n,)
+frames, t_ns = rec['values'], rec['t_ns']   # (n, 18, 64), (n,); arrival times: see pressure_time.csv
 ```
 
 ```matlab
-rec = 2312; n = floor(dir('pressure.bin').bytes / rec);
+rec = 2328; n = floor(dir('pressure.bin').bytes / rec);   % 2312 for schema 1 takes
 fid = fopen('pressure.bin', 'r', 'ieee-le');
 t_ns = fread(fid, n, 'int64=>int64', rec - 8);
 fseek(fid, 8, 'bof');
-v = fread(fid, [1152, n], '1152*uint16=>uint16', 8);
+v = fread(fid, [1152, n], '1152*uint16=>uint16', rec - 2304);
 P = permute(reshape(v, 64, 18, n), [2 1 3]);   % 18 x 64 x frames
 fclose(fid);
+T = readtable('pressure_time.csv');            % T.t_sample_ns: when each frame was scanned
 ```
+
+## Mat sample times (pressure_time.csv)
+
+When each frame's scan actually started, on the take clock. `tools/cineremote_sync/mat_time.py` works them out from the take's own files when the take stops (or later: `python mat_time.py <take>`, `--all sessions`), writes `pressure_time.csv`, and records how in `take.json` `mat_time`. Nothing in `pressure.bin` changes.
+
+`record, t_ns, t_sample_ns, scan_ns, board_seq, segment, quality`: one row per `pressure.bin` record, in the same order.
+
+- `t_sample_ns`: when the scan started (take clock, ns). Row `r` of `R` (0-based) was read between `t_sample_ns + r × scan_ns / R` and `t_sample_ns + (r + 1) × scan_ns / R`; `take.row_t_ns()` gives each row's middle.
+- `t_ns`: the arrival time, copied from `pressure.bin` so the file can be joined on its own.
+- `board_seq`: the board's frame number (empty without board timing). `segment`: which boot of the board (0, then 1, ... if it restarted mid-take).
+- `quality`, on every row, so the label travels with the numbers:
+
+| quality | method | what it means |
+|---|---|---|
+| `precise` | `board_clock` | The frame came with the board's timing, and the recorder pinged the board's clock during the take. Spacing between frames is exact; the offset to the take clock is within `accuracy_ms.absolute`, about ±3 to 4 ms on both links (tested 2026-11-25). |
+| `relative` | `board_clock` | Board timing but no pings answered: spacing exact, but every time is late by the link's shortest delay (a few ms over USB, more over Bluetooth). |
+| `approximate` | `arrival_fit` | Recorded before the board sent its timing (schema 1 takes, and any frame without it). Rebuilt from arrival times: the board scans at a steady rate, so its rate is fitted to the earliest-arriving frames, and skipped frames are placed from the board's per-second counters. Claimed accuracy, kept conservative: USB ±3 ms between frames, ±5 ms overall; Bluetooth ±15 ms, ±40 ms. Such a take also gets a line in `warnings`. |
+
+How the board timing works: the firmware stamps every frame with its frame number, its clock at the start of the scan and the scan's duration. Once a second during a take the recorder sends `K,<take t_ns>`; the board answers `K,<t_ns>,<its clock in µs when the ping arrived>`, kept in `mat_status.csv`. The board's reading must lie between the ping leaving and its answer arriving, and each frame's scan must have ended before it arrived; together these pin the board's clock to the take clock (per 30 s, smoothed over ±10 min, which also follows the crystal's slow drift).
+
+```json
+"mat_time": {
+  "version": 1, "computed_at": "2026-11-25T17:38:12-05:00", "file": "pressure_time.csv",
+  "frames": 1840, "link": "ble", "method": "board_clock", "quality": "precise",
+  "accuracy_ms": {"between_frames": 0.1, "absolute": 3.28},
+  "summary": "Board clock: frame spacing exact; offset to the take clock within ±3.3 ms (clock pings).",
+  "skipped_frames": 0, "board_restarts": 0, "unstamped_frames": 0,
+  "segments": [{"first_record": 0, "last_record": 1839, "frames": 1840, "board_seq": [3313, 5152],
+                "skipped_frames": 0, "rate_ppm": 2.01, "pings": 119, "windows": 4,
+                "offset_uncertainty_ms": {"median": 3.14, "max": 3.28}, "inconsistent_windows": 0,
+                "arrival_after_scan_ms": {"min": 2.66, "p50": 18.18, "p95": 31.68, "max": 97.6}}],
+  "columns": {...}
+}
+```
+
+`arrival_after_scan_ms` is how late frames reached the recorder after their scan ended: the Bluetooth queueing this file corrects for. `python mat_time.py --check-fallback <take>` runs the `arrival_fit` method on a board-timed take and reports how far it lands from the board's times; use it on a take with someone on the mat to tighten the Bluetooth claim above.
 
 ## hr.csv
 
@@ -157,7 +209,7 @@ Beat times are not sent. `load_take.py` estimates them like the HR monitor page 
 
 ## mat_status.csv
 
-`t_ns, line`: every other non-frame line from the board, verbatim: `I,key=value,...` status (fps, scan time, dropped frames, BLE state; about 1/s), `C,<V>,<pulldown Ω>,<row Ω>` circuit values (about 1/s), `P,<dBm>` replies, and anything unexpected such as boot messages after a reset. Lines over 400 characters (pieces of frames) are dropped and counted in the pressure stream's `rejected_lines`. `load_take.py` turns the I lines into columns (`take.mat_info`).
+`t_ns, line`: every other non-frame line from the board, verbatim: `I,key=value,...` status (fps, scan time, dropped frames, BLE state; about 1/s), `C,<V>,<pulldown Ω>,<row Ω>` circuit values (about 1/s), `K,<t_ns sent>,<board µs>` clock-ping answers (about 1/s, see Mat sample times), `P,<dBm>` replies, and anything unexpected such as boot messages after a reset. Lines over 400 characters (pieces of frames) are dropped and counted in the pressure stream's `rejected_lines`. `load_take.py` turns the I lines into columns (`take.mat_info`).
 
 ## events.csv
 
@@ -305,7 +357,10 @@ Files a tool writes into the take folder later are not part of the format and ar
 ```python
 from load_take import load_take
 take = load_take('sessions/T0001_20261124_145403')
-take.pressure      # (frames, 18, 64) uint16, mV            take.t_ns / take.t_s: (frames,)
+take.pressure      # (frames, 18, 64) uint16, mV            take.t_ns / take.t_s: (frames,) arrival times
+take.t_sample_ns   # (frames,) when each scan started: use these against pose3d / the cameras
+take.scan_ns, take.time_quality, take.mat_time, take.row_t_ns()   # see Mat sample times
+take.board_seq, take.board_us, take.scan_us                        # the board's timing (None for schema 1)
 take.hr            # dict of arrays per notification: t_ns, t_s, bpm, rr_ms (lists), rr_rejected, flags, ...
 take.beats         # dict of arrays per beat interval: t_ns (estimated), t_s, rr_ms, rejected, hr_row
 take.env           # t_ns, t_s, temp_c, humidity_pct (NaN where empty)
@@ -314,7 +369,7 @@ take.mat_info      # I lines as columns: t_ns, t_s, fps, scan_ms, dropped, senso
 take.manifest, take.warnings, take.unix_ns(t_ns)
 ```
 
-`load_take(folder, mmap=True)` memory-maps the pressure instead of reading it all. `take.warnings` adds what the loader noticed (no stop time, a partial last record or line, counts that disagree with `take.json`). From the shell:
+`load_take(folder, mmap=True)` memory-maps the pressure instead of reading it all. `take.warnings` adds what the loader noticed (no stop time, a partial last record or line, counts that disagree with `take.json`), and says so whenever the mat sample times are not `precise`. A take without `pressure_time.csv` gets its sample times worked out while loading. From the shell:
 
 ```sh
 python load_take.py sessions/T0001_...                        # summary
@@ -327,3 +382,5 @@ python load_take.py sessions/T0001_... --frames-csv out.csv   # per-frame sum, a
 ## Changing the format
 
 Bump `schema_version` when a reader of the old version would misread the new files (a changed record layout, a renamed or reordered column). Adding a stream, a manifest key or a trailing CSV column doesn't need a bump: readers look streams up by name and columns by header. (The camera-slot details and `camera_*` events were added this way, in schema 1.) `load_take.py` refuses schema versions newer than it knows.
+
+Schema 2 (2026-11-25) added the board's timing to every `pressure.bin` record (16 bytes after the values), and `pressure_time.csv` / `mat_time`. `load_take.py` reads both versions.

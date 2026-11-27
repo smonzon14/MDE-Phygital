@@ -30,6 +30,12 @@ constexpr uint8_t ADC_D  = 7;      // mux D SIG: COL49..64  (ADC1_CH6)
 constexpr uint8_t I2C_SCL = 12;
 constexpr uint8_t I2C_SDA = 13;
 
+#ifdef BOARD_PCB
+// --- 18x64 PCB only (pcb_18x64_jst/design.py); the pins above are the same there.
+constexpr uint8_t STATUS_LED = 48;  // D1 (green) through R4 1k to GND: high = on
+// RV-3032 RTC (U11) shares the I2C bus above, at 0x51. Its INT on GPIO14 is unused.
+#endif
+
 }  // namespace pins
 
 namespace matrix {

@@ -479,7 +479,9 @@
     const lbl = (i) => `R${Math.floor(i / cols) + 1}×C${(i % cols) + 1}`;
     S.matInfo.replaceChildren(...[el('span', { text: `frame ${rec + 1}/${S.pIndex.length} · ` }), el('b', { text: `${Math.round(total).toLocaleString('en-US')} mV` }),
       el('span', { text: ` total · ${contact} cells` }), peak > 0 ? el('span', { text: ` · peak ${lbl(peakAt)} ${Math.round(peak)} mV` }) : null,
-      satN ? el('span', { class: 'warn-t', text: ` · ${satN} at the ADC ceiling` }) : null].filter(Boolean));
+      satN ? el('span', { class: 'warn-t', text: ` · ${satN} at the ADC ceiling` }) : null,
+      // frames are placed by their sample times; say so when those are estimates (takes before board timing)
+      p.time_quality && p.time_quality !== 'precise' ? el('span', { class: 'warn-t', text: ` · ${p.time_quality} timing`, title: p.time_summary || '' }) : null].filter(Boolean));
   }
   const MDE3D_ramp = (t) => (window.MDE3D ? MDE3D.ramp(t) : ramp(t));
 

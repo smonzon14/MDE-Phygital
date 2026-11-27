@@ -4,7 +4,13 @@
     from load_take import load_take
     take = load_take('sessions/T0001_20261124_145403')
     take.pressure        # (frames, rows, cols) uint16, in take.units (mV)
-    take.t_s             # (frames,) seconds since take start; take.t_ns is the exact int64
+    take.t_s             # (frames,) seconds since take start; take.t_ns is the exact int64: ARRIVAL times
+    take.t_sample_ns     # (frames,) int64: when each frame's scan started, take clock (pressure_time.csv /
+                         #   mat_time.py). Use these, not t_ns, to line the mat up with the cameras / pose3d.
+    take.scan_ns         # (frames,) scan durations: take.row_t_ns() gives each row's own time
+    take.time_quality    # (frames,) str per frame: 'precise' | 'relative' | 'approximate' | 'none'
+    take.mat_time        # how they were worked out (take.json "mat_time"): method, quality, accuracy_ms, ...
+    take.board_seq, take.board_us, take.scan_us   # the board's own timing per frame (None before schema 2)
     take.hr              # dict of arrays, one entry per notification: t_ns, t_s, bpm, rr_ms, ...
     take.beats           # dict of arrays, one entry per beat interval: t_ns, t_s, rr_ms, rejected
     take.env             # dict of arrays: t_ns, t_s, temp_c, humidity_pct (NaN where not sent)
@@ -21,8 +27,9 @@
                          #   src and conf are None for files from before worker 1.1; names
     take.camera_geometry # cameras.json (intrinsics, camera poses, tags, world frame), else None
 
-All times share one clock: host receipt time, ns since take start. take.unix_ns(t_ns)
-converts to Unix time. pandas users: pd.DataFrame(take.hr), pd.DataFrame(take.events).
+All times share one clock: ns since take start on the recording Mac. Most are host receipt times; mat sample
+times (t_sample_ns) and pose times are when things happened. take.unix_ns(t_ns) converts to Unix time.
+pandas users: pd.DataFrame(take.hr), pd.DataFrame(take.events).
 
 Command line:
     python load_take.py sessions/T0001_...                       # summary
@@ -43,7 +50,8 @@ import struct
 import sys
 
 FORMAT = 'mde-take'
-SUPPORTED_SCHEMA = 1
+SUPPORTED_SCHEMA = 2
+BOARD_FIELDS = ('board_seq', 'board_us', 'scan_us')     # schema 2: after the values in every record
 
 
 class TakeFormatError(ValueError):
@@ -76,13 +84,30 @@ def stream_info(manifest, name):
     return None
 
 
+def has_board_timing(entry):
+    """True for schema-2 pressure records (t_ns, values, board_seq, board_us, scan_us)."""
+    names = [f.get('name') for f in entry.get('fields') or []]
+    return all(k in names for k in BOARD_FIELDS)
+
+
+def pressure_dtype(entry):
+    """numpy dtype of one pressure.bin record."""
+    import numpy as np
+    rows, cols = int(entry['rows']), int(entry['cols'])
+    fields = [('t_ns', '<i8'), ('values', '<u2', (rows, cols))]
+    if has_board_timing(entry):
+        fields += [('board_seq', '<u4'), ('board_us', '<i8'), ('scan_us', '<u4')]
+    return np.dtype(fields)
+
+
 def pressure_file(folder, manifest):
     """(path, rows, cols, record_bytes, complete_records, leftover_bytes)."""
     entry = stream_info(manifest, 'pressure')
     if entry is None:
         raise TakeFormatError('take.json lists no pressure stream')
     rows, cols, record = int(entry['rows']), int(entry['cols']), int(entry['record_bytes'])
-    if record != 8 + 2 * rows * cols or entry.get('header_bytes', 0) != 0:
+    expected = 8 + 2 * rows * cols + (16 if has_board_timing(entry) else 0)
+    if record != expected or entry.get('header_bytes', 0) != 0:
         raise TakeFormatError(f'Unexpected pressure layout: {record} bytes per record for {rows}x{cols}')
     path = Path(folder) / entry['file']
     size = path.stat().st_size if path.exists() else 0
@@ -150,6 +175,9 @@ class Take:
         self.take_id = manifest.get('take_id')
         self.warnings = list(manifest.get('warnings') or [])
         self.t_ns = self.t_s = self.pressure = None
+        self.t_sample_ns = self.t_sample_s = self.scan_ns = self.time_quality = None
+        self.mat_time = None
+        self.board_seq = self.board_us = self.scan_us = None
         self.rows = self.cols = self.units = None
         self.hr = self.beats = self.env = self.mat_info = None
         self.events, self.status = [], []
@@ -170,6 +198,13 @@ class Take:
         """Unix time (ns) of take times (t_ns): anchor_unix_ns + t_ns."""
         import numpy as np
         return int(self.manifest['clock']['anchor_unix_ns']) + np.asarray(t_ns, dtype=np.int64)
+
+    def row_t_ns(self):
+        """(frames, rows) int64: when each row of each frame was read (the middle of its share of the scan).
+        The board reads the rows one after another, so in one frame row 18 is ~60 ms younger than row 1."""
+        import numpy as np
+        r = (np.arange(self.rows) + 0.5) / self.rows
+        return (self.t_sample_ns[:, None] + np.round(self.scan_ns[:, None] * r[None, :])).astype(np.int64)
 
     def __repr__(self):
         n = 0 if self.pressure is None else len(self.pressure)
@@ -243,6 +278,61 @@ def read_pose3d(path):
             'src': src, 'conf': conf, 'names': names}
 
 
+TIME_COLUMNS = ['record', 't_ns', 't_sample_ns', 'scan_ns', 'board_seq', 'segment', 'quality']
+
+
+def read_time_file(folder, count):
+    """pressure_time.csv -> list of rows [record, t_ns, t_sample_ns, scan_ns, board_seq, segment, quality] with
+    ints where present ('' -> None), or None if missing or not one row per pressure record."""
+    path = Path(folder) / 'pressure_time.csv'
+    if not path.exists():
+        return None
+    with open(path, newline='', encoding='utf-8') as f:
+        rows = list(csv.reader(f))
+    if not rows or rows[0] != TIME_COLUMNS or len(rows) - 1 != count:
+        return None
+    conv = lambda v: int(v) if v not in ('', None) else None
+    return [[conv(r[0]), conv(r[1]), conv(r[2]), conv(r[3]), conv(r[4]), conv(r[5]), r[6]] for r in rows[1:]]
+
+
+def _load_sample_times(take, count):
+    """take.t_sample_ns / scan_ns / time_quality / mat_time: from pressure_time.csv when it matches the current
+    method version, else worked out now with mat_time.py (not saved). Anything short of precise gets a warning,
+    so approximate times are never taken for measured ones."""
+    import numpy as np
+    try:
+        import mat_time
+    except ImportError:
+        mat_time = None
+    block = take.manifest.get('mat_time')
+    rows, note = None, ''
+    if block is not None and (mat_time is None or block.get('version') == mat_time.VERSION):
+        rows = read_time_file(take.folder, count)
+    if rows is None and mat_time is not None:
+        block, rows = mat_time.compute(take.folder, take.manifest)
+        rows = [[None if v == '' else v for v in r] for r in rows]
+        note = ' (worked out while loading; run mat_time.py on the take to save pressure_time.csv)'
+    if rows is None:
+        take.warnings.append('No mat sample times (pressure_time.csv missing, mat_time.py not found): '
+                             't_ns are arrival times only.')
+        return
+    take.mat_time = block
+    t_ns = take.t_ns.tolist()
+    fallback_scan = int(round(np.median([r[3] for r in rows if r[3] is not None]))) if any(
+        r[3] is not None for r in rows) else 0
+    take.t_sample_ns = np.array([r[2] if r[2] is not None else t for r, t in zip(rows, t_ns)], dtype=np.int64)
+    take.scan_ns = np.array([r[3] if r[3] is not None else fallback_scan for r in rows], dtype=np.int64)
+    take.time_quality = np.array([r[6] for r in rows], dtype=str)
+    take.t_sample_s = take.t_sample_ns / 1e9
+    quality = (block or {}).get('quality')
+    if quality in ('approximate', 'relative'):
+        text = block.get('summary', f'Mat sample times are {quality}.') + note
+        if block.get('summary') not in take.warnings:
+            take.warnings.append(text)
+    elif note:
+        take.warnings.append('Mat sample times' + note)
+
+
 def load_take(folder, mmap=False):
     """Read a take folder. With mmap=True the pressure array is a read-only memory map
     (useful for long takes); otherwise it is an ordinary in-memory array."""
@@ -258,7 +348,7 @@ def load_take(folder, mmap=False):
     path, rows, cols, record, count, leftover = pressure_file(folder, manifest)
     entry = stream_info(manifest, 'pressure')
     take.rows, take.cols, take.units = rows, cols, entry.get('units')
-    dtype = np.dtype([('t_ns', '<i8'), ('values', '<u2', (rows, cols))])
+    dtype = pressure_dtype(entry)
     assert dtype.itemsize == record
     if leftover:
         take.warnings.append(f'{path.name} ends with a partial record ({leftover} bytes ignored).')
@@ -273,6 +363,9 @@ def load_take(folder, mmap=False):
     take.t_ns = records['t_ns'] if mmap else records['t_ns'].copy()
     take.pressure = records['values'] if mmap else np.ascontiguousarray(records['values'])
     take.t_s = take.t_ns / 1e9
+    if has_board_timing(entry):
+        take.board_seq, take.board_us, take.scan_us = (np.array(records[k]) for k in BOARD_FIELDS)
+    _load_sample_times(take, count)
 
     def table(name):
         result = read_csv(folder, name, manifest)
@@ -375,7 +468,10 @@ def frame_summary(take, threshold=50):
     """Per frame: sum of values, cells above threshold, peak (what pressure_summary.csv used to hold)."""
     import numpy as np
     flat = take.pressure.reshape(len(take.pressure), -1)
-    return {'frame': np.arange(len(flat)), 't_ns': take.t_ns,
+    out = {'frame': np.arange(len(flat)), 't_ns': take.t_ns}
+    if take.t_sample_ns is not None:
+        out.update(t_sample_ns=take.t_sample_ns, time_quality=take.time_quality)
+    return {**out,
             'sum': flat.sum(axis=1, dtype=np.int64), f'cells_gt_{threshold}': (flat > threshold).sum(axis=1),
             'peak': flat.max(axis=1) if len(flat) else np.zeros(0, dtype=np.uint16)}
 
@@ -385,6 +481,11 @@ def export_npz(take, path):
     import numpy as np
     arrays = {'pressure': np.asarray(take.pressure), 't_ns': np.asarray(take.t_ns),
               'manifest_json': np.array(json.dumps(take.manifest))}
+    if take.t_sample_ns is not None:
+        arrays.update(t_sample_ns=take.t_sample_ns, scan_ns=take.scan_ns, time_quality=take.time_quality,
+                      mat_time_json=np.array(json.dumps(take.mat_time)))
+    if take.board_us is not None:
+        arrays.update(board_seq=take.board_seq, board_us=take.board_us, scan_us=take.scan_us)
     if take.hr is not None:
         arrays.update(hr_t_ns=take.hr['t_ns'], hr_bpm=take.hr['bpm'], beat_t_ns=take.beats['t_ns'],
                       beat_rr_ms=take.beats['rr_ms'], beat_rejected=take.beats['rejected'])
@@ -421,6 +522,15 @@ def summary(take):
                      f'(median interval {np.median(dt):.1f} ms, longest {dt.max():.0f} ms)')
     else:
         lines.append(f'  pressure: {n} frames')
+    mt = take.mat_time
+    if mt:
+        acc = mt.get('accuracy_ms') or {}
+        text = f'  mat sample times: {mt.get("method")}, {mt.get("quality")}'
+        if acc.get('absolute') is not None:
+            text += f' (±{acc["absolute"]} ms against the take clock)'
+        if mt.get('skipped_frames'):
+            text += f', {mt["skipped_frames"]} frame(s) skipped by the board'
+        lines.append(text)
     if take.hr is not None:
         bpm = take.hr['bpm']
         text = f'  heart rate: {len(bpm)} notifications'

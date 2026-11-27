@@ -2,7 +2,7 @@
 
 GET /api/playback/<take_id>/summary               everything small, as JSON (see Playback.summary)
 GET /api/playback/<take_id>/pose3d.bin            the 3D skeleton, binary (POSE3D_LAYOUT)
-GET /api/playback/<take_id>/pressure_index.bin    float64 little-endian: t_s of every pressure record
+GET /api/playback/<take_id>/pressure_index.bin    float64 little-endian: sample time (t_s) of every pressure record
 GET /api/playback/<take_id>/file/<name>           pressure.bin and the take's clips, with HTTP Range
 
 Take ids are checked like Orchestrator.reveal: letters, digits, '_', '-', '.'; a folder directly inside the
@@ -32,7 +32,8 @@ POSE3D_LAYOUT = ('little-endian: 8 bytes magic "MDEP3D2\\0", uint32 n (frames), 
                  'float64 t_s[n] at 16; float32 xyz[n][m][3] (m, NaN = dropped) at 16 + 8n; float32 err_px[n][m] '
                  '(NaN = dropped) at 16 + 8n + 12nm; uint8 src[n][m] (2 two cameras, 1 one camera, 0 interpolated, '
                  '255 unknown) at 16 + 8n + 16nm; float32 conf[n][m] (NaN unknown) at 16 + 8n + 17nm')
-PRESSURE_INDEX_LAYOUT = 'little-endian float64 t_s[count]: the take-clock time of every complete record'
+PRESSURE_INDEX_LAYOUT = ('little-endian float64 t_s[count]: every complete record\'s sample time (scan start, '
+                         'pressure_time.csv) on the take clock, or its arrival time when unknown')
 CAM_COLORS = {'camA': '#fca50a', 'camB': '#4cc9f0'}
 
 
@@ -254,21 +255,39 @@ class Playback:
             path, _, _, record, count, _ = load_take.pressure_file(folder, manifest)
         except (load_take.TakeFormatError, OSError) as e:
             raise HttpError(404, f'no pressure frames: {e}') from None
-        return self._cached('pressure_index', path, lambda: self._pressure_index(path, record, count))
+        timefile = folder / 'pressure_time.csv'
+        key = timefile if timefile.exists() else path      # rebuilt when the sample times are (re)written
+        return self._cached('pressure_index', key,
+                            lambda: self._pressure_index(folder, manifest, path, record, count))
 
     @staticmethod
-    def _pressure_index(path, record, count):
+    def _pressure_index(folder, manifest, path, record, count):
+        """Each record's sample time (scan start) when known, else its arrival time; never decreasing."""
+        times = None
+        rows = load_take.read_time_file(folder, count)
+        if rows is None:
+            try:
+                import mat_time
+                _, rows = mat_time.compute(folder, manifest)
+            except Exception:
+                rows = None
+        if rows is not None and len(rows) == count and all(r[2] not in (None, '') for r in rows):
+            times = [int(r[2]) for r in rows]
+        if times is None:
+            times = []
+            per = max(1, (1 << 20) // record)
+            with open(path, 'rb') as f:
+                while len(times) < count:
+                    chunk = f.read(record * min(per, count - len(times)))
+                    n = len(chunk) // record
+                    if n == 0:
+                        break
+                    times.extend(struct.unpack_from('<q', chunk, i * record)[0] for i in range(n))
         out = array('d')
-        per = max(1, (1 << 20) // record)
-        with open(path, 'rb') as f:
-            done = 0
-            while done < count:
-                chunk = f.read(record * min(per, count - done))
-                n = len(chunk) // record
-                if n == 0:
-                    break
-                out.extend(struct.unpack_from('<q', chunk, i * record)[0] / 1e9 for i in range(n))
-                done += n
+        last = float('-inf')
+        for t in times:
+            last = max(last, t / 1e9)
+            out.append(last)
         if sys.byteorder != 'little':
             out.byteswap()
         return out.tobytes()
@@ -298,10 +317,14 @@ class Playback:
         try:
             path, rows, cols, record, count, _ = load_take.pressure_file(folder, m)
             entry = load_take.stream_info(m, 'pressure') or {}
+            mt = m.get('mat_time') or {}
             out['pressure'] = {'rows': rows, 'cols': cols, 'record_bytes': record, 'count': count,
                                'header_bytes': 0, 'units': entry.get('units'),
                                'saturation_mv': entry.get('saturation_mv'),
-                               'layout': 'little-endian records: int64 t_ns, then uint16 values[rows][cols]',
+                               'time_method': mt.get('method'), 'time_quality': mt.get('quality'),
+                               'time_summary': mt.get('summary'),
+                               'layout': 'little-endian records: int64 t_ns, then uint16 values[rows][cols] '
+                                         '(schema 2: then uint32 board_seq, int64 board_us, uint32 scan_us)',
                                'url': f'{base}/file/{path.name}', 'index_url': f'{base}/pressure_index.bin',
                                'index_layout': PRESSURE_INDEX_LAYOUT, 'size': path.stat().st_size}
         except (load_take.TakeFormatError, OSError):

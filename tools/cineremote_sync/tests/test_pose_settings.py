@@ -14,6 +14,7 @@ import session_server
 from session_server import Capture, Orchestrator, make_handler
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 
 
 class TestDashboardMarkup(unittest.TestCase):

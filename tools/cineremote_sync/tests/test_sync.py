@@ -8,6 +8,7 @@ from load_take import pressure_times_ns
 from session_server import Capture, parse_frame
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 
 
 class TestParse(unittest.TestCase):

@@ -48,6 +48,12 @@
   button.small { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
   button.link { background: none; border: 0; color: var(--muted); padding: 0 4px; }
   button.danger { color: var(--bad); border-color: #4a2b30; }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; }
+  .seg button + button { margin-left: -1px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button.on { background: #3a3220; border-color: var(--accent); color: var(--accent); position: relative; }
   select { padding: 4px 8px; }
   input[type="text"], input[type="password"], input[type="number"] { background: #0f1218; }
   input[type="number"] { width: 6.5ch; font-family: var(--mono); padding: 3px 6px; font-size: 13px; }
@@ -431,6 +437,10 @@
   <section class="card mat">
     <div class="head">Pressure mat <span class="note mono" id="matDims">18 × 64</span>
       <span class="state" id="matLink" style="display:inline-flex;align-items:center;gap:6px;font-weight:400;font-size:12px;color:var(--muted)"><span class="dot" id="matDot"></span><span id="matLinkText">waiting…</span></span>
+      <span class="seg" id="matLinkSeg" role="group" aria-label="How the mat board is read" hidden>
+        <button type="button" class="small" data-link="usb" title="Read the board over its USB cable">USB</button><button type="button" class="small" data-link="ble" title="Read the board over Bluetooth LE. It advertises only while nothing reads its USB port, so the recorder lets go of USB first. Frames are timestamped when they arrive, which over Bluetooth is later and less even than over USB.">Bluetooth</button>
+      </span>
+      <span class="note mono" id="matBoardTemp" hidden title="The mat board's own temperature, from the sensor in its clock chip (RV-3032). The ESP32 module and the regulator warm the board, so it reads above the room; the Room card has the BME280's room reading."></span>
       <span class="spacer"></span>
       <a class="note" href="/viewer?bridge=1" target="_blank" rel="noopener">Full viewer ↗</a>
     </div>
@@ -611,7 +621,6 @@ const app = {
   failures: 0,
   wasOffline: false,
   busy: null,                // 'starting' / 'stopping' while our own POST is out
-  reconnect: 0,              // bumped to force MJPEG streams to reopen
   serverMono: null,          // { mono_s, perf } to know the server's monotonic "now"
   lastActive: null,
 };
@@ -631,7 +640,6 @@ async function poll() {
     const r = await fetch('/api/latest', { cache: 'no-store' });
     if (!r.ok) throw Error(`HTTP ${r.status}`);
     const j = await r.json();
-    if (app.failures >= 3) app.reconnect++;          // the recorder came back: reopen the previews
     app.failures = 0;
     $('offline').hidden = true;
     onLatest(j);
@@ -1130,7 +1138,6 @@ function buildCamCard(slot) {
   const head = el('div', { class: 'head' }, el('span', { class: 'slotbadge', text: SLOT_LETTER[slot] }), u.name,
     el('span', { class: 'state' }, u.dot, u.stateText), el('span', { class: 'spacer' }), u.useLabel);
   u.img = el('img', { alt: `${slot} preview`, src: BLANK_IMG });
-  u.img.dataset.want = '';
   u.big = el('div', { class: 'big' });
   u.detail = el('div', { class: 'detail' });
   u.overlay = el('div', { class: 'overlay' }, u.big, u.detail);
@@ -1146,23 +1153,132 @@ function buildCamCard(slot) {
     const r = await post('/api/cameras/enable', { slot, enabled: want });
     if (!r.ok) { banner('error', [`${slot}: ${r.message || 'could not change'}`]); u.use.checked = !want; }
   });
-  u.img.addEventListener('error', () => {
-    // The stream broke (recorder restarted, network hiccup): open a fresh one in a moment.
-    if (!u.img.dataset.want) return;
-    setTimeout(() => { u.retry++; if (app.latest) renderCam(app.latest, slot); }, 2000);
-  });
   u.statsSig = '';
-  u.retry = 0;
+  u.want = '';            // the preview stream this tile should have open ('' = none)
+  u.stream = null;        // the open one: { url, ctrl, openedAt, frameAt, pending, busy }
+  u.endedAt = 0;          // when the last one ended or failed
+  u.shownUrl = null;      // blob: URL of the frame on screen
   camUi[slot] = u;
 }
 
-function setPreviewSrc(u, slot, key) {
+// ---- Preview streams ------------------------------------------------------------------
+// The recorder serves each phone's preview as MJPEG (/preview/<slot>.mjpg). An <img> pointed at it can't tell
+// when the stream has ended: Chrome fires neither 'error' nor 'load' and keeps the last frame, so after a phone
+// reconnect (the recorder ends a stream after 15 s without pictures) the tile stayed frozen while the phone was
+// live again. So the page reads the stream itself, shows each JPEG in the same <img>, reopens a stream that
+// ended, and reopens one that delivers nothing for PREVIEW_STALL_MS while the recorder says that phone is live.
+const PREVIEW_STALL_MS = 4000;
+const PREVIEW_REOPEN_MS = 2000;
+const CRLFCRLF = [13, 10, 13, 10];
+
+function setPreviewSrc(u, slot, key, live) {
   // No live preview while the tab is hidden or a take plays back (the browser allows 6 connections per host).
   const playing = !!(window.MDEPlayback && typeof window.MDEPlayback.isOpen === 'function' && window.MDEPlayback.isOpen());
-  const want = !document.hidden && !playing && key ? `/preview/${slot}.mjpg?k=${encodeURIComponent(key)}&r=${app.reconnect}.${u.retry}` : '';
-  if (u.img.dataset.want === want) return;
-  u.img.dataset.want = want;
-  u.img.src = want || BLANK_IMG;   // changing src closes the old MJPEG connection
+  const want = !document.hidden && !playing && key ? `/preview/${slot}.mjpg?k=${encodeURIComponent(key)}` : '';
+  const now = performance.now();
+  if (want !== u.want) {
+    u.want = want;
+    if (want) openPreview(u, want);
+    else { closePreview(u); showPreviewBlank(u); }
+    return;
+  }
+  if (!want) return;
+  const s = u.stream;
+  if (!s) {
+    if (now - u.endedAt >= PREVIEW_REOPEN_MS) openPreview(u, want);         // it ended: open a fresh one
+  } else if (live && now - Math.max(s.openedAt, s.frameAt) > PREVIEW_STALL_MS) {
+    openPreview(u, want);                                                    // open but silent while the phone is live
+  }
+}
+
+function closePreview(u) {
+  if (u.stream) { u.stream.ctrl.abort(); u.stream = null; }
+}
+
+function showPreviewBlank(u) {
+  u.img.src = BLANK_IMG;
+  if (u.shownUrl) { URL.revokeObjectURL(u.shownUrl); u.shownUrl = null; }
+}
+
+function openPreview(u, url) {
+  closePreview(u);
+  const s = { url, ctrl: new AbortController(), openedAt: performance.now(), frameAt: 0, pending: null, busy: false };
+  u.stream = s;
+  readPreview(u, s).catch(() => {}).finally(() => {
+    if (u.stream !== s) return;            // closed or replaced on purpose
+    u.stream = null;                       // ended or failed: setPreviewSrc opens a new one shortly
+    u.endedAt = performance.now();
+    s.ctrl.abort();
+  });
+}
+
+async function readPreview(u, s) {
+  const r = await fetch(s.url, { cache: 'no-store', signal: s.ctrl.signal });
+  if (!r.ok || !r.body) throw Error(`HTTP ${r.status}`);
+  const reader = r.body.getReader();
+  let buf = new Uint8Array(0);
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const joined = new Uint8Array(buf.length + value.length);
+    joined.set(buf); joined.set(value, buf.length);
+    buf = joined;
+    // Each part: --boundary CRLF headers (with Content-Length) CRLF CRLF <jpeg> CRLF
+    for (;;) {
+      const headEnd = indexOfBytes(buf, CRLFCRLF, 1024);
+      if (headEnd < 0) {
+        if (buf.length > 1024) throw Error('preview stream out of step');
+        break;
+      }
+      const head = new TextDecoder().decode(buf.subarray(0, headEnd));
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      if (!m) throw Error('preview part without a length');
+      const start = headEnd + 4, n = Number(m[1]);
+      if (buf.length < start + n) break;
+      const jpeg = buf.slice(start, start + n);
+      buf = buf.slice(start + n);
+      s.frameAt = performance.now();
+      presentPreview(u, s, jpeg);
+    }
+  }
+}
+
+function indexOfBytes(buf, pat, limit) {
+  const end = Math.min(buf.length, limit) - pat.length;
+  outer: for (let i = 0; i <= end; i++) {
+    for (let k = 0; k < pat.length; k++) if (buf[i + k] !== pat[k]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+// Decode off screen, then swap: the tile never shows a half-loaded or broken frame. Frames that arrive while one
+// is decoding replace each other (only the newest is shown).
+async function presentPreview(u, s, jpeg) {
+  s.pending = jpeg;
+  if (s.busy) return;
+  s.busy = true;
+  try {
+    while (s.pending && u.stream === s) {
+      const bytes = s.pending;
+      s.pending = null;
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+      try {
+        const probe = new Image();
+        probe.src = url;
+        await probe.decode();
+      } catch {
+        URL.revokeObjectURL(url);          // a bad frame: skip it
+        continue;
+      }
+      if (u.stream !== s) { URL.revokeObjectURL(url); break; }
+      u.img.src = url;
+      if (u.shownUrl) URL.revokeObjectURL(u.shownUrl);
+      u.shownUrl = url;
+    }
+  } finally {
+    s.busy = false;
+  }
 }
 
 function renderCam(L, slot) {
@@ -1182,7 +1298,7 @@ function renderCam(L, slot) {
 
   const pv = cam && cam.preview ? cam.preview : null;
   const live = !!(cam && cam.state === 'previewing' && pv && isNum(pv.age_ms) && pv.age_ms <= 2000);
-  setPreviewSrc(u, slot, cam ? cam.key : '');
+  setPreviewSrc(u, slot, cam ? cam.key : '', live);
 
   // overlay: why there's no live picture
   let big = '', detail = '';
@@ -1441,11 +1557,30 @@ function onMatStatus(L) {
   $('matDims').textContent = `${mat.rows} × ${mat.cols}`;
   const live = !!L.pressure_live;
   $('matDot').className = `dot ${live ? 'live' : (L.received_pressure ? 'warn' : 'bad')}`;
+  const info = (key) => { const m = new RegExp(`(?:^|,)${key}=(-?[\\d.]+)`).exec(L.last_info || ''); return m ? Number(m[1]) : null; };
   const fps = /(?:^|,)fps=([\d.]+)/.exec(L.last_info || '');
+  // Frames received here. Over Bluetooth also what the board had for the link each second (sent + the ones
+  // it had to drop), so a link that can't keep up shows. The I line's own fps counts USB frames only.
+  const rx = isNum(L.mat_rx_fps) ? L.mat_rx_fps : (fps ? Number(fps[1]) : null);
+  const bleOffered = (info('ble_fps') ?? 0) + (info('ble_dropped') ?? 0);
+  const rate = rx === null ? '' : (L.mat_link === 'ble' && bleOffered > 0
+    ? ` · ${rx.toFixed(1)} of ${bleOffered.toFixed(1)} fps` : ` · ${rx.toFixed(1)} fps`);
   $('matLinkText').textContent = live
-    ? `live${fps ? ` · ${Number(fps[1]).toFixed(1)} fps` : ''} · ${L.connected_port || ''}`
-    : `offline: ${L.serial_error || (L.received_pressure ? 'no recent frames' : 'no frames yet')}`;
+    ? `live${rate} · ${L.connected_port || ''}`
+    : (L.mat_link === 'ble' && L.serial_error && L.serial_error.startsWith('Bluetooth')
+      ? L.serial_error : `offline: ${L.serial_error || (L.received_pressure ? 'no recent frames' : 'no frames yet')}`);
+  const seg = $('matLinkSeg');
+  seg.hidden = !(L.mat_link === 'usb' || L.mat_link === 'ble');
+  for (const b of seg.querySelectorAll('button')) {
+    b.classList.toggle('on', b.dataset.link === L.mat_link);
+    b.setAttribute('aria-pressed', String(b.dataset.link === L.mat_link));
+    b.disabled = !!L.active && b.dataset.link !== L.mat_link;
+  }
   $('matLinkText').className = live ? '' : 'warn-t';
+  // Board temperature from the PCB's clock chip (rtc_temp on the I line); absent on the breadboard.
+  const boardTemp = live ? /(?:^|,)rtc_temp=(-?[\d.]+)/.exec(L.last_info || '') : null;
+  $('matBoardTemp').hidden = !boardTemp;
+  if (boardTemp) $('matBoardTemp').textContent = `board ${Number(boardTemp[1]).toFixed(1)} °C`;
   mat.live = live;
   if (mat.dirty) { paintMat(); mat.dirty = false; }
 }
@@ -1569,6 +1704,15 @@ $('floor').addEventListener('change', () => {
   if (Number.isFinite(v) && v >= 0) { mat.floorMv = Math.round(clamp(v, 0, 1000)); saveMatSettings(); }
   syncMatControls(); repaintMatNow();
 });
+// Mat link: USB or Bluetooth (not during a take; the recorder refuses then too).
+$('matLinkSeg').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button[data-link]');
+  if (!b || b.classList.contains('on') || b.disabled) return;
+  for (const x of $('matLinkSeg').querySelectorAll('button')) x.disabled = true;
+  const r = await post('/api/mat/link', { link: b.dataset.link });
+  banner(r.ok ? 'info' : 'error', [r.message || (r.ok ? 'Switched' : 'Could not switch')], r.ok ? 6000 : 8000);
+});
+
 $('tare').addEventListener('click', () => {
   if (!mat.frame) return;
   const snap = Float64Array.from(displayValues(mat.frame));

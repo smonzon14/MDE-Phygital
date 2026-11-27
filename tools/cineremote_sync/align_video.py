@@ -9,7 +9,8 @@ Markers CSV (see markers_template.csv): pressure_frame_index,camera_a_frame,came
 
 The videos default to the take's camera slots in take.json (<take_id>_camA.mov and
 <take_id>_camB.mov in the take folder). Writes aligned_frames.csv into the take folder.
-All take streams share one clock (t_ns), so the same mapping applies to HR and env rows.
+All take streams share one clock (t_ns), so the same mapping applies to HR and env rows. Mat frames are
+placed by their sample times (pressure_time.csv, mat_time.py) when the take has them, else by arrival.
 Needs ffprobe (ffmpeg) on PATH; no numpy.
 """
 import argparse
@@ -19,7 +20,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from load_take import TakeFormatError, pressure_times_ns, read_manifest
+from load_take import TakeFormatError, pressure_times_ns, read_manifest, read_time_file
 
 
 def pts(video):
@@ -95,6 +96,12 @@ def main():
         times = pressure_times_ns(args.take, manifest)
     except TakeFormatError as e:
         ap.error(str(e))
+    sample = read_time_file(args.take, len(times))
+    time_column, quality = 't_ns', 'arrival times (no pressure_time.csv: run mat_time.py on the take)'
+    if sample and all(r[2] is not None for r in sample):
+        times = [r[2] for r in sample]
+        time_column = 't_sample_ns'
+        quality = (manifest.get('mat_time') or {}).get('summary') or 'sample times'
     if not times:
         ap.error('No pressure frames in this take')
     cameras = manifest.get('cameras') or {}
@@ -116,10 +123,10 @@ def main():
     output = args.out or args.take / 'aligned_frames.csv'
     with output.open('w', newline='') as f:
         w = csv.writer(f, lineterminator='\n')
-        w.writerow(HEADER)
+        w.writerow([time_column if h == 't_ns' else h for h in HEADER])
         w.writerows(rows)
     print(f'Wrote {output} ({len(rows)} pressure frames aligned)')
-    print('WARNING: Take times are host receipt times; actual pressure acquisition latency is uncalibrated.')
+    print(f'Mat frames placed by {time_column}: {quality}')
     print('WARNING: This aligns recorded samples; it does NOT perform pose estimation or camera calibration.')
 
 

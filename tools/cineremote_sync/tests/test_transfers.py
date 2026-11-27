@@ -22,6 +22,7 @@ from session_server import Capture, Orchestrator
 from transfers import FakeBackend, TransferManager, clip_window, dest_name, fake_bytes, match_clips
 
 session_server.VERBOSE = False
+session_server.MAT_TIME_IN_BACKGROUND = False   # sample times at stop, before the test removes the folder
 HERE = Path(__file__).resolve().parent.parent
 UDID_A = '00000000-0000000000000001'
 UDID_B = '00000000-0000000000000002'
