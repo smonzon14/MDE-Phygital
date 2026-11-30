@@ -44,3 +44,6 @@ tools/cineremote_sync/hr.local.tmp
 *.mov
 *.mp4
 *.m4v
+# ml: environment and training runs (models, metrics, logs)
+ml/.venv/
+ml/runs/
