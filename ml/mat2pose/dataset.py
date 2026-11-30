@@ -1,8 +1,9 @@
 """Samples: a window of consecutive mat frames -> the skeleton at one of them.
 
 A window is M consecutive frames from one gap-free run (no frame the board skipped inside it). Its target is
-the skeleton at the middle of the scan of the LAST frame (target='last': causal, what a live system can do)
-or of the middle frame (target='center': uses a little of the future; better for offline reconstruction).
+the skeleton at the middle of the scan of the LAST frame (target='last': causal, what a live system can do),
+of the middle frame (target='center': uses a little of the future; better for offline reconstruction), or of
+the frame k frames before the end (target=k: k frames of future, window-1-k of past).
 
 Splits are by take or by subject, never by frame: neighbouring frames are nearly identical, so a frame-level
 split would put copies of the test set in the training set.
@@ -13,7 +14,7 @@ import numpy as np
 
 from . import augment, clean, contact
 
-DATA_DEFAULTS = {'window': 9, 'target': 'last', 'stride': 1, 'min_joint_fraction': 0.8}
+DATA_DEFAULTS = {'window': 13, 'target': 4, 'stride': 1, 'min_joint_fraction': 0.8}
 
 # model.body: the subject's measurements given to the model, each as (value - centre) / spread. Fixed adult
 # centres rather than training-set statistics: with a few people those would be a few points.
@@ -56,12 +57,29 @@ def check_body(takes, feats):
                          'Add them to subjects.json in the sessions folder ({"Name": {"height_cm": .., "weight_kg": ..}}).')
 
 
+def window_shape(window, target):
+    """(frames before the target, frames after it) in a window. target: 'last' (0 after), 'center', or an
+    integer number of frames after the target (e.g. window 13, target 4: 8 before, 4 after)."""
+    window = int(window)
+    if window < 1:
+        raise ValueError(f'data.window must be at least 1, not {window}')
+    if target == 'last':
+        ahead = 0
+    elif target == 'center':
+        ahead = window - 1 - window // 2
+    elif isinstance(target, int) and not isinstance(target, bool) and 0 <= target < window:
+        ahead = target
+    else:
+        raise ValueError(f"data.target: 'last', 'center' or a number of frames after the target (0 to "
+                         f'{window - 1} for a {window}-frame window), not {target!r}')
+    return window - 1 - ahead, ahead
+
+
 def sample_index(td, window, target, stride, min_fraction, in_contact=None):
     """(frame of the target, first frame of the window) for every usable window of one take. in_contact (n,)
     bool, from contact.window_contact: only windows with someone on the mat (None = all)."""
     out = []
-    back = window - 1 if target == 'last' else window // 2
-    ahead = 0 if target == 'last' else window - 1 - window // 2
+    back, ahead = window_shape(window, target)
     good = (td.target_w > 0).mean(axis=1) >= min_fraction
     for i in range(back, td.n - ahead, stride):
         start, end = i - back, i + ahead
@@ -76,7 +94,7 @@ def take_contact(td, cfg):
     if s is None:
         return None
     d = data_settings(cfg)
-    return contact.window_contact(contact.frame_contact(td.frames, s), d['window'], d['target'])
+    return contact.window_contact(contact.frame_contact(td.frames, s), *window_shape(d['window'], d['target']))
 
 
 class WindowDataset:

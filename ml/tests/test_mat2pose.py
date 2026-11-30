@@ -129,6 +129,17 @@ class Pairing(unittest.TestCase):
         self.assertGreater(gap, 0)
         for i, start in dataset.sample_index(td, 9, 'last', 1, 0.8):
             self.assertFalse(start < gap <= i, (start, i, gap))
+        # a window with future frames: 8 before the target, 4 after, and still never across the gap
+        self.assertEqual(dataset.window_shape(13, 4), (8, 4))
+        self.assertEqual(dataset.window_shape(9, 'center'), (4, 4))
+        self.assertEqual(dataset.window_shape(9, 'last'), (8, 0))
+        with self.assertRaises(ValueError):
+            dataset.window_shape(9, 9)
+        ahead = dataset.sample_index(td, 13, 4, 1, 0.8)
+        self.assertTrue(ahead)
+        for i, start in ahead:
+            self.assertEqual(i - start, 8)
+            self.assertFalse(start < gap <= i + 4, (start, i, gap))
 
     def test_mat_frame_from_the_registration(self):
         calib = self.root / 'calibration'
@@ -197,19 +208,29 @@ class Pairing(unittest.TestCase):
         on = contact.frame_contact(td.frames, contact.settings({}))
         t = td.t_mid_ns / 1e9
         np.testing.assert_array_equal(on, ~((t >= 5.0) & (t < 9.0)))       # blanket + fold short is not contact
-        ds = dataset.WindowDataset([td], {'data': {'window': 9}})
+        ds = dataset.WindowDataset([td], {'data': {'window': 9, 'target': 'last'}})
         self.assertGreater(ds.off_mat, 0)
         for _, i, start in ds.items:                                         # every window touches contact
             self.assertTrue(on[start:i + 1].any(), (start, i))
         frames = [i for _, i, _ in ds.items]
         self.assertTrue(any(5.0 <= t[i] < 5.6 for i in frames))              # it follows the person out for a window
         self.assertFalse(any(5.7 <= t[i] < 9.0 for i in frames))             # then stops
-        free = dataset.WindowDataset([td], {'data': {'window': 9, 'contact': None}})
+        free = dataset.WindowDataset([td], {'data': {'window': 9, 'target': 'last', 'contact': None}})
         self.assertEqual((free.off_mat, len(free)), (0, len(ds) + ds.off_mat))
-        off = contact.off_intervals(t, dataset.take_contact(td, {'data': {'window': 9}}))
+        off = contact.off_intervals(t, dataset.take_contact(td, {'data': {'window': 9, 'target': 'last'}}))
         self.assertEqual(len(off), 1)
         self.assertAlmostEqual(off[0][0], 5.0 + 8 * 0.0653, delta=0.1)       # the 9th frame after contact ended
         self.assertAlmostEqual(off[0][1], 9.0, delta=0.1)
+        # the default window (8 frames back, 4 ahead): follows the person out for 8 frames, and picks them up
+        # again 4 frames before they touch the mat
+        ds = dataset.WindowDataset([td], {})
+        for _, i, start in ds.items:
+            self.assertEqual(i - start, 8)
+            self.assertTrue(on[start:start + 13].any(), (start, i))
+        off = contact.off_intervals(t, dataset.take_contact(td, {}))
+        self.assertEqual(len(off), 1)
+        self.assertAlmostEqual(off[0][0], 5.0 + 8 * 0.0653, delta=0.1)
+        self.assertAlmostEqual(off[0][1], 9.0 - 4 * 0.0653, delta=0.1)
         with self.assertRaisesRegex(ValueError, 'unknown'):
             contact.settings({'data': {'contact': {'cells': 3}}})
 

@@ -2,8 +2,8 @@
   "data": {
     "joints": "body17",
     "frame": "tag:1",
-    "window": 9,
-    "target": "last",
+    "window": 13,
+    "target": 4,
     "stride": 1,
     "min_joint_fraction": 0.8,
     "max_pose_gap_ms": 90,

@@ -28,7 +28,7 @@ Each run writes `runs/<time>_<name>/` (gitignored): the config as used, `model.p
 Every run writes its predictions for the takes it was tested on, in `runs/<run>/[fold_<x>/]predictions/`. For a model trained earlier, `python -m mat2pose.evaluate runs/<run>/model.pt --playback` writes them.
 
 Open the take on the dashboard (**▶** in Recent takes) and pick the run under **Model**, top right. The held-out run is picked by default; "trained on this take" marks a run that saw the take during training.
-- **3D view:** the model's skeleton is violet, over the camera skeleton.
+- **3D view:** **Side by side** (the default) shows the cameras' skeleton and the model's (violet) in two views that turn and zoom together; the video columns shrink to the clips' width to make room. **Overlay** draws the model's skeleton over the cameras' in one view. The choice is remembered in the browser.
 - **Readout:** the bottom-right corner shows the error at the playhead and over the whole take.
 - **Timeline:** the `model` lane is coloured by error (green under 10 cm, amber under 20 cm, red above), so the moments the model gets wrong are easy to find. Hovering over the timeline shows the error at that time.
 - **Synced:** the videos and the mat play alongside, on the same clock.
@@ -50,9 +50,12 @@ Metrics are in millimetres:
   - A joint is missing (weight 0) where either neighbouring skeleton frame lacks it.
   - Label weights follow how the joint was placed: two cameras 1.0, one camera 0.5, interpolated 0.25.
   - Takes recorded before board timing have approximate mat times (±15 ms frame to frame, ±40 ms overall over Bluetooth). That is small next to how fast a lying body moves, but `time_jitter` can train for it.
-- **Windows:** M consecutive frames (`data.window`, default 9, about 0.6 s), never across a gap where the board skipped frames. `data.target` sets which frame's pose is the target:
-  - `last` (default): causal, which is what a live bed-exit system can use;
-  - `center`: uses a little of the future, so it's better for offline reconstruction.
+- **Windows:** M consecutive frames (`data.window`, default 13, about 0.8 s), never across a gap where the board skipped frames. `data.target` sets which frame's pose is the target:
+  - a number k (default 4): the frame k frames before the end of the window, so k frames of future and the rest past. The default is 8 frames before the target and 4 after (about 0.5 s and 0.25 s);
+  - `last`: causal, which is what a live bed-exit system can use (`--set data.window=9 --set data.target=last` was the default before 2026-11-30);
+  - `center`: as much future as past.
+
+  Measured on 2026-11-30 (leave-one-person-out, same frames): 4 frames of future brought the error from 169.5 to 167.1 mm. Most of the gain was while the hips move (179.5 to 173.7 mm, every person better), where the next quarter second tells the model which way the person is going. 8 frames of future gave nothing more (167.3 mm), and 3 more frames of past gave nothing either (170.8 mm with 12 past frames).
 - **Coordinates:** joints must be in a frame every take shares, or absolute positions won't carry over between takes. `data.frame` picks it:
   - `tag:1` (the default): AprilTag 1 is the origin (x towards its right edge, y towards its top edge, z out of its face). Tag 1 stayed put relative to the mat while the other tags were rearranged between sessions, so every take that saw it shares this frame. Takes that never saw tag 1 are skipped.
     - Measured on 2026-11-27: testing on T0007, tag 1's frame gave 127 mm against 497 mm in the take's own world frame; testing on T0003, 136 mm against 673 mm.

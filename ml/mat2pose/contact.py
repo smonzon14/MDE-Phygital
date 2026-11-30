@@ -16,8 +16,8 @@ the cameras): with the person standing clear of the bed (only blankets on the ma
 
 A sample (a window of frames) is used when ANY frame in its window has contact. Contact ends when the buttocks
 lift (hips ~18 cm above their lying height, median of 339 exits); the hips are almost upright (+38 cm) a median
-0.33 s later, 0.65 s for 90% of exits. A 9-frame window (~0.55 s) lets the model follow most of that rise
-from the last frames of contact, and never asks it about a window with nothing on the mat.
+0.33 s later, 0.65 s for 90% of exits. The default window's 8 frames of past (~0.5 s) let the model follow
+most of that rise from the last frames of contact, and it is never asked about a window with nothing on the mat.
 """
 from __future__ import annotations
 
@@ -51,12 +51,10 @@ def frame_contact(frames, s):
     return out
 
 
-def window_contact(contact, window, target):
-    """bool (n,): the window whose target is frame i holds a frame with contact (same window shape as
-    dataset.sample_index; frames outside the take count as no contact)."""
+def window_contact(contact, back, ahead):
+    """bool (n,): the window whose target is frame i (frames i-back .. i+ahead, dataset.window_shape) holds a
+    frame with contact; frames outside the take count as no contact."""
     contact = np.asarray(contact, dtype=bool)
-    back = window - 1 if target == 'last' else window // 2
-    ahead = 0 if target == 'last' else window - 1 - window // 2
     c = np.r_[0, np.cumsum(contact.astype(np.int64))]
     n = len(contact)
     i = np.arange(n)
