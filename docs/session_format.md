@@ -59,6 +59,7 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
   "take_id": "T0001_20261124_145403",
   "record_source": "dashboard",
   "stop_source": "dashboard",
+  "subject": "Ana",
   "started_at": "2026-11-24T14:54:03.123456-05:00",
   "stopped_at": "2026-11-24T14:55:04.456789-05:00",
   "duration_s": 61.333333,
@@ -92,8 +93,9 @@ Every stream is live all the time on `/api/status`, but is only written to disk 
 ```
 
 - `stopped_at`, `duration_s`, `stop_source`, `clock.stop_t_ns` and every stream's `count` are `null` until the take stops. If they are still `null`, the recorder did not stop the take (crash, power loss, `kill -9`).
+- `subject` is who was on the mat, as typed on the dashboard (the Subject box at Record all, or **+ subject** under a take in Recent takes, `POST /api/takes/<id>/subject`); `null` when not given. Takes from before 2026-11-27 have no key until one is set.
 - `devices.mat` is a snapshot from the start of the take (anything unknown then is filled in at stop). Every I and C line received during the take is in `mat_status.csv`.
-- `devices.hr` is `null` when the recorder ran without `--hr-name`. The strap's state, liveness and battery are recorded at start and at stop.
+- `devices.hr` is `null` when the recorder ran without `--hr-name`, and `{"requested_name": ..., "used_in_take": false}` when the strap was there but **Use in takes** was off on the dashboard: such a take has no `hr.csv` and no heart-rate events. The strap's state, liveness and battery are recorded at start and at stop.
 - `cameras` holds one entry per camera slot. See [Cameras](#cameras).
 - `warnings` lists anything that makes the take less than complete: heart rate not live at start, a phone that didn't start or stop recording, a slate that wasn't set, links lost during the take, no HR rows at all, frames of another shape, write errors, and mat sample times that are only approximate. The `/api/record_all` and `/api/start` replies carry the start-time warnings too.
 - `mat_time` says how the mat's sample times were worked out and how good they are: see [Mat sample times](#mat-sample-times-pressure_timecsv).

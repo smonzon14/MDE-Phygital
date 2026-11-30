@@ -11,6 +11,8 @@
 //   view.setSkeleton(points /* 33 x ([x,y,z] | null) */, conf /* 33 x 0..1 | null */,
 //                    src /* 33 x (2 two cameras | 1 one camera | 0 interpolated) | null */);
 //   Joints placed from one camera are drawn dimmer with dashed bones, interpolated ones fainter and dotted.
+//   view.setGhost(points /* 33 x ([x,y,z] | null) */ | null, label);  a second skeleton in one colour (playback:
+//                    a model's prediction drawn over the camera skeleton), with a key naming both
 //   view.setMat(values /* rows*cols, row-major */, fullScale);
 //   view.setLabel(text); view.resize(); view.destroy();
 'use strict';
@@ -59,7 +61,8 @@
     container.append(canvas);
     const ctx = canvas.getContext('2d');
     const st = {
-      scene: { cameras: [], tags: [], mat: null }, skel: null, conf: null, src: null, mat: null, fullScale: 1, label: '',
+      scene: { cameras: [], tags: [], mat: null }, skel: null, conf: null, src: null, ghost: null, ghostLabel: '',
+      mat: null, fullScale: 1, label: '',
       up: [0, 0, 1], target: [0, 0, 0], yaw: -0.8, pitch: 0.45, dist: 6, home: null, dirty: true, raf: 0,
       w: 0, h: 0, dpr: 1, empty: opts.emptyText || '',
     };
@@ -285,6 +288,29 @@
         ctx.globalAlpha = 1;
       }
     }
+    const GHOST = '#c77dff';
+    function drawGhost() {
+      const pts = st.ghost;
+      if (!pts) return;
+      ctx.lineCap = 'round';
+      for (const [i, j] of BONES) if (finite(pts[i]) && finite(pts[j])) line(pts[i], pts[j], GHOST, 3, 0.9, null);
+      ctx.fillStyle = GHOST;
+      for (const p of pts) {
+        const q = finite(p) ? project(p) : null;
+        if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 2 * Math.PI); ctx.fill(); }
+      }
+      // key, top right: which skeleton is which
+      ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
+      const items = [['#3ccf91', 'cameras'], [GHOST, st.ghostLabel || 'model']];
+      let y = 15;
+      for (const [col, text] of items) {
+        const w = ctx.measureText(text).width;
+        const x = st.w - 8 - w;
+        ctx.fillStyle = col; ctx.fillRect(x - 16, y - 7, 11, 3);
+        ctx.fillStyle = '#c9cfdc'; ctx.fillText(text, x, y);
+        y += 15;
+      }
+    }
     // A key for the line styles, shown only while some joint was placed from one camera or filled.
     function drawSourceKey() {
       const pts = st.skel, src = st.src;
@@ -321,6 +347,7 @@
       drawAxes();
       drawCameras();
       drawSkeleton();
+      drawGhost();
       drawSourceKey();
       ctx.fillStyle = '#8b93a7'; ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
       if (st.label) ctx.fillText(st.label, 8, 15);
@@ -391,6 +418,11 @@
         st.conf = Array.isArray(conf) ? conf : null;
         st.src = Array.isArray(src) || ArrayBuffer.isView(src) ? src : null;
         if (!st.home && st.skel) fit();
+        redraw();
+      },
+      setGhost(points, label) {
+        st.ghost = Array.isArray(points) ? points : null;
+        st.ghostLabel = label || '';
         redraw();
       },
       setMat(values, fullScale) { st.mat = values || null; st.fullScale = fullScale || 1; if (st.scene.mat) redraw(); },

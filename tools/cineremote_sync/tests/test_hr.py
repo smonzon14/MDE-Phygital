@@ -38,6 +38,48 @@ def rows(path):
         return list(csv.DictReader(f))
 
 
+class UseInTakes(unittest.TestCase):
+    """"Use in takes" off: the strap stays connected and shown live, but takes don't record it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.hr_file = Path(self.tmp.name) / 'hr.local.json'
+        self.cap = Capture(Path(self.tmp.name) / 'sessions', demo=True, hr_name=NAME, hr_file=self.hr_file)
+        self.cap.handle_line(m_line())
+
+    def tearDown(self):
+        if self.cap.active:
+            self.cap.stop('teardown')
+        self.tmp.cleanup()
+
+    def test_off_records_nothing_of_the_strap(self):
+        cap = self.cap
+        self.assertTrue(cap.hr_use)                           # on by default
+        self.assertTrue(cap.set_hr_use(False)[0])
+        self.assertEqual(json.loads(self.hr_file.read_text()), {'use_in_takes': False})
+        self.assertFalse(Capture(Path(self.tmp.name) / 's2', demo=True, hr_name=NAME, hr_file=self.hr_file).hr_use)
+        ok, msg = cap.start('dashboard')                     # strap not live: no warning, it isn't used
+        self.assertTrue(ok, msg)
+        self.assertNotIn('WARNING', msg)
+        self.assertFalse(cap.set_hr_use(True)[0])             # not during a take
+        cap.hr_link('connected', 'AA-BB')
+        cap.hr_battery(55)
+        cap.hr_notification(hrm(70))
+        self.assertEqual(cap.status()['hr_bpm'], 70)           # still shown live
+        folder = cap.folder
+        self.assertTrue(cap.stop('dashboard')[0])
+        self.assertFalse((folder / 'hr.csv').exists())
+        m = json.loads((folder / 'take.json').read_text())
+        self.assertEqual(m['devices']['hr'], {'requested_name': NAME, 'used_in_take': False})
+        self.assertNotIn('hr', [st['name'] for st in m['streams']])
+        self.assertEqual(m['warnings'], [])
+        events = (folder / 'events.csv').read_text()
+        self.assertNotIn('hr_', events)
+        status = cap.status()
+        self.assertFalse(status['hr_use'])
+        self.assertTrue(cap.set_hr_use(True)[0])
+
+
 class Parsing(unittest.TestCase):
     def test_parse_variants(self):
         m = parse_hrm(hrm(64))

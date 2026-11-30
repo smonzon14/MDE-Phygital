@@ -196,6 +196,14 @@ def parse_frame(line):
         return None
 
 
+def clean_subject(value):
+    """Who is on the mat, as typed: one line, at most 60 characters; '' or None -> None."""
+    if value is None:
+        return None
+    text = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', str(value))).strip()[:60]
+    return text or None
+
+
 def parse_info_line(line):
     """'I,scan_ms=66.0,fps=14.2,sensor=BME280@0x76' -> {'scan_ms': 66.0, 'fps': 14.2, 'sensor': 'BME280@0x76'}."""
     out = {}
@@ -432,13 +440,17 @@ class Capture:
 
     LINKS = ('usb', 'ble')
 
-    def __init__(self, output, port=None, baud=115200, demo=False, hr_name=None, link_file=None):
+    def __init__(self, output, port=None, baud=115200, demo=False, hr_name=None, link_file=None, hr_file=None):
         self.output = Path(output).expanduser().resolve()
         self.port, self.baud, self.demo = port, baud, demo
         # How the mat board is read: 'usb' (serial) or 'ble' (mat_ble.py). Chosen in the dashboard and kept in
         # link_file (mat_link.local.json) across restarts.
         self.link_file = Path(link_file) if link_file else None
         self.link, self.ble_name = self._load_link()
+        # Whether takes record the heart-rate strap ("Use in takes" on the dashboard, kept in hr_file =
+        # hr.local.json). Off: the strap stays connected and shown live, but takes don't record it.
+        self.hr_file = Path(hr_file) if hr_file else None
+        self.hr_use = self._load_hr_use()
         self._ble = None             # mat_ble.BleSession while connected over Bluetooth
         self._ble_state = None       # (state, detail) of the Bluetooth link
         self._rx_mono = deque(maxlen=64)   # receipt times of recent frames, for the received frame rate
@@ -597,6 +609,31 @@ class Capture:
                         pass
             if not self._stop_thread.is_set():
                 self._stop_thread.wait(0.8)   # retry, even if the macOS port name changes
+
+    def _load_hr_use(self):
+        if self.hr_file is None:
+            return True
+        try:
+            return bool(json.loads(self.hr_file.read_text(encoding='utf-8')).get('use_in_takes', True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def set_hr_use(self, enabled):
+        """Record the heart-rate strap in takes, or not ("Use in takes"). Not during a take."""
+        enabled = bool(enabled)
+        with self.lock:
+            if self._take is not None:
+                return False, 'Stop the take first: the heart rate would be recorded for only part of it'
+            self.hr_use = enabled
+        if self.hr_file is not None:
+            try:
+                tmp = self.hr_file.with_suffix('.tmp')
+                tmp.write_text(json.dumps({'use_in_takes': enabled}, indent=2) + '\n', encoding='utf-8')
+                os.replace(tmp, self.hr_file)
+            except OSError as e:
+                log(f'hr: could not save the Use in takes choice: {e!r}')
+        log(f'hr: {"used" if enabled else "not used"} in takes')
+        return True, f'Heart rate {"used" if enabled else "not used"} in takes'
 
     def _load_link(self):
         if self.link_file is None or self.demo:
@@ -870,7 +907,7 @@ class Capture:
                 if prev != 'connected':
                     self.hr_connected_mono = mono
             take = self._take
-            if take is not None and prev != state:
+            if take is not None and 'hr' in take.streams and prev != state:
                 if state == 'connected':
                     take.event(mono, 'hr_connected', 'hr', detail)
                 elif prev == 'connected':
@@ -889,7 +926,7 @@ class Capture:
         with self.lock:
             changed = pct != self.hr_battery_pct
             self.hr_battery_pct = pct
-            if changed and self._take is not None:
+            if changed and self._take is not None and 'hr' in self._take.streams:
                 self._take.event(mono, 'hr_battery', 'hr', str(pct))
 
     def hr_notification(self, data, mono_ns=None):
@@ -983,9 +1020,9 @@ class Capture:
                 'python': platform.python_version(), 'pyserial': version('pyserial'),
                 'bleak': version('bleak') if self.hr_name and not self.demo else None}
 
-    def start(self, source='manual', take_id=None, cameras=None, camera_control=None):
+    def start(self, source='manual', take_id=None, cameras=None, camera_control=None, subject=None):
         """Start a take. `cameras` (slot -> dict) and `camera_control` fill take.json's camera slots when
-        the recorder itself drives the phones (Orchestrator.record_all)."""
+        the recorder itself drives the phones (Orchestrator.record_all). `subject`: who is on the mat."""
         with self.lock:
             if self._take is not None:
                 return False, 'Already recording; no second session started'
@@ -1009,13 +1046,14 @@ class Capture:
             frame = self.latest
             try:
                 folder.mkdir(parents=True)
+                use_hr = bool(self.hr_name and self.hr_use)
                 take = TakeWriter(folder, anchor_mono, frame['rows'], frame['cols'], frame['units'],
-                                  with_hr=bool(self.hr_name))
+                                  with_hr=use_hr)
             except OSError as e:
                 return False, f'Could not create take files in {folder}: {e}'
             take.saturation_mv = frame['saturation_mv']
             take.event(anchor_mono, 'start', source, take_id)
-            if self.hr_name and not self._hr_live_locked(anchor_mono):
+            if use_hr and not self._hr_live_locked(anchor_mono):
                 if self.hr_state == 'connected':
                     if self.hr_last_mono is None or self.hr_last_mono < (self.hr_connected_mono or 0):
                         why = 'connected, no heart-rate update yet'
@@ -1027,10 +1065,13 @@ class Capture:
                                      'Pressure is recording; HR rows are added if the strap connects.')
                 take.event(anchor_mono, 'hr_not_live', 'hr', why)
             mat, hr = self._devices_locked('start')
+            if self.hr_name and not use_hr:     # the strap was there, but "Use in takes" was off
+                hr = {'requested_name': self.hr_name, 'used_in_take': False}
             manifest = {
                 'format': FORMAT, 'schema_version': SCHEMA_VERSION,
                 'take_id': take_id,
                 'record_source': source, 'stop_source': None,
+                'subject': clean_subject(subject),
                 'started_at': iso_local(anchor_unix), 'stopped_at': None, 'duration_s': None,
                 'tags': current_tag_settings(),
                 'clock': {
@@ -1088,7 +1129,7 @@ class Capture:
             for key, value in mat.items():   # keep the start snapshot; fill what was unknown then
                 if m['devices']['mat'].get(key) is None:
                     m['devices']['mat'][key] = value
-            if hr is not None:
+            if hr is not None and 'hr' in take.streams:
                 m['devices']['hr'] = {**m['devices']['hr'], **hr}
             for entry in m['streams']:
                 entry['count'] = take.counts[entry['name']]
@@ -1104,7 +1145,7 @@ class Capture:
             if take.link_losses['hr']:
                 warnings.append(f"Heart-rate link lost {take.link_losses['hr']} time(s) during the take "
                                 '(see events.csv).')
-            if self.hr_name and take.counts.get('hr') == 0:
+            if take.counts.get('hr') == 0:
                 warnings.append('No heart-rate notifications were recorded in this take.')
             if take.shape_mismatch:
                 warnings.append(f'{take.shape_mismatch} frame(s) with a different shape were not recorded.')
@@ -1136,6 +1177,20 @@ class Capture:
             threading.Thread(target=run, name='mat-time', daemon=True).start()
         else:
             run()
+
+    def set_subject(self, folder, subject):
+        """Set take.json's subject for the take in `folder`. The running take's manifest is rewritten at stop,
+        so its in-memory copy is changed too. Returns the cleaned subject."""
+        subject = clean_subject(subject)
+        with self.lock:
+            take = self._take
+            if take is not None and Path(take.folder) == Path(folder):
+                self._manifest['subject'] = subject
+                take.write_manifest(self._manifest)
+                return subject
+        from transfers import update_manifest      # the lock the clip copier and 3D pose use too
+        update_manifest(folder, lambda m: m.__setitem__('subject', subject))
+        return subject
 
     def log_event(self, event, source='', label=''):
         """One events.csv row now, if a take is active (camera commands and state changes)."""
@@ -1220,6 +1275,7 @@ class Capture:
                 'last_info': self.last_info, 'last_circuit': self.last_circuit,
                 'last_temp_c': self.last_temp_c, 'last_humidity_pct': self.last_humidity_pct,
                 'hr_enabled': bool(self.hr_name),
+                'hr_use': self.hr_use,
                 'hr_live': self._hr_live_locked(mono),
                 'hr_state': self.hr_state,
                 'hr_bpm': self.hr_last['bpm'] if self.hr_last else None,
@@ -1557,7 +1613,7 @@ class Orchestrator:
         if not st['pressure_live']:
             out.append({'level': 'error', 'code': 'mat_offline', 'slot': None,
                         'text': 'Mat offline: ' + (st['serial_error'] or 'no recent frames')})
-        if st['hr_enabled'] and not st['hr_live']:
+        if st['hr_enabled'] and st.get('hr_use', True) and not st['hr_live']:
             why = st['hr_state'] + (f": {st['hr_error']}" if st['hr_error'] else '')
             out.append({'level': 'warn', 'code': 'hr_not_live', 'slot': None, 'text': f'Heart rate not live ({why})'})
         for stream, err in (st.get('write_errors') or {}).items():
@@ -1643,9 +1699,9 @@ class Orchestrator:
         return {'summary': self.pipeline_summary(), 'takes': takes[:30]}
 
     # -- Record all
-    def record_all(self, source='dashboard'):
+    def record_all(self, source='dashboard', subject=None):
         """(http code, reply)."""
-        return self._exclusive('starting', 'record_all', lambda: self._record_all(source))
+        return self._exclusive('starting', 'record_all', lambda: self._record_all(source, subject))
 
     def stop_all(self, source='dashboard'):
         return self._exclusive('stopping', 'stop_all', lambda: self._stop_all(source))
@@ -1668,7 +1724,7 @@ class Orchestrator:
             self.op = None
             self._op_lock.release()
 
-    def _record_all(self, source):
+    def _record_all(self, source, subject=None):
         cap, cams = self.capture, self.cameras
         if cap.active:
             return 409, {'ok': False, 'message': f'Already recording {cap.take_id}; press Stop all first',
@@ -1700,7 +1756,8 @@ class Orchestrator:
         self._starting = True
         try:
             ok, message = cap.start(source, cameras=initial or None,
-                                    camera_control='session_server.py' if cams is not None else None)
+                                    camera_control='session_server.py' if cams is not None else None,
+                                    subject=subject)
             if not ok:
                 self._take_slots = {}
                 return 409, {'ok': False, 'message': message, 'reasons': [message]}
@@ -1902,6 +1959,22 @@ class Orchestrator:
             return 500, {'ok': False, 'message': f'Could not open {target}: {_short(e)}'}
         return 200, {'ok': True, 'message': f'Opened {target}'}
 
+    def set_subject(self, take_id, subject):
+        """Who was on the mat in a take (take.json subject), e.g. for takes recorded before there was a field.
+        (code, reply)"""
+        root = self.capture.output
+        if not TAKE_ID_RE.fullmatch(take_id or '') or take_id in ('.', '..'):
+            return 400, {'ok': False, 'message': 'Invalid take id'}
+        folder = root / take_id
+        if folder.is_symlink() or not (folder / FILES['manifest']).is_file():
+            return 404, {'ok': False, 'message': f'No take {take_id}'}
+        try:
+            value = self.capture.set_subject(folder, subject)
+        except (OSError, ValueError) as e:
+            return 500, {'ok': False, 'message': f'Could not update {take_id}: {_short(e)}'}
+        log(f'take {take_id}: subject set')
+        return 200, {'ok': True, 'subject': value, 'message': f'{take_id}: subject ' + (value or 'cleared')}
+
     # -- exit
     def shutdown(self):
         """Stop the phones of a running take, close the take, then close every phone session cleanly."""
@@ -1940,17 +2013,18 @@ def _plain(results):
 
 
 def list_takes(output, limit=12, capture=None, transfers=None, poses=None, cameras=None, current_settings=None):
-    """The newest take folders (by take.json time), summarised for the dashboard."""
+    """The newest take folders (by take id: T0001, T0002, ...), summarised for the dashboard. Not by take.json time:
+    reprocessing a take or setting its subject rewrites take.json and would move an old take to the top."""
     import processing
     root = Path(output)
     try:
         folders = [p for p in root.iterdir() if p.is_dir() and (p / FILES['manifest']).is_file()]
     except OSError:
         return []
-    folders.sort(key=lambda p: (p / FILES['manifest']).stat().st_mtime, reverse=True)
+    folders.sort(key=lambda p: p.name, reverse=True)
     live = capture.status() if capture is not None else None
     out = []
-    for folder in folders[:max(1, min(limit, 100))]:
+    for folder in folders[:max(1, min(limit, 5000))]:
         try:
             m = json.loads((folder / FILES['manifest']).read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -1984,7 +2058,7 @@ def list_takes(output, limit=12, capture=None, transfers=None, poses=None, camer
                     'stopped_at': m.get('stopped_at'),
                     'duration_s': live['take_elapsed_s'] if active else m.get('duration_s'),
                     'active': active, 'complete': m.get('stopped_at') is not None,
-                    'record_source': m.get('record_source'),
+                    'record_source': m.get('record_source'), 'subject': m.get('subject'),
                     'counts': {k: counts.get(k) for k in ('pressure', 'hr', 'env', 'events')},
                     'warnings': list(m.get('warnings') or []), 'cameras': cams,
                     'stages': [] if active else processing.take_stages(m, folder, transfers, poses, cameras),
@@ -2183,10 +2257,11 @@ def make_handler(capture, orch=None):
             known = ('/api/start', '/api/stop', '/api/mark', '/api/record_all', '/api/stop_all',
                      '/api/sessions/reveal', '/api/transfers/retry', '/api/transfers/scan',
                      '/api/transfers/find_pairing', '/api/pose/reprocess', '/api/pose/reprocess_all',
-                     '/api/pose_settings', '/api/pose_settings/reset', '/api/mat/link')
+                     '/api/pose_settings', '/api/pose_settings/reset', '/api/mat/link', '/api/hr/use')
             reveal = re.fullmatch(r'/api/takes/([^/]+)/reveal', path)
+            subject = re.fullmatch(r'/api/takes/([^/]+)/subject', path)
             ext = self._extension(path)
-            if path not in known and not reveal and not ext and not path.startswith('/api/cameras/'):
+            if path not in known and not reveal and not subject and not ext and not path.startswith('/api/cameras/'):
                 return self._reply(404, {'ok': False, 'message': 'unknown_route'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -2205,8 +2280,11 @@ def make_handler(capture, orch=None):
             if reveal or path == '/api/sessions/reveal':
                 code, reply = orch.reveal(unquote(reveal.group(1)) if reveal else None)
                 return self._reply(code, reply)
+            if subject:
+                code, reply = orch.set_subject(unquote(subject.group(1)), body.get('subject'))
+                return self._reply(code, reply)
             if path == '/api/record_all':
-                code, reply = orch.record_all(source)
+                code, reply = orch.record_all(source, body.get('subject'))
                 return self._reply(code, reply)
             if path == '/api/stop_all':
                 code, reply = orch.stop_all(source)
@@ -2240,11 +2318,14 @@ def make_handler(capture, orch=None):
                     key = body.get('key')
                     ok, msg = tr.find_pairing(str(key)[:200] if key else None, log_scan=bool(body.get('log', True)))
                 return self._reply(200 if ok else 409, {'ok': ok, 'message': msg})
+            if path == '/api/hr/use':
+                ok, msg = capture.set_hr_use(body.get('enabled'))
+                return self._reply(200 if ok else 409, {'ok': ok, 'message': msg, 'status': capture.status()})
             if path == '/api/mat/link':
                 ok, msg = capture.set_link(str(body.get('link', '')))
                 return self._reply(200 if ok else 409, {'ok': ok, 'message': msg, 'status': capture.status()})
             if path == '/api/start':
-                ok, msg = capture.start(source, body.get('take_id'))
+                ok, msg = capture.start(source, body.get('take_id'), subject=body.get('subject'))
             elif path == '/api/stop':
                 ok, msg = capture.stop(source)
             else:
@@ -2410,7 +2491,8 @@ def main(argv=None):
         p.error('Specify --serial or --demo')
     setup_logging()
     cap = Capture(output=args.output, port=args.serial, baud=args.baud, demo=args.demo, hr_name=args.hr_name,
-                  link_file=None if args.demo else HERE / 'mat_link.local.json')
+                  link_file=None if args.demo else HERE / 'mat_link.local.json',
+                  hr_file=None if args.demo else HERE / 'hr.local.json')
     cams = None
     if not args.no_cameras:
         import cameras as cameras_mod

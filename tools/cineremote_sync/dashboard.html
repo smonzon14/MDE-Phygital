@@ -156,6 +156,12 @@
   .pop .acts { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
   .markbox { display: flex; gap: 6px; align-items: center; }
   .markbox input { width: 128px; }
+  .markbox input#subject { width: 110px; }
+  button.subj { font: inherit; font-size: 11px; background: none; border: 0; border-bottom: 1px dashed var(--line); padding: 0;
+    margin-left: 6px; color: var(--text); cursor: pointer; }
+  button.subj.none { color: var(--muted); }
+  button.subj:hover { color: var(--beat); border-bottom-color: var(--beat); }
+  input.subj { font-size: 11px; width: 120px; padding: 1px 4px; margin-left: 6px; }
   .recbox { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
   button.rec {
     font-size: 17px; font-weight: 700; padding: 9px 18px; min-width: 150px; border-radius: 10px;
@@ -181,7 +187,8 @@
   /* ---- layout ---- */
   main.grid {
     flex: 1; display: grid; gap: 10px; padding: 10px 12px 16px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 360px;
+    /* right column: wide enough for every column of Recent takes (~480 px), the 3D quality line on one row from ~650 */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) clamp(480px, 36vw, 660px);
     grid-template-areas: "camA camB side" "mat mat side" "live live side" "phones phones phones";
     align-items: start; align-content: start;
   }
@@ -213,7 +220,7 @@
   .card.live3d.collapsed .live3d-body { display: none; }
   .live3d-body { position: relative; height: 340px; }
   .card.phones { grid-area: phones; }
-  @media (max-width: 1000px) {
+  @media (max-width: 1100px) {
     main.grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "camA" "camB" "mat" "live" "side" "phones"; }
     .side { contain: none; }
     .side .takes { max-height: 420px; }
@@ -230,7 +237,7 @@
                border-radius: 6px; padding: 1px 7px; flex: none; }
   .cam .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .cam .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; }
-  .cam .use { font-weight: 400; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .cam .use, .hr .use { font-weight: 400; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .screen { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 36vh; background: #000; border-radius: 8px;
             overflow: hidden; outline: 1px solid var(--line); outline-offset: -1px; }
   .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 200ms; }
@@ -371,6 +378,7 @@
   </nav>
   <span class="spacer"></span>
   <div class="markbox">
+    <input type="text" id="subject" maxlength="60" placeholder="Subject" title="Who is on the mat: saved with each take (take.json subject). Edit past takes in Recent takes." autocomplete="off">
     <input type="text" id="markNote" maxlength="80" placeholder="Mark note" title="A note for Mark; press M to mark" autocomplete="off">
     <button id="markBtn" disabled title="Add a marker to events.csv (a button press on the Mac, not a physical sync)">Mark</button>
   </div>
@@ -393,6 +401,7 @@
   <aside class="side">
     <section class="card hr">
       <div class="head">Heart rate <span class="note" id="hrNameNote"></span><span class="spacer"></span>
+        <label class="use" id="hrUseLabel" title="Record the heart-rate strap in Record all. Off = takes run without it: the strap stays connected and shown live, so it can be worn without touching the data."><input type="checkbox" id="hrUse"> Use in takes</label>
         <label class="note">Last <select id="hrWin"><option value="2">2 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select></label>
       </div>
       <div class="hrtop">
@@ -745,7 +754,8 @@ function camLevel(L, slot) {
 function statSummary(L) {
   const out = {};
   out.mat = [L.pressure_live ? 'ok' : 'bad', 'Mat'];
-  out.hr = !L.hr_enabled ? ['off', 'HR off'] : L.hr_live ? ['ok', `HR ${isNum(L.hr_bpm) ? L.hr_bpm : ''}`.trim()] : ['warn', 'HR'];
+  out.hr = !L.hr_enabled ? ['off', 'HR off'] : L.hr_use === false ? ['off', 'HR not used']
+    : L.hr_live ? ['ok', `HR ${isNum(L.hr_bpm) ? L.hr_bpm : ''}`.trim()] : ['warn', 'HR'];
   for (const slot of SLOTS) {
     const { sl } = slotInfo(L, slot);
     out[slot] = [camLevel(L, slot), sl && !sl.enabled ? `${SLOT_LETTER[slot]} off` : SLOT_LETTER[slot]];
@@ -821,6 +831,7 @@ function popDetails(k, L) {
     else {
       if (L.hr_error) lines.push([L.hr_error, 'warn-t']);
       row('Strap', L.hr_name);
+      row('Used in takes', L.hr_use === false ? 'no (Use in takes is off)' : 'yes');
       row('State', `${L.hr_state}${L.hr_simulated ? ' (simulated)' : ''}`, L.hr_live ? 'live-t' : 'warn-t');
       row('Heart rate', isNum(L.hr_bpm) ? `${L.hr_bpm} bpm` : null);
       row('Last update', isNum(L.hr_age_ms) ? `${(L.hr_age_ms / 1000).toFixed(1)} s ago` : null);
@@ -1077,7 +1088,7 @@ $('recBtn').addEventListener('click', async () => {
   const stopping = !!L.active || anySlotRecording(L);
   app.busy = stopping ? 'stopping' : 'starting';
   renderTop(L);
-  const r = await post(stopping ? '/api/stop_all' : '/api/record_all', { source: 'dashboard' });
+  const r = await post(stopping ? '/api/stop_all' : '/api/record_all', { source: 'dashboard', subject: $('subject').value.trim() });
   app.busy = null;
   app.ownOpDoneAt = performance.now();
   if (!r.ok) {
@@ -1795,6 +1806,10 @@ function renderHrNow(L) {
   bpmEl.classList.toggle('stale', !live);
   $('hrNameNote').textContent = enabled ? (L.hr_name || '') + (L.hr_simulated ? ' (sim)' : '') : '';
   $('hrBatt').textContent = isNum(L.hr_battery_pct) ? `${L.hr_battery_pct}%` : '--';
+  const use = $('hrUse');
+  if (document.activeElement !== use) use.checked = enabled && L.hr_use !== false;
+  use.disabled = !enabled || !!L.active;
+  $('hrUseLabel').classList.toggle('muted', !enabled);
   const sub = $('hrSub');
   if (!enabled) {
     sub.textContent = 'Heart rate off — set HR_NAME in capture.local.sh (the strap\'s exact Bluetooth name) and restart.';
@@ -1804,7 +1819,8 @@ function renderHrNow(L) {
     if (!live && L.hr_state === 'connected' && isNum(L.hr_age_ms)) text = `Strap connected, no update for ${Math.round(L.hr_age_ms / 1000)} s`;
     if (L.hr_error && !live) text += ` — ${L.hr_error}`;
     if (live && isNum(L.hr_age_ms)) text += ` · updated ${(L.hr_age_ms / 1000).toFixed(1)} s ago`;
-    if (L.active && !live) text += ' · recording without heart rate';
+    if (L.hr_use === false) text += ' · not used in takes';
+    else if (L.active && !live) text += ' · recording without heart rate';
     sub.textContent = text;
     sub.className = `hrsub ${live ? '' : 'warn-t'}`;
   }
@@ -1969,11 +1985,13 @@ function spark(cv, pts, color, digits) {
 // ======================================================================================
 // Recent takes
 // ======================================================================================
-let takesTimer = null, takesSig = '';
+// takesEditing: the subject field open in the list. The list is redrawn from the server every 1-5 s, which would
+// throw the field (and what was typed) away, so redraws wait until it is saved or cancelled.
+let takesTimer = null, takesSig = '', takesEditing = null;
 async function loadTakes() {
   clearTimeout(takesTimer);
   try {
-    const r = await fetch('/api/takes?limit=12', { cache: 'no-store' });
+    const r = await fetch('/api/takes?limit=1000', { cache: 'no-store' });
     if (!r.ok) throw Error(`HTTP ${r.status}`);
     const j = await r.json();
     renderTakes(Array.isArray(j.takes) ? j.takes : []);
@@ -2056,6 +2074,48 @@ function takeButton(t) {
   return b;
 }
 $('openSessions').addEventListener('click', () => reveal(null));
+
+$('hrUse').addEventListener('change', async () => {
+  const want = $('hrUse').checked;
+  const r = await post('/api/hr/use', { enabled: want });
+  if (!r.ok) { banner('error', [`Heart rate: ${r.message || 'could not change'}`]); $('hrUse').checked = !want; }
+});
+
+// Subject: who is on the mat. Sent with Record all; remembered in this browser between visits.
+const SUBJECT_KEY = 'mde-subject';
+try { $('subject').value = localStorage.getItem(SUBJECT_KEY) || ''; } catch { /* storage off */ }
+$('subject').addEventListener('change', () => { try { localStorage.setItem(SUBJECT_KEY, $('subject').value.trim()); } catch { /* storage off */ } });
+
+// The subject of a take in Recent takes: click to edit (Enter or leaving the field saves, Escape cancels).
+function subjectChip(t) {
+  if (!t.take_id || t.error) return null;
+  const b = el('button', { type: 'button', class: `subj${t.subject ? '' : ' none'}`, text: t.subject || '+ subject',
+    title: t.subject ? `Subject of ${t.take_id}: click to change` : `Who was on the mat in ${t.take_id}?` });
+  b.addEventListener('click', () => {
+    const input = el('input', { type: 'text', class: 'subj', maxlength: '60', value: t.subject || '', 'aria-label': `Subject of ${t.take_id}` });
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const value = input.value.trim();
+      if (save && value !== (t.subject || '')) {
+        const r = await post(`/api/takes/${encodeURIComponent(t.take_id)}/subject`, { subject: value });
+        if (!r.ok) banner('error', [`Couldn't set the subject: ${r.message || 'failed'}`]);
+        else t.subject = r.subject;
+      }
+      if (takesEditing === input) takesEditing = null;
+      takesSig = '';                       // redraw with the new value
+      loadTakes();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); });
+    input.addEventListener('blur', () => finish(true));
+    b.replaceWith(input);
+    takesEditing = input;
+    input.focus();
+    input.select();
+  });
+  return b;
+}
 // ---- Pose settings panel (calibration/pose_settings.json): built from the server's schema ----------------------
 const poseSettings = { schema: [], values: {}, defaults: {} };
 function psControl(item, value) {
@@ -2166,9 +2226,13 @@ $('getClips').addEventListener('click', async () => {
 });
 
 function renderTakes(takes) {
+  // newest first by take id (T0001, T0002, ...): the server's order follows take.json changes, so a reprocessed or
+  // relabelled take would otherwise jump to the top
+  takes = [...takes].sort((a, b) => String(b.take_id || '').localeCompare(String(a.take_id || '')));
   const sig = JSON.stringify(takes);
   $('takesNote').textContent = takes.length ? String(takes.length) : '';
   $('takesEmpty').hidden = takes.length > 0;
+  if (takesEditing && document.contains(takesEditing)) return;   // keep the open subject field; redraw after
   if (sig === takesSig) return;
   takesSig = sig;
   $('takesBody').replaceChildren(...takes.map((t) => {
@@ -2180,7 +2244,7 @@ function renderTakes(takes) {
       el('div', {}, playButton(t), takeButton(t),
         t.active ? el('span', { class: 'pill active', text: 'active' }) : null,
         !t.active && t.complete === false ? el('span', { class: 'pill incomplete', text: 'incomplete', title: 'take.json has no stop time: the recorder did not stop this take' }) : null),
-      el('div', { class: 'sub', text: sub }));
+      el('div', { class: 'sub' }, sub, subjectChip(t)));
     if (t.stages && t.stages.length) idCell.append(stageBlock(t, t.stages));
     const pq = poseQuality(t);
     if (pq) idCell.append(pq);

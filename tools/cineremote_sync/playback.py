@@ -4,6 +4,8 @@ GET /api/playback/<take_id>/summary               everything small, as JSON (see
 GET /api/playback/<take_id>/pose3d.bin            the 3D skeleton, binary (POSE3D_LAYOUT)
 GET /api/playback/<take_id>/pressure_index.bin    float64 little-endian: sample time (t_s) of every pressure record
 GET /api/playback/<take_id>/file/<name>           pressure.bin and the take's clips, with HTTP Range
+GET /api/playback/<take_id>/prediction?id=<path>  a model's predicted skeleton for the take (ml/runs, see
+                                                  ml/mat2pose/predictions.py); listed in the summary
 
 Take ids are checked like Orchestrator.reveal: letters, digits, '_', '-', '.'; a folder directly inside the
 sessions folder, not a symlink. The file endpoint serves an allow-list only (FILE_RE), never anything else in
@@ -19,7 +21,7 @@ import re
 import struct
 import sys
 import threading
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import load_take
 import matreg
@@ -81,9 +83,10 @@ class Playback:
     name = 'playback'
     prefixes = ('/api/playback/',)
 
-    def __init__(self, output, here):
+    def __init__(self, output, here, ml_runs=None):
         self.output = Path(output)
         self.here = Path(here)
+        self.ml_runs = Path(ml_runs) if ml_runs else Path(here).resolve().parents[1] / 'ml' / 'runs'
         self._cache = {}                 # (kind, path) -> (mtime_ns, size, value)
         self._lock = threading.Lock()
 
@@ -98,7 +101,8 @@ class Playback:
         return None
 
     def handle(self, h, method, path, query, body):
-        m = re.fullmatch(r'/api/playback/([^/]+)/(summary|pose3d\.bin|pressure_index\.bin|file/([^/]+))', path)
+        m = re.fullmatch(r'/api/playback/([^/]+)/(summary|pose3d\.bin|pressure_index\.bin|prediction|file/([^/]+))',
+                         path)
         if not m or method != 'GET':
             return False
         try:
@@ -110,6 +114,8 @@ class Playback:
                 self._send_bytes(h, self.pose3d_bin(folder))
             elif what == 'pressure_index.bin':
                 self._send_bytes(h, self.pressure_index(folder))
+            elif what == 'prediction':
+                self._send_bytes(h, self.prediction_path(folder.name, (query.get('id') or [''])[0]).read_bytes())
             else:
                 self._send_file(h, folder, unquote(m.group(3)))
         except HttpError as e:
@@ -136,6 +142,46 @@ class Playback:
             raise HttpError(404, f'no take {take_id}') from None
         if real.parent != root or target.is_symlink() or not real.is_dir() or not (real / 'take.json').is_file():
             raise HttpError(404, f'no take {take_id}')
+        return real
+
+    # -- model predictions (ml/runs/<run>/[fold_<x>/]predictions/<take_id>.bin + .json)
+    def predictions(self, take_id):
+        """The models that have predictions for this take, newest first."""
+        root = self.ml_runs
+        if not root.is_dir():
+            return []
+        out = []
+        for meta_path in list(root.glob(f'*/predictions/{take_id}.json')) + list(root.glob(f'*/*/predictions/{take_id}.json')):
+            try:
+                meta = json.loads(meta_path.read_text(encoding='utf-8'))
+                rel = meta_path.with_suffix('.bin').relative_to(root).as_posix()
+                self.prediction_path(take_id, rel)
+            except (OSError, ValueError, HttpError):
+                continue
+            m = meta.get('metrics') or {}
+            out.append({'id': rel, 'run': meta.get('run') or rel.split('/predictions/')[0],
+                        'in_training': bool(meta.get('in_training')), 'joints': meta.get('joints') or [],
+                        'frames': meta.get('frames'), 'mpjpe_mm': m.get('mpjpe_mm'),
+                        'pa_mpjpe_mm': m.get('pa_mpjpe_mm'), 'pck_150': m.get('pck@150mm'),
+                        'per_joint_mm': m.get('per_joint_mm'), 'trained_in_frame': meta.get('trained_in_frame'),
+                        'created_at': meta.get('created_at') or ''})
+        out.sort(key=lambda d: d['created_at'], reverse=True)
+        return out
+
+    def prediction_path(self, take_id, rel):
+        """A predictions file of this take inside ml/runs, or HttpError: only <run>/[fold/]predictions/<take>.bin."""
+        parts = (rel or '').split('/')
+        if not (3 <= len(parts) <= 4 and parts[-2] == 'predictions' and parts[-1] == f'{take_id}.bin'
+                and all(re.fullmatch(r'[A-Za-z0-9_.-]{1,120}', x) and x not in ('.', '..') for x in parts)):
+            raise HttpError(404, 'not a prediction of this take')
+        root = self.ml_runs.resolve()
+        path = (root / rel)
+        try:
+            real = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise HttpError(404, 'no such prediction') from None
+        if root not in real.parents or not real.is_file():
+            raise HttpError(404, 'no such prediction')
         return real
 
     def _file(self, folder, name):
@@ -336,8 +382,11 @@ class Playback:
                 head = next(csv.reader(f), [])
             names = [c[:-2] for c in head if c.endswith('_x') and f'{c[:-2]}_err_px' in head]
             out['pose3d'] = {'url': f'{base}/pose3d.bin', 'layout': POSE3D_LAYOUT, 'landmarks': names}
+            out['predictions'] = [dict(p, url=f'{base}/prediction?id={quote(p["id"])}')
+                                  for p in self.predictions(take_id)]
         else:
             out['pose3d'] = None
+            out['predictions'] = []
         out['pose'] = {k: (m.get('pose') or {}).get(k) for k in ('status', 'model', 'finished_at')} \
             if m.get('pose') else None
         # videos

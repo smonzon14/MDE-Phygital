@@ -116,7 +116,8 @@ class TestPlaybackHTTP(unittest.TestCase):
         self.folder, self.take_id = make_take(self.root)
         cap = Capture(self.root, demo=True)
         orch = Orchestrator(cap, None)
-        orch.extensions.append(Playback(cap.output, self.here))
+        self.ml_runs = Path(self.td.name) / 'ml_runs'
+        orch.extensions.append(Playback(cap.output, self.here, ml_runs=self.ml_runs))
         handler = make_handler(cap, orch)
         handler.log_message = lambda *a: None
         self.srv = ThreadingHTTPServer(('127.0.0.1', 0), handler)
@@ -139,6 +140,25 @@ class TestPlaybackHTTP(unittest.TestCase):
 
     def url(self, rest, take=None):
         return f'/api/playback/{take or self.take_id}/{rest}'
+
+    def test_model_predictions_are_listed_and_served(self):
+        import struct
+        run = self.ml_runs / '20261127-120000_test' / 'predictions'
+        run.mkdir(parents=True)
+        data = struct.pack('<8sII', b'MDEPRD1\0', 2, 1) + struct.pack('<2d', 0.1, 0.2) + struct.pack('<6f', *range(6)) \
+            + struct.pack('<2f', 50.0, 120.0)
+        (run / f'{self.take_id}.bin').write_bytes(data)
+        (run / f'{self.take_id}.json').write_text(json.dumps({'run': '20261127-120000_test', 'in_training': False,
+            'joints': ['nose'], 'frames': 2, 'metrics': {'mpjpe_mm': 85.0}, 'created_at': '2026-11-27T12:00:00'}))
+        (run / 'OTHER_TAKE.json').write_text('{}')
+        code, _, body = self.get(self.url('summary'))
+        preds = json.loads(body)['predictions']
+        self.assertEqual([(p['run'], p['mpjpe_mm'], p['in_training']) for p in preds], [('20261127-120000_test', 85.0, False)])
+        code, _, got = self.get(preds[0]['url'])
+        self.assertEqual((code, got), (200, data))
+        for bad in ('../sessions/' + self.take_id + '/take.json', '20261127-120000_test/predictions/OTHER_TAKE.bin',
+                    '20261127-120000_test/../../x/predictions/' + self.take_id + '.bin', ''):
+            self.assertEqual(self.get(self.url('prediction') + '?id=' + bad)[0], 404, bad)
 
     def test_summary(self):
         code, _, body = self.get(self.url('summary'))

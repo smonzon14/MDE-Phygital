@@ -24,6 +24,9 @@
              text-align: center; padding: 14px; color: var(--muted); font-size: 12px; z-index: 1; }
   .pbk-msg b { color: var(--text); font-size: 13px; }
   .pbk-3d { grid-area: v3; }
+  .pbk-pred { position: absolute; right: 8px; bottom: 6px; font: 11px var(--mono); color: #e3d0ff; background: rgba(13, 15, 19, 0.75);
+              border-radius: 6px; padding: 1px 6px; z-index: 2; }
+  .pbk-head select { max-width: 360px; font-size: 12px; }
   .pbk-mat { grid-area: mat; display: flex; flex-direction: column; padding: 6px 8px; }
   .pbk-mat canvas { flex: 1; min-height: 0; width: 100%; display: block; }
   .pbk-matinfo, .pbk-envrow { font: 11px var(--mono); color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -44,6 +47,7 @@
     grid-template-areas: "va vb" "v3 v3" "mat mat" "side side"; overflow: auto; } }`;
   const SPEEDS = [0.25, 0.5, 1, 2, 4];
   const POSE_GAP_S = 0.25;            // no skeleton when the nearest 3D frame is further than this
+  const PRED_GAP_S = 0.15;            // no predicted skeleton when the nearest predicted frame is further than this
   const DRIFT_SEEK_S = 0.15;
   let S = null;                       // the open playback (one at a time)
 
@@ -97,6 +101,44 @@
     const pconf = magic === 'MDEP3D2' ? new Float32Array(buf.slice(16 + 8 * n + 17 * n * m, 16 + 8 * n + 21 * n * m)) : null;
     return { n, m, t, xyz, err, src, conf: pconf };
   }
+  // A model's predictions (ml/mat2pose/predictions.py): "MDEPRD1\0", n, j, t_s[n], xyz[n][j][3], err_mm[n].
+  // Joint k is landmark idx[k] of the camera skeleton, so the 3D view draws it with the same bones.
+  function parsePred(buf, joints, landmarks) {
+    const magic = new TextDecoder().decode(new Uint8Array(buf, 0, 7));
+    if (magic !== 'MDEPRD1') throw Error('unexpected prediction file');
+    const dv = new DataView(buf);
+    const n = dv.getUint32(8, true), j = dv.getUint32(12, true);
+    const t = new Float64Array(buf.slice(16, 16 + 8 * n));
+    const xyz = new Float32Array(buf.slice(16 + 8 * n, 16 + 8 * n + 12 * n * j));
+    const err = new Float32Array(buf.slice(16 + 8 * n + 12 * n * j, 16 + 8 * n + 12 * n * j + 4 * n));
+    const names = landmarks.length ? landmarks : joints;
+    return { n, j, t, xyz, err, m: names.length, idx: joints.map((name) => names.indexOf(name)) };
+  }
+  const fmtMm = (v) => (isNum(v) ? `${Math.round(v)} mm` : '—');
+  const errColor = (e) => (!Number.isFinite(e) ? '#4b5263' : e < 100 ? '#3ccf91' : e < 200 ? '#f2b84b' : '#f25f5c');
+  function predLabel(p) {
+    return `Model ${p.run} · ${fmtMm(p.mpjpe_mm)}${p.in_training ? ' · trained on this take' : ' · held out'}`;
+  }
+  async function selectPrediction(p) {
+    const sess = S;
+    S.pred = null;
+    S.predMeta = p;
+    S.predLane = null;
+    S.dirty = true;
+    if (S.view) S.view.setGhost(null);
+    S.predInfo.hidden = !p;
+    if (!p) return;
+    S.predInfo.textContent = 'loading the model\'s predictions…';
+    try {
+      const buf = await getBuf(p.url);
+      if (S !== sess || S.predMeta !== p) return;
+      S.pred = parsePred(buf, p.joints || [], (S.sum.pose3d && S.sum.pose3d.landmarks) || []);
+      S.dirty = true;
+    } catch (e) {
+      if (S === sess) S.predInfo.textContent = `model: ${e.message}`;
+    }
+  }
+
   function beatsOf(hr) {                // estimated beat times, like the dashboard: the last interval ends at receipt
     const out = [];
     for (const r of hr || []) {
@@ -198,6 +240,15 @@
     const finder = el('button', { type: 'button', class: 'small', text: 'Show in Finder', title: 'Open the take folder' });
     finder.addEventListener('click', () => post(sum.reveal_url, { source: 'playback' }));
     head.insertBefore(finder, head.lastChild);
+    const preds = sum.predictions || [];
+    let predSel = null;
+    if (preds.length) {
+      predSel = el('select', { 'aria-label': 'Model predictions to compare with the camera skeleton',
+        title: 'A trained model (ml/runs): its predicted skeleton is drawn in violet over the camera one. "held out" = the model never saw this take.' },
+      el('option', { value: '', text: 'Model: none' }), ...preds.map((p, k) => el('option', { value: String(k), text: predLabel(p) })));
+      predSel.addEventListener('change', () => selectPrediction(predSel.value === '' ? null : preds[Number(predSel.value)]));
+      head.insertBefore(predSel, finder);
+    }
     const grid = el('div', { class: 'pbk-grid' });
     // videos
     for (const slot of ['camA', 'camB']) {
@@ -221,6 +272,13 @@
       v3.append(el('div', { class: 'pbk-msg' }, el('b', { text: 'No 3D skeleton in this take' }),
         el('span', { text: sum.pose ? `3D processing: ${sum.pose.status}${sum.pose.status === 'done' ? ', without a skeleton file (both cameras and a shared tag are needed)' : ''}`
           : 'It is made after both clips are copied (see Clips & 3D).' })));
+    }
+    S.predInfo = el('div', { class: 'pbk-pred', hidden: true,
+      title: 'Mean joint error of the model against the camera skeleton at the playhead, and over the whole take. Timeline lane "model": green < 10 cm, amber < 20 cm, red above.' });
+    v3.append(S.predInfo);
+    if (predSel && S.view) {
+      const first = preds.findIndex((p) => !p.in_training);
+      if (first >= 0) { predSel.value = String(first); selectPrediction(preds[first]); }
     }
     // mat
     const mb = el('div', { class: 'pbk-box pbk-mat' });
@@ -430,6 +488,24 @@
         S.view.setSkeleton(pts, conf, src);
       } else S.view.setSkeleton(null);
     }
+    // a model's predicted skeleton, over the camera one
+    if (S.view && S.pred && S.pred.n) {
+      const P = S.pred, i = nearest(P.t, t);
+      if (i >= 0 && Math.abs(P.t[i] - t) <= PRED_GAP_S) {
+        const pts = new Array(P.m).fill(null);
+        for (let k = 0; k < P.j; k++) {
+          if (P.idx[k] < 0) continue;
+          const o = (i * P.j + k) * 3;
+          const p = [P.xyz[o], P.xyz[o + 1], P.xyz[o + 2]];
+          if (p.every(Number.isFinite)) pts[P.idx[k]] = p;
+        }
+        S.view.setGhost(pts, 'model');
+        S.predInfo.textContent = `model ${fmtMm(P.err[i])} now · ${fmtMm(S.predMeta.mpjpe_mm)} over the take`;
+      } else {
+        S.view.setGhost(null);
+        S.predInfo.textContent = 'model: no prediction here';
+      }
+    }
     renderMat(t);
     renderHr(t);
     renderTimeline(t);
@@ -540,8 +616,10 @@
     }
     if (S.pose && S.pose.n) lanes.push(['3D', S.pose.t[0], S.pose.t[S.pose.n - 1], COL.live]);
     if (S.pIndex && S.pIndex.length) lanes.push(['mat', S.pIndex[0], S.pIndex[S.pIndex.length - 1], '#8b5cf6']);
+    if (S.pred && S.pred.n) lanes.push(['model', S.pred.t[0], S.pred.t[S.pred.n - 1], null]);
     const laneH = 5, top = 4;
-    lanes.forEach(([, a, b, col], k) => {
+    lanes.forEach(([name, a, b, col], k) => {
+      if (name === 'model') { drawErrorLane(ctx, w, top + k * (laneH + 2), laneH); return; }
       ctx.fillStyle = col; ctx.globalAlpha = 0.55;
       ctx.fillRect(tlX(a, w), top + k * (laneH + 2), Math.max(1, tlX(b, w) - tlX(a, w)), laneH);
     });
@@ -566,6 +644,23 @@
     ctx.strokeStyle = COL.rec; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
   }
+  // The model lane: one pixel column per time slice, coloured by the model's mean error there.
+  function drawErrorLane(ctx, w, y, hgt) {
+    const P = S.pred;
+    if (!S.predLane || S.predLane.w !== w) {
+      const cols = new Map();
+      for (let i = 0; i < P.n; i++) {
+        const x = Math.round(tlX(P.t[i], w)), e = P.err[i];
+        const c = cols.get(x) || [0, 0];
+        if (Number.isFinite(e)) { c[0] += e; c[1] += 1; }
+        cols.set(x, c);
+      }
+      S.predLane = { w, cols: [...cols].map(([x, [sum, n]]) => [x, errColor(n ? sum / n : NaN)]) };
+    }
+    ctx.globalAlpha = 0.9;
+    for (const [x, col] of S.predLane.cols) { ctx.fillStyle = col; ctx.fillRect(x, y, 1, hgt); }
+    ctx.globalAlpha = 1;
+  }
   function bindTimeline() {
     const cv = S.tl;
     let drag = false, wasPlaying = false;
@@ -575,7 +670,12 @@
       if (drag) { seek(at(e)); return; }
       const t = at(e), w = cv.clientWidth;
       const ev = (S.sum.events || []).find((x) => Math.abs(tlX(x.t_s, w) - tlX(t, w)) < 4);
-      cv.title = ev ? `${fmtT(ev.t_s)} ${ev.event}${ev.label ? `: ${ev.label}` : ''} (${ev.source})` : fmtT(t);
+      let title = ev ? `${fmtT(ev.t_s)} ${ev.event}${ev.label ? `: ${ev.label}` : ''} (${ev.source})` : fmtT(t);
+      if (S.pred && S.pred.n) {
+        const i = nearest(S.pred.t, t);
+        if (i >= 0 && Math.abs(S.pred.t[i] - t) <= PRED_GAP_S) title += ` · model ${fmtMm(S.pred.err[i])}`;
+      }
+      cv.title = title;
     });
     const end = () => { if (drag) { drag = false; if (wasPlaying) play(); } };
     cv.addEventListener('pointerup', end);

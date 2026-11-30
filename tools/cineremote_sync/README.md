@@ -225,13 +225,13 @@ Controls: **space** plays and pauses; **←/→** step a frame, **shift+←/→*
 
 | Panel | Shows |
 |---|---|
-| Top bar | Record all / Stop all, Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk; **Clips** for the copies and 3D processing; and a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
+| Top bar | Record all / Stop all, **Subject** (who is on the mat: saved with each take; remembered in this browser), Mark with a note, take id and elapsed time. Status dots for the mat, heart rate, each camera and the Mac's disk; **Clips** for the copies and 3D processing; and a ⚠ count of warnings. Hover, focus or click one for details; the ⚠ list also says why Record all would refuse |
 | camA, camB | Preview (about 12 fps, 640 px), REC badge with the phone's own elapsed time, battery, storage free and recording time left, format and fps, slate scene |
 | Pressure mat | Heat map (same colours as the full viewer) with Decouple, full scale, noise floor and Tare; total load, contact area, peak, saturated cells. **USB / Bluetooth** picks how the board is read (kept in `mat_link.local.json`; not during a take); over Bluetooth the status shows frames received of those the board had for the link. Either link records precise mat timing: the board stamps every frame and the recorder pings its clock during the take, so `pressure_time.csv` has each frame's scan time within about ±3 to 4 ms (see `docs/session_format.md`, Mat sample times). **board … °C** is the PCB's own temperature (its clock chip), a degree or two above the room |
 | Live 3D | The person in 3D now, with the cameras, tags and (if registered) the mat; 2D skeletons on the previews |
-| Heart rate | bpm, the last 2–10 minutes of bpm and beat intervals, RMSSD, strap battery |
+| Heart rate | bpm, the last 2–10 minutes of bpm and beat intervals, RMSSD, strap battery. **Use in takes** (like the cameras'; kept in `hr.local.json`; not during a take): off, the strap stays connected and shown live, but takes record nothing of it (no `hr.csv`, no heart-rate events or warnings) |
 | Room | Temperature and humidity from the board's BME280 |
-| Recent takes | The latest take folders: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). **▶** plays a take back; click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
+| Recent takes | Every take folder, newest take id first: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). **+ subject** (or the name) under a take sets who was on the mat; **▶** plays a take back (with **Model**, a trained model's skeleton next to the cameras'); click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
 | Phones | Connect, password, Identify, Add camera by IP, camA / camB assignment |
 
 The full mat viewer is still at http://127.0.0.1:8765/viewer?bridge=1. The dashboard's previews close while its browser tab is hidden. Keep at most two dashboard tabs open: each live preview holds one of the browser's six connections to the recorder.
@@ -281,7 +281,8 @@ API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON)
   - `summary`: what the take holds, its clips' start times, heart rate, room, events and the 3D scene;
   - `pose3d.bin`: the 3D skeleton, binary;
   - `pressure_index.bin`: the time of each mat frame;
-  - `file/<name>`: `pressure.bin` and the clips, with HTTP Range.
+  - `file/<name>`: `pressure.bin` and the clips, with HTTP Range;
+  - `prediction?id=<run>/[fold_<x>/]predictions/<take id>.bin`: a trained model's skeleton for the take, from `../../ml/runs`. The summary lists them; playback's **Model** picker draws one in violet over the camera skeleton, with its error at the playhead and an error lane on the timeline (see `ml/README.md`).
 
 ## Using CineRemote's window instead (alternative)
 
