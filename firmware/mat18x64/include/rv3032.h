@@ -29,6 +29,7 @@ class Rv3032 {
 
   struct Reading {
     uint32_t unix;        // UTC seconds since 1970
+    uint8_t hundredths;   // and 1/100 s within that second
     bool valid;           // false after a power loss with no cell (PORF) or a voltage drop (VLF): set the time
     bool ranOnBattery;    // BSF: switched to the cell since the time was last set
     int16_t temp16;       // the chip's temperature sensor, 1/16 degC (it sits on the board, so above room)

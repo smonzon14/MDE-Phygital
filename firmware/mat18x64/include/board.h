@@ -34,6 +34,9 @@ constexpr uint8_t I2C_SDA = 13;
 // --- 18x64 PCB only (pcb_18x64_jst/design.py); the pins above are the same there.
 constexpr uint8_t STATUS_LED = 48;  // D1 (green) through R4 1k to GND: high = on
 // RV-3032 RTC (U11) shares the I2C bus above, at 0x51. Its INT on GPIO14 is unused.
+// microSD socket (J2), 4-bit SDMMC. CMD, D0-D3 and CD have 10k pull-ups on the board; CD reads low with a
+// card in. GPIO39-42 are the pad-JTAG pins, unused while JTAG runs over USB.
+constexpr uint8_t SD_CMD = 38, SD_CLK = 39, SD_D0 = 40, SD_D1 = 41, SD_D2 = 42, SD_D3 = 2, SD_CD = 1;
 #endif
 
 }  // namespace pins

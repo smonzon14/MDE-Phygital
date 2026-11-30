@@ -15,6 +15,54 @@ On the PCB only:
 - **Status LED (D1):** solid while the board is powered. It blinks once (300 ms) when the board has finished booting, flashes once quickly when MDE Capture starts a take and twice when it stops one. MDE Capture sends `L,start` / `L,stop` over USB for that; the board answers the same line.
 - **Real-time clock (U11, RV-3032):** from the factory it doesn't switch to the CR1220 cell, so it stops whenever USB power goes. At every boot the firmware checks the clock's EEPROM and, only if needed, saves the switchover setting there (level switching to the cell, no charging). Set the time once over USB with `R,<unix seconds, UTC>`; the board answers `R,<its new time>`. The `I` line then carries `rtc=ok|unset|none`, `rtc_utc` (the clock's time, UTC), `rtc_backup` (`on` once saved; `written` on the boot that saved it) `rtc_on_battery` (1 once it has run on the cell since the time was set) and `rtc_temp` (the clock chip's temperature sensor, °C; it sits on the board, so it reads a degree or two above the room, and MDE Capture shows it on the mat card as "board … °C"). `rtc=unset` means it lost power with no working cell: set the time again.
 
+- **microSD card (J2):** 4-bit SDMMC; insert or remove it while the board runs. The board mounts it within about a second, and the `I` line reports `sd=`:
+  - `none`: no card;
+  - `mounting`;
+  - `ok,sd_free_mb=…`: ready;
+  - `nofs`: the card answers but has no FAT volume. Format it FAT32, see below;
+  - `error`: the card didn't start up. Reseat it.
+
+  - **It records only while no computer receives live frames:** no Bluetooth viewer connected, and the frame didn't go out on USB. While anything streams live, the board never writes to the card, so live streaming pays nothing for it. That covers every stretch with nothing connected; frames a live link skips while connected are not on the card.
+  - **Files:** `/mat/<YYYYMMDD>/<HHMMSS>.bin`, one per hour, named in UTC from the real-time clock. Each has a 512-byte header (with the board clock and UTC time at the RTC reading), then fixed 2,328-byte records: frame number, board µs at scan start, scan µs, ADC ceiling, which links it went out on, then 18 × 64 mV. Next to each is a `.txt` with the board's text lines. Formats: `include/sdcard.h`.
+  - **Card full:** the oldest hour is deleted when free space falls below 2% (at least 16 MB).
+  - **The frame buffer:** frames wait in 128 kB of internal RAM (56 frames, about 3.7 s) while the card writes in batches from core 0. Cards pause now and then (the longest measured was 0.68 s), and the buffer rides through.
+  - **Getting data off happens only when you ask, over USB**, with `tools/cineremote_sync/mat_sd.py`:
+    - `list`;
+    - `get --from … --to …` or `--all`;
+    - `show <folder>`.
+
+    During a download the board sends no live frames on USB (Bluetooth carries on), and keeps recording if nothing else is live. About 0.65 MB/s: an hour of recording takes about 3 minutes. Every block is checksummed, and a damaged transfer keeps nothing.
+
+  Commands, on USB or Bluetooth:
+  - `S,info`: type, name, size, free space, file system, cluster size, bus clock, frame buffer, free internal RAM;
+  - `S,bench`: writes and reads a 4 MB test file and reports kB/s and the longest single write, then deletes it;
+  - `S,mount`: retry after an error;
+  - `S,log,on` / `S,log,off`: recording on or off (kept across reboots; on by default);
+  - `D,list`;
+  - `D,get,<from_unix>,<to_unix>` (USB only; `0,0` = everything);
+  - `D,abort`.
+
+  `D,…` replies: see `include/sdcard.h`.
+
+  Measured on 2026-11-29: tests, 18 × 64 PCB, SanDisk 16 GB card, empty mat.
+  - **Live stream, nothing recording (the rule above):** 15.40 fps, no USB frames missed.
+  - **If the board recorded while streaming** (`S,log,on` with a link up, before the rule): −0.1% frame rate. The scan loop's copy of each frame takes 14 µs; the rest is the card's DMA during the scan.
+  - **During a download:** the scan slows by 1.5%.
+  - **Why all USB output runs on core 0:** the USB driver loses data when the code writing to it and its interrupt are on different cores. With all USB output on core 0, the scan core does nothing but scan.
+
+  To measure any change: `tools/fps_probe.py`. It runs A/B phases over USB and reports frame rate, frame period p50/p99/max, missed frames, scan time and Bluetooth drops.
+
+### Formatting the microSD card
+
+The card must be **FAT32**. The Arduino core's FAT driver has no exFAT, and cards of 64 GB and up ship as exFAT. A 16–32 GB microSDHC "High Endurance" card, made for continuous recording, is the best fit: the mat writes about 35 kB/s (about 125 MB an hour, so 32 GB lasts over a week). On the Mac:
+
+1. Put the card in (with an adapter) and find it: `diskutil list external`. Check the size so you pick the card, not another disk. Note its `/dev/diskN`.
+2. `diskutil eraseDisk FAT32 MATSD MBRFormat /dev/diskN`. **This erases the card.** The name must be 11 characters or fewer.
+   - In Disk Utility instead: View ▸ Show All Devices, select the card itself (not its volume), Erase, format **MS-DOS (FAT)**, scheme **Master Boot Record**.
+3. Eject it, put it in the board, and check that the `I` line says `sd=ok`.
+
+The SD Association's SD Card Formatter is fine for cards up to 32 GB, but it formats bigger ones as exFAT, which the board can't read.
+
 Use the devboard's **USB** (native) port. Then open `../demo/viewer/index.html` in Chrome or Edge, click **Connect USB**, and pick **USB JTAG/serial debug unit**. Close `pio device monitor` first; only one program can hold the port.
 
 ## Bluetooth
@@ -53,7 +101,12 @@ H,41.3                                 every 2 s: BME280 relative humidity, % (n
 
 Every frame carries the board's own timing, so a recorder can tell when it was scanned however late it arrives (over Bluetooth that varies by 100 ms and more): `seq` is the frame number since boot (a gap means frames were skipped), `t_us` the board's clock (µs since boot, `esp_timer_get_time()`) when the scan started, `scan_us` how long the scan took (the 18 rows are read one after another across it). Over Bluetooth the same three values come first in each frame message (`S`, see `include/ble_link.h`). MDE Capture keeps them in every take and pings the board's clock once a second during a take with `K,<number>`; the board answers `K,<number>,<its clock in µs when the ping arrived>` on the link it came from. Together these pin each frame to the take's clock within about ±3 to 4 ms (`tools/cineremote_sync/mat_time.py`). Firmware from before 2026-11-25 sends neither.
 
-`dropped` counts frames skipped because nothing was reading the USB port. `adc_stalls` counts ADC conversions that never finished since boot (each is skipped after 200 µs instead of hanging the scan; it should stay 0), and `reset` says why the board last started (`panic` or `int_wdt` means it crashed). `ble` is `on` while a viewer is connected over Bluetooth, `adv` while advertising, and `off` while advertising is paused for USB; `ble_dbm` is the transmit power; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
+`dropped` counts frames skipped because nothing was reading the USB port. `period_max_ms` and `scan_max_ms` are the longest frame period (scan start to scan start) and the longest scan in the last second: a frame-rate dip from anything shows there, on every link. On the PCB, `sd=` is the card (`none`, `mounting`, `ok`, `nofs`, `error`), and with a card:
+- `sd_free_mb`;
+- `sd_log`: `on` = recording, `live` = paused because a computer is connected, `off`, `wait` = no clock or file yet;
+- `sd_q`: frames waiting in RAM;
+- `sd_drop`: frames lost because the buffer was full (should stay 0);
+- `log_us`: the scan loop's mean/max time handing a frame to the recorder. `adc_stalls` counts ADC conversions that never finished since boot (each is skipped after 200 µs instead of hanging the scan; it should stay 0), and `reset` says why the board last started (`panic` or `int_wdt` means it crashed). `ble` is `on` while a viewer is connected over Bluetooth, `adv` while advertising, and `off` while advertising is paused for USB; `ble_dbm` is the transmit power; `ble_fps`, `ble_dropped` and `ble_kBps` are that link's frames sent, frames skipped and throughput per second, and `mtu` its packet size (bigger is faster). Over Bluetooth the same lines arrive, with frames in the compact form. `sensor` is `none@0x00` until a BME280 answers at 0x76 or 0x77; the firmware looks again every 2 s, so it can be plugged in while running. A BMP280 sold as a BME280 shows as `BMP280` and gives temperature only. To log, run `pio device monitor` and grep for `^M,`.
 
 ## Tuning
 

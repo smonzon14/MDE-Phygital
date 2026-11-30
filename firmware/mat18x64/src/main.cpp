@@ -45,6 +45,7 @@
 //   H,<%RH>                                       every 2 s: BME280 relative humidity
 // ../demo/viewer/index.html reads M, C, T and H lines and ignores the rest.
 #include <Arduino.h>
+#include <atomic>
 #include <Wire.h>
 #include <driver/adc.h>
 #include <driver/periph_ctrl.h>
@@ -57,6 +58,7 @@
 #include "bme280.h"
 #include "board.h"
 #include "rv3032.h"
+#include "sdcard.h"
 
 namespace {
 
@@ -96,8 +98,13 @@ uint32_t frameSeq = 0;      // frames scanned since boot; the first is 1
 int64_t frameStartUs = 0;   // esp_timer_get_time() when its scan started
 
 uint32_t lastScanUs = 0, framesSent = 0, framesDropped = 0, lastStatusAt = 0, lastEnvAt = 0;
+// The longest frame period (scan start to scan start) and scan in the current status interval: a frame-rate
+// dip from anything (radio, SD card, a slow host) shows here, on every link.
+uint32_t periodMaxUs = 0, scanMaxUs = 0;
+uint32_t logMaxUs = 0, logSumUs = 0, logCount = 0;   // time the loop spends handing a frame to the recorder
+int64_t prevFrameStartUs = 0;
 uint32_t lastUsbFrameAt = 0;  // millis() of the last frame a USB host took
-char command[24];             // USB input line being collected
+char command[48];             // USB input line being collected (D,get,<from>,<to> is ~28)
 uint8_t commandLen = 0;
 Bme280 bme;
 #ifdef BOARD_PCB
@@ -217,12 +224,65 @@ char* appendText(char* p, const char* text) {
   return p;
 }
 
-// Sends a whole line or nothing, so the scan never blocks on a host that isn't
-// reading and the viewer never sees half a frame.
-bool sendLine(const char* text, size_t n) {
-  if (Serial.availableForWrite() < int(n)) return false;
-  Serial.write(reinterpret_cast<const uint8_t*>(text), n);
+// USB output runs entirely on core 0: the driver's interrupt and every write. The USB driver touches the
+// port's hardware buffer from the writing side as well as from its interrupt, and when those are on different
+// cores it loses data (measured 2026-11-29: interrupt on core 0 + writes from the scan loop on core 1 missed
+// ~20 frames a minute; interrupt on core 1 + SD downloads written from core 0 corrupted them). So the scan loop
+// only copies each line into a buffer here (a few us), and a task on core 0 writes it out; core 1 just scans,
+// and USB traffic (live frames, or an SD download at ~0.7 MB/s) never slows the scan.
+namespace usbout {
+constexpr size_t CAPACITY = 24 * 1024;      // ~4 frames
+uint8_t buffer[CAPACITY];
+std::atomic<uint32_t> head{0}, tail{0};     // single producer (the scan loop), single consumer (the task)
+std::atomic<bool> hostReading{false};       // a USB host is taking what we send (from the driver, on core 0)
+TaskHandle_t task = nullptr;
+
+// All or nothing, never waits: a host that can't keep up loses whole lines, never half of one.
+bool push(const char* text, size_t n) {
+  const uint32_t h = head.load(std::memory_order_relaxed);
+  if (CAPACITY - (h - tail.load(std::memory_order_acquire)) < n) return false;
+  const size_t at = h % CAPACITY, first = min(n, CAPACITY - at);
+  memcpy(buffer + at, text, first);
+  memcpy(buffer, text + first, n - first);
+  head.store(h + uint32_t(n), std::memory_order_release);
+  xTaskNotifyGive(task);
   return true;
+}
+
+bool empty() { return head.load(std::memory_order_acquire) == tail.load(std::memory_order_acquire); }
+
+void run(void* starter) {
+  Serial.setTxBufferSize(16384);  // must precede begin(); holds ~3 frames
+  Serial.begin(115200);           // here, so the driver's interrupt is on core 0 with its only writers
+  xTaskNotifyGive(static_cast<TaskHandle_t>(starter));
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+    hostReading = HWCDC::isConnected();   // false once the host stops reading (the driver's 100 ms timeout)
+    uint32_t t = tail.load(std::memory_order_relaxed);
+    const uint32_t h = head.load(std::memory_order_acquire);
+    while (t != h) {
+      const size_t at = t % CAPACITY, n = min<size_t>(h - t, CAPACITY - at);
+      const size_t w = Serial.write(buffer + at, n);   // waits while the host reads slower than we write
+      t += uint32_t(w ? w : n);                        // nothing taken (no host): drop it, never stall
+      tail.store(t, std::memory_order_release);
+    }
+  }
+}
+
+void begin() {
+  xTaskCreatePinnedToCore(run, "usb_out", 4096, xTaskGetCurrentTaskHandle(), 3, &task, 0);
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // Serial is up
+}
+}  // namespace usbout
+
+// Sends a whole line or nothing, so the scan never blocks on a host that isn't
+// reading and the viewer never sees half a frame. True if it's on its way to a host that is reading.
+bool sendLine(const char* text, size_t n) {
+#ifdef BOARD_PCB
+  if (sdcard::usbBusy()) return false;   // a D,get owns the USB port
+#endif
+  if (!usbout::hostReading) return false;
+  return usbout::push(text, n);
 }
 
 // Status and sensor lines go to both links.
@@ -230,6 +290,9 @@ void sendText(const char* text, int n) {
   if (n <= 0) return;
   sendLine(text, n);
   blelink::sendLine(text, n);
+#ifdef BOARD_PCB
+  sdcard::logLine(text, size_t(n));      // into the recording's .txt as well
+#endif
 }
 
 bool sendFrame() {
@@ -263,7 +326,9 @@ bool sendFrame() {
 int formatRtc(char* out, size_t size) {
   if (!rtc.present() && !rtc.begin(Wire)) return snprintf(out, size, ",rtc=none");
   Rv3032::Reading r;
+  const int64_t before = esp_timer_get_time();
   if (!rtc.read(r)) return snprintf(out, size, ",rtc=none");
+  sdcard::clock(r.unix, r.hundredths, (before + esp_timer_get_time()) / 2, r.valid);   // names / times recordings
   char utc[21];
   Rv3032::formatUtc(r.unix, utc);
   return snprintf(out, size, ",rtc=%s,rtc_utc=%s,rtc_backup=%s,rtc_on_battery=%d,rtc_temp=%.1f",
@@ -330,7 +395,7 @@ const char* resetName(esp_reset_reason_t r) {
 
 void sendStatus(uint32_t now) {
   const float seconds = (now - lastStatusAt) / 1000.0f;
-  char buf[288];
+  char buf[352];
   int n = snprintf(buf, sizeof(buf), "C,%.2f,%lu,%lu\n", circuit::ROW_DRIVE_V,
                    static_cast<unsigned long>(circuit::PULLDOWN_OHMS),
                    static_cast<unsigned long>(circuit::ROW_OHMS));
@@ -338,14 +403,28 @@ void sendStatus(uint32_t now) {
   const blelink::Stats ble = blelink::takeStats();
   n = snprintf(buf, sizeof(buf),
                "I,scan_ms=%.1f,fps=%.1f,dropped=%lu,sensor=%s@0x%02x,"
-               "ble=%s,ble_fps=%.1f,ble_dropped=%lu,ble_kBps=%.1f,mtu=%u,ble_dbm=%d,adc_stalls=%lu,reset=%s",
+               "ble=%s,ble_fps=%.1f,ble_dropped=%lu,ble_kBps=%.1f,mtu=%u,ble_dbm=%d,adc_stalls=%lu,reset=%s,"
+               "period_max_ms=%.1f,scan_max_ms=%.1f",
                lastScanUs / 1000.0f, framesSent / seconds, static_cast<unsigned long>(framesDropped),
                bme.chip(), bme.address(), ble.active ? "on" : (ble.advertising ? "adv" : "off"),
                ble.frames / seconds, static_cast<unsigned long>(ble.dropped), ble.bytes / seconds / 1000.0f,
                unsigned(ble.mtu), int(ble.dbm), static_cast<unsigned long>(adcStalls),
-               resetName(esp_reset_reason()));
+               resetName(esp_reset_reason()), periodMaxUs / 1000.0f, scanMaxUs / 1000.0f);
+  periodMaxUs = scanMaxUs = 0;
 #ifdef BOARD_PCB
   if (n > 0 && n < int(sizeof(buf))) n += formatRtc(buf + n, sizeof(buf) - n);
+  if (n > 0 && n < int(sizeof(buf))) {
+    const sdcard::State sd = sdcard::state();
+    const sdcard::LogStats log = sdcard::logStats();
+    n += sd == sdcard::State::Ready
+             ? snprintf(buf + n, sizeof(buf) - n, ",sd=ok,sd_free_mb=%lu,sd_log=%s,sd_q=%lu,sd_drop=%lu,log_us=%lu/%lu",
+                        static_cast<unsigned long>(sdcard::freeMb()),
+                        !log.on ? "off" : log.live ? "live" : log.writing ? "on" : "wait",
+                        static_cast<unsigned long>(log.buffered), static_cast<unsigned long>(log.dropped),
+                        static_cast<unsigned long>(logCount ? logSumUs / logCount : 0), static_cast<unsigned long>(logMaxUs))
+             : snprintf(buf + n, sizeof(buf) - n, ",sd=%s", sdcard::stateName(sd));
+    logMaxUs = logSumUs = logCount = 0;
+  }
 #endif
   if (n > 0 && n < int(sizeof(buf)) - 1) {
     buf[n++] = '\n';
@@ -362,10 +441,11 @@ void sendStatus(uint32_t now) {
 //   P,<dBm>   Bluetooth transmit power (-24..+21, 3 dB steps); answers P,<applied dBm>
 //   R,<unix>  PCB only: set the real-time clock (UTC seconds); answers R,<its time> or R,error
 //   L,start   PCB only: one quick LED flash (a take started); L,stop: two. Answers the same line.
+//   S,info | S,bench | S,mount   PCB only: the microSD card (include/sdcard.h); answers S,... lines
 //   K,<token> clock ping, token = up to 20 digits: answers K,<token>,<board µs when it arrived>.
 //             A recorder sends its own time as the token: the reply bounds the board's clock.
 // rxUs: esp_timer_get_time() when the command arrived (BLE) or was read (USB).
-void handleCommand(const char* command, int64_t rxUs) {
+void handleCommand(const char* command, int64_t rxUs, bool fromUsb) {
   if (command[0] == 'P' && command[1] == ',') {
     char buf[16];
     const int n = snprintf(buf, sizeof(buf), "P,%d\n", blelink::setTxPower(atoi(command + 2)));
@@ -396,6 +476,9 @@ void handleCommand(const char* command, int64_t rxUs) {
       led::play(start ? led::RECORD_START : led::RECORD_STOP);
       sendText(start ? "L,start\n" : "L,stop\n", start ? 8 : 7);
     }
+  } else if ((command[0] == 'S' || command[0] == 'D') && command[1] == ',') {
+    static const char unknown[] = "S,error,unknown command (S,info S,bench S,mount S,log,on|off D,list D,get D,abort)\n";
+    if (!sdcard::request(command, fromUsb)) sendText(unknown, sizeof(unknown) - 1);
   }
 #endif
 }
@@ -409,11 +492,11 @@ void readCommands() {
     }
     command[commandLen] = 0;
     commandLen = 0;
-    handleCommand(command, esp_timer_get_time());
+    handleCommand(command, esp_timer_get_time(), true);
   }
   char fromBle[blelink::COMMAND_MAX];
   int64_t rxUs = 0;
-  while (blelink::takeCommand(fromBle, sizeof(fromBle), &rxUs)) handleCommand(fromBle, rxUs);
+  while (blelink::takeCommand(fromBle, sizeof(fromBle), &rxUs)) handleCommand(fromBle, rxUs, false);
 }
 
 // Temperature and humidity every ENV_INTERVAL_MS. A missing or unplugged sensor
@@ -438,8 +521,7 @@ void setup() {
 #ifdef BOARD_PCB
   led::begin();  // on from here while powered
 #endif
-  Serial.setTxBufferSize(16384);  // must precede begin(); holds ~3 frames
-  Serial.begin(115200);
+  usbout::begin();   // USB on core 0 (see usbout)
 
   // Clear the chain with the outputs disabled, then enable them. The 10k pull-up
   // on OE has kept the rows off since power-up.
@@ -484,6 +566,12 @@ void setup() {
   bme.begin(Wire);
 #ifdef BOARD_PCB
   rtc.begin(Wire);  // also makes sure the backup-cell switchover is saved in its EEPROM
+  {
+    const uint64_t mac = ESP.getEfuseMac();   // the same name the board advertises over Bluetooth
+    char name[16];
+    snprintf(name, sizeof(name), "BedMat-%02X%02X", unsigned((mac >> 32) & 0xFF), unsigned((mac >> 40) & 0xFF));
+    sdcard::begin(ROWS, COLS, name);   // its own task: card detect, mount, recording, commands
+  }
 #endif
   blelink::begin();
   lastStatusAt = lastEnvAt = millis();
@@ -494,19 +582,54 @@ void setup() {
 
 void loop() {
   const uint32_t start = millis();
+#ifdef BOARD_PCB
+  if (sdcard::usbBusy()) {
+    if (usbout::empty()) sdcard::usbQuiet();   // everything we queued has gone out: the dump may start
+    lastUsbFrameAt = millis();     // a host is reading USB: keep Bluetooth advertising off
+  }
+#endif
   ++frameSeq;
   frameStartUs = esp_timer_get_time();
+  if (prevFrameStartUs) periodMaxUs = max(periodMaxUs, uint32_t(frameStartUs - prevFrameStartUs));
+  prevFrameStartUs = frameStartUs;
   scanMatrix();
   lastScanUs = uint32_t(esp_timer_get_time() - frameStartUs);
+  scanMaxUs = max(scanMaxUs, lastScanUs);
+  uint8_t sent = 0;
   if (sendFrame()) {
     ++framesSent;
     lastUsbFrameAt = millis();
+    sent |= 1;
   } else {
     ++framesDropped;
   }
   blelink::allowAdvertising(millis() - lastUsbFrameAt > USB_IDLE_MS);
   readCommands();
-  if (blelink::active()) blelink::sendFrame(&frame[0][0], ROWS, COLS, adcCeilingMv, {frameSeq, frameStartUs, lastScanUs});
+#ifdef BOARD_PCB
+  char sdReply[200];
+  while (sdcard::takeMessage(sdReply, sizeof(sdReply))) {
+    const size_t len = strlen(sdReply);
+    sdReply[len] = '\n';
+    sendText(sdReply, int(len + 1));
+  }
+#endif
+  if (blelink::active() && blelink::sendFrame(&frame[0][0], ROWS, COLS, adcCeilingMv, {frameSeq, frameStartUs, lastScanUs}))
+    sent |= 2;
+#ifdef BOARD_PCB
+  // The card records only while no computer receives live frames: no Bluetooth viewer connected, and this frame
+  // didn't go out on USB (a host that stops reading makes the very next frame offline). While live, the card
+  // is never written; what it holds covers the times nothing was connected.
+  const bool live = (sent & 1) || blelink::active();
+  sdcard::setLive(live);
+  if (!live) {
+    const int64_t a = esp_timer_get_time();
+    sdcard::logFrame({frameSeq, frameStartUs, lastScanUs, adcCeilingMv, sent}, &frame[0][0]);   // a copy; never waits
+    const uint32_t d = uint32_t(esp_timer_get_time() - a);
+    logMaxUs = max(logMaxUs, d);
+    logSumUs += d;
+    ++logCount;
+  }
+#endif
 
   const uint32_t now = millis();
   if (now - lastStatusAt >= STATUS_INTERVAL_MS) sendStatus(now);

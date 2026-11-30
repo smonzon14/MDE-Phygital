@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 namespace {
+constexpr uint8_t REG_HUNDREDTHS = 0x00;  // 1/100 s (BCD)
 constexpr uint8_t REG_SECONDS = 0x01;   // 0x01-0x07: seconds, minutes, hours, weekday, date, month, year (BCD)
 constexpr uint8_t REG_STATUS = 0x0D;    // bit 1 PORF, bit 0 VLF
 constexpr uint8_t REG_TEMP_LSB = 0x0E;  // bits 7:4 temperature 1/16 degC, bit 3 EEF, bit 2 EEbusy, bit 0 BSF
@@ -128,8 +129,11 @@ const char* Rv3032::backupName(Backup b) {
 }
 
 bool Rv3032::read(Reading& out) {
-  uint8_t r[REG_TEMP_MSB - REG_SECONDS + 1];  // 0x01..0x0F in one burst (keeps the temperature bytes consistent)
-  if (!present_ || !readRegs(REG_SECONDS, r, sizeof(r))) return false;
+  // 0x00..0x0F in one burst: the time is consistent to the hundredth, and so are the temperature bytes
+  uint8_t raw[REG_TEMP_MSB - REG_HUNDREDTHS + 1];
+  if (!present_ || !readRegs(REG_HUNDREDTHS, raw, sizeof(raw))) return false;
+  const uint8_t* r = raw + (REG_SECONDS - REG_HUNDREDTHS);   // r[k]: register REG_SECONDS + k, as before
+  out.hundredths = fromBcd(raw[0]) < 100 ? fromBcd(raw[0]) : 0;
   const uint32_t sec = fromBcd(r[0] & 0x7F), min = fromBcd(r[1] & 0x7F), hour = fromBcd(r[2] & 0x3F);
   const uint32_t day = fromBcd(r[4] & 0x3F), month = fromBcd(r[5] & 0x1F), year = 2000 + fromBcd(r[6]);
   const uint8_t status = r[REG_STATUS - REG_SECONDS], temp = r[REG_TEMP_LSB - REG_SECONDS];

@@ -32,7 +32,7 @@ namespace blelink {
 constexpr uint16_t ZERO_MV = 20;
 
 constexpr size_t MAX_CELLS = 2048;  // frame buffer size; 18 x 64 = 1152
-constexpr size_t COMMAND_MAX = 24;  // longest command line, with its terminator
+constexpr size_t COMMAND_MAX = 48;  // longest command line, with its terminator (D,get,<from>,<to> is ~28)
 
 // Starts advertising. Call once from setup().
 void begin();

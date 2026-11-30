@@ -31,7 +31,7 @@ constexpr uint32_t LINE_DEADLINE_MS = 200;
 
 struct Line {
   uint16_t len;
-  char text[320];  // 'L' + the line (the PCB's I line is ~250 characters)
+  char text[400];  // 'L' + the line (the PCB's I line is ~330 characters; MDE Capture takes up to 400)
 };
 
 struct Command {

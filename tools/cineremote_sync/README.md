@@ -331,6 +331,7 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 |---|---|
 | `session_server.py` | The recorder: mat, heart rate, Record all / Stop all, HTTP API |
 | `mat_ble.py` | The mat board over Bluetooth LE: scanning, the message format, frame decoding, commands |
+| `mat_sd.py` | The board's SD card recordings (it records while nothing is connected live): `list`, `get --from/--to` over USB, `show`; `read_recording()` gives frames with UTC times |
 | `mat_time.py` | When each mat frame was scanned: board clock + clock pings, or an approximate fit for older takes; writes `pressure_time.csv` (`python mat_time.py --all sessions` to redo) |
 | `cameras.py` | The phones: discovery, Keychain passwords, slots, previews, record commands, simulated phones |
 | `transfers.py` | Wi-Fi clip copies: which clip, the queue, retries, take.json updates (no pymobiledevice3 here) |
