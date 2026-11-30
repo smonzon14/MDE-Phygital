@@ -164,6 +164,7 @@ class Playback:
                         'frames': meta.get('frames'), 'mpjpe_mm': m.get('mpjpe_mm'),
                         'pa_mpjpe_mm': m.get('pa_mpjpe_mm'), 'pck_150': m.get('pck@150mm'),
                         'per_joint_mm': m.get('per_joint_mm'), 'trained_in_frame': meta.get('trained_in_frame'),
+                        'off_mat_s': meta.get('off_mat_s') or [],
                         'created_at': meta.get('created_at') or ''})
         out.sort(key=lambda d: d['created_at'], reverse=True)
         return out

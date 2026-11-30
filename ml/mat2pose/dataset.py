@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import augment, clean
+from . import augment, clean, contact
 
 DATA_DEFAULTS = {'window': 9, 'target': 'last', 'stride': 1, 'min_joint_fraction': 0.8}
 
@@ -56,23 +56,35 @@ def check_body(takes, feats):
                          'Add them to subjects.json in the sessions folder ({"Name": {"height_cm": .., "weight_kg": ..}}).')
 
 
-def sample_index(td, window, target, stride, min_fraction):
-    """(frame of the target, first frame of the window) for every usable window of one take."""
+def sample_index(td, window, target, stride, min_fraction, in_contact=None):
+    """(frame of the target, first frame of the window) for every usable window of one take. in_contact (n,)
+    bool, from contact.window_contact: only windows with someone on the mat (None = all)."""
     out = []
     back = window - 1 if target == 'last' else window // 2
     ahead = 0 if target == 'last' else window - 1 - window // 2
     good = (td.target_w > 0).mean(axis=1) >= min_fraction
     for i in range(back, td.n - ahead, stride):
         start, end = i - back, i + ahead
-        if td.run_start[end] <= start and good[i]:
+        if td.run_start[end] <= start and good[i] and (in_contact is None or in_contact[i]):
             out.append((i, start))
     return out
+
+
+def take_contact(td, cfg):
+    """(n,) bool for one take: the window ending at (or centred on) each frame has contact; None = no gate."""
+    s = contact.settings(cfg)
+    if s is None:
+        return None
+    d = data_settings(cfg)
+    return contact.window_contact(contact.frame_contact(td.frames, s), d['window'], d['target'])
 
 
 class WindowDataset:
     """Indexable: item k -> dict(x (channels, R, C) float32, y (J, 3) float32, w (J,) float32, take, frame), plus
     b (F,) float32, the subject's body features, when model.body asks for them.
-    y is in metres in the take's frame; weights are 0 where the joint is missing (y then holds 0)."""
+    y is in metres in the take's frame; weights are 0 where the joint is missing (y then holds 0).
+    Only windows with someone on the mat (data.contact, see contact.py); off_mat counts the labelled windows left
+    out for that."""
 
     def __init__(self, takes, cfg, train=False, seed=0):
         self.takes = takes
@@ -82,10 +94,14 @@ class WindowDataset:
         self.train = train
         self.rng = np.random.default_rng(seed)
         self.items = []
+        self.off_mat = 0
         for t, td in enumerate(takes):
-            for i, start in sample_index(td, self.d['window'], self.d['target'], self.d['stride'],
-                                         self.d['min_joint_fraction']):
-                self.items.append((t, i, start))
+            args = (td, self.d['window'], self.d['target'], self.d['stride'], self.d['min_joint_fraction'])
+            on = take_contact(td, cfg)
+            kept = sample_index(*args, in_contact=on)
+            if on is not None:
+                self.off_mat += len(sample_index(*args)) - len(kept)
+            self.items += [(t, i, start) for i, start in kept]
         joints = takes[0].joints if takes else []
         self.aug = augment.Augmenter(cfg, joints, self.rng) if train else None
         aug = augment.settings(cfg)

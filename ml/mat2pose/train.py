@@ -120,6 +120,9 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     loader = DataLoader(ds_train, batch_size=tc['batch_size'], shuffle=True, drop_last=False,
                         collate_fn=lambda items: {k: torch.from_numpy(np.stack([it[k] for it in items]))
                                                   for k in ('x', 'y', 'w', 'b') if k in items[0]})
+    if ds_mod.contact.settings(cfg) is not None:
+        log(f'off the mat (no contact in the window), left out: train {ds_train.off_mat}, val {ds_val.off_mat}, '
+            f'test {ds_test.off_mat} windows')
     log(f'train {len(ds_train)} windows from {len(fit_takes)} take(s), val {len(ds_val)}, test {len(ds_test)}; '
         f'{len(joints)} joints, frame {fit_takes[0].frame}, device {device}'
         + (f"; body: {', '.join(feats)}" if feats else ''))
@@ -155,7 +158,9 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     result = {'train_takes': [t.take_id for t in train_takes], 'test_takes': [t.take_id for t in test_takes],
               'subjects': {'train': sorted({t.subject for t in train_takes}),
                            'test': sorted({t.subject for t in test_takes})},
-              'best_val_mpjpe_mm': round(best, 1), 'history': history}
+              'best_val_mpjpe_mm': round(best, 1), 'history': history,
+              'contact': ds_mod.contact.settings(cfg),
+              'off_mat_windows': {'train': ds_train.off_mat, 'val': ds_val.off_mat, 'test': ds_test.off_mat}}
     if len(ds_test):
         tp, ty, tw = predict(net, ds_test, device)
         result['test'] = metrics.report(tp, ty, tw, joints)

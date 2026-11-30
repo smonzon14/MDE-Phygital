@@ -17,7 +17,7 @@ import numpy as np
 ML = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ML))
 
-from mat2pose import augment, clean, dataset, metrics, skeleton, takes  # noqa: E402
+from mat2pose import augment, clean, contact, dataset, metrics, skeleton, takes  # noqa: E402
 
 import session_server  # noqa: E402  (tools/cineremote_sync, on sys.path through mat2pose.takes)
 from session_server import Capture  # noqa: E402
@@ -47,9 +47,18 @@ def blob(hx):
     return np.round(img).astype(int).clip(0, 3100)
 
 
-def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, registered=False):
+def blanket():
+    """What the mat shows with nobody on it: a few lightly pressed cells (a blanket) and one fold short."""
+    img = np.zeros((ROWS, COLS), dtype=int)
+    img[2, 10:24] = 160
+    img[9, 40] = 3050
+    return img
+
+
+def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, registered=False, off_mat_s=None):
     """A take folder with mat frames (board-stamped), clock pings, pose3d.csv, and optionally cameras.json +
-    a mat registration putting the mat frame on the tag frame. Returns the folder."""
+    a mat registration putting the mat frame on the tag frame. off_mat_s=(a, b): between a and b s the person is
+    off the mat (only blanket() on it; the cameras still see them). Returns the folder."""
     cap = Capture(root, demo=True)
     cap.accept_frame({'rows': ROWS, 'cols': COLS, 'values': [0] * (ROWS * COLS), 'saturation_mv': 3165,
                       'units': 'mV', 'tag': 'S', 'board': (1, 1, 1)})
@@ -64,7 +73,8 @@ def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, regist
             t += period                               # the board skipped this one
             continue
         hx = hips_x((t + scan / 2) / 1e9, phase)
-        frame = {'rows': ROWS, 'cols': COLS, 'values': blob(hx).ravel().tolist(), 'saturation_mv': 3165,
+        off = off_mat_s is not None and off_mat_s[0] <= (t + scan / 2) / 1e9 < off_mat_s[1]
+        frame = {'rows': ROWS, 'cols': COLS, 'values': (blanket() if off else blob(hx)).ravel().tolist(), 'saturation_mv': 3165,
                  'units': 'mV', 'tag': 'S', 'board': (seq, boot + t // 1000, scan // 1000)}
         cap.accept_frame(frame, anchor + t + scan + 2_000_000)
         if seq % 15 == 0:
@@ -181,6 +191,29 @@ class Pairing(unittest.TestCase):
             takes.load(a, cfg)
 
 
+    def test_no_samples_once_the_person_has_left_the_mat(self):
+        folder = make_take(self.root / 's', seconds=12, off_mat_s=(5.0, 9.0))
+        td = takes.load(folder, {'data': {'calibration': str(self.root / 'none')}})
+        on = contact.frame_contact(td.frames, contact.settings({}))
+        t = td.t_mid_ns / 1e9
+        np.testing.assert_array_equal(on, ~((t >= 5.0) & (t < 9.0)))       # blanket + fold short is not contact
+        ds = dataset.WindowDataset([td], {'data': {'window': 9}})
+        self.assertGreater(ds.off_mat, 0)
+        for _, i, start in ds.items:                                         # every window touches contact
+            self.assertTrue(on[start:i + 1].any(), (start, i))
+        frames = [i for _, i, _ in ds.items]
+        self.assertTrue(any(5.0 <= t[i] < 5.6 for i in frames))              # it follows the person out for a window
+        self.assertFalse(any(5.7 <= t[i] < 9.0 for i in frames))             # then stops
+        free = dataset.WindowDataset([td], {'data': {'window': 9, 'contact': None}})
+        self.assertEqual((free.off_mat, len(free)), (0, len(ds) + ds.off_mat))
+        off = contact.off_intervals(t, dataset.take_contact(td, {'data': {'window': 9}}))
+        self.assertEqual(len(off), 1)
+        self.assertAlmostEqual(off[0][0], 5.0 + 8 * 0.0653, delta=0.1)       # the 9th frame after contact ended
+        self.assertAlmostEqual(off[0][1], 9.0, delta=0.1)
+        with self.assertRaisesRegex(ValueError, 'unknown'):
+            contact.settings({'data': {'contact': {'cells': 3}}})
+
+
 class Layouts(unittest.TestCase):
     def test_takes_are_grouped_by_tag_layout(self):
         from types import SimpleNamespace as NS
@@ -286,7 +319,7 @@ class Training(unittest.TestCase):
             calib = root / 'calibration'
             write_registration(calib)
             make_take(root / 'sessions', seconds=60, registered=True, subject='A')
-            make_take(root / 'sessions', seconds=30, registered=True, subject='B', phase=1.3)
+            make_take(root / 'sessions', seconds=30, registered=True, subject='B', phase=1.3, off_mat_s=(20.0, 26.0))
             cfg = train.load_config(train.DEFAULT_CONFIG, [
                 f'data.calibration="{calib}"', 'data.frame="mat"', 'train.epochs=6', 'train.device="cpu"', 'model.width=8',
                 'model.hidden=64', 'train.patience=6'])
@@ -302,6 +335,7 @@ class Training(unittest.TestCase):
             test_id = te[0].take_id
             meta = json.loads((root / 'run' / 'predictions' / f'{test_id}.json').read_text())
             self.assertFalse(meta['in_training'])
+            self.assertEqual(len(meta['off_mat_s']), 1)                        # B leaves the mat once
             self.assertEqual(meta['metrics']['mpjpe_mm'], result['test']['mpjpe_mm'])
             data = (root / 'run' / 'predictions' / f'{test_id}.bin').read_bytes()
             magic, n, j = struct.unpack_from('<8sII', data)

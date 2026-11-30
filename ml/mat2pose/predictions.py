@@ -32,8 +32,9 @@ def frame_errors_mm(pred, y, w):
     return out * 1000.0
 
 
-def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None):
-    """pred (n, J, 3) in the training frame for td's frames (indices). Returns the .bin path."""
+def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, off_mat_s=None):
+    """pred (n, J, 3) in the training frame for td's frames (indices). off_mat_s: [[start, end], ...] seconds
+    where nobody touches the mat (no prediction there by design). Returns the .bin path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = np.asarray(frames)
@@ -52,6 +53,7 @@ def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None):
             'trained_in_frame': td.frame, 'in_training': bool(in_training), 'frames': int(n),
             'metrics': metrics or {}, 'window': (cfg or {}).get('data', {}).get('window'),
             'target': (cfg or {}).get('data', {}).get('target'),
+            'off_mat_s': off_mat_s if off_mat_s is not None else [],
             'created_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'layout': LAYOUT}
     (out_dir / f'{td.take_id}.json').write_text(json.dumps(meta, indent=2) + '\n')
     return path
@@ -59,7 +61,7 @@ def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None):
 
 def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg):
     """Split a WindowDataset's predictions by take and write each. Returns the paths."""
-    from . import metrics
+    from . import contact, dataset, metrics
     by_take = {}
     for (t, i, _), p in zip(ds.items, pred):
         by_take.setdefault(t, ([], []))
@@ -71,7 +73,9 @@ def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg):
         ps = np.stack(ps)
         frames = np.asarray(frames)
         rep = metrics.report(ps, td.target_xyz[frames], td.target_w[frames], joints)
+        on = dataset.take_contact(td, cfg)
         paths.append(write(out_dir, td, frames, ps, run, td.take_id in set(train_take_ids),
                            {k: rep[k] for k in ('frames', 'mpjpe_mm', 'pa_mpjpe_mm', 'pck@100mm', 'pck@150mm',
-                                                'per_axis_mm', 'per_joint_mm')}, cfg))
+                                                'per_axis_mm', 'per_joint_mm')}, cfg,
+                           contact.off_intervals(td.t_mid_ns / 1e9, on) if on is not None else []))
     return paths

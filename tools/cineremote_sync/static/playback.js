@@ -116,6 +116,9 @@
   }
   const fmtMm = (v) => (isNum(v) ? `${Math.round(v)} mm` : '—');
   const errColor = (e) => (!Number.isFinite(e) ? '#4b5263' : e < 100 ? '#3ccf91' : e < 200 ? '#f2b84b' : '#f25f5c');
+  const OFF_MAT_COL = '#2c3140';      // model lane where nobody touches the mat: no prediction, by design
+  // Is t (s) in a stretch with nobody on the mat (the model's contact gate, ml/mat2pose/contact.py)?
+  const offMat = (t) => ((S.predMeta && S.predMeta.off_mat_s) || []).some(([a, b]) => t >= a - PRED_GAP_S && t <= b + PRED_GAP_S);
   function predLabel(p) {
     return `Model ${p.run} · ${fmtMm(p.mpjpe_mm)}${p.in_training ? ' · trained on this take' : ' · held out'}`;
   }
@@ -274,7 +277,7 @@
           : 'It is made after both clips are copied (see Clips & 3D).' })));
     }
     S.predInfo = el('div', { class: 'pbk-pred', hidden: true,
-      title: 'Mean joint error of the model against the camera skeleton at the playhead, and over the whole take. Timeline lane "model": green < 10 cm, amber < 20 cm, red above.' });
+      title: 'Mean joint error of the model against the camera skeleton at the playhead, and over the whole take (frames with someone on the mat). Timeline lane "model": green < 10 cm, amber < 20 cm, red above; dark = off the mat, where the model makes no prediction.' });
     v3.append(S.predInfo);
     if (predSel && S.view) {
       const first = preds.findIndex((p) => !p.in_training);
@@ -503,7 +506,7 @@
         S.predInfo.textContent = `model ${fmtMm(P.err[i])} now · ${fmtMm(S.predMeta.mpjpe_mm)} over the take`;
       } else {
         S.view.setGhost(null);
-        S.predInfo.textContent = 'model: no prediction here';
+        S.predInfo.textContent = offMat(t) ? 'model: off the mat (no contact, so no prediction)' : 'model: no prediction here';
       }
     }
     renderMat(t);
@@ -658,6 +661,10 @@
       S.predLane = { w, cols: [...cols].map(([x, [sum, n]]) => [x, errColor(n ? sum / n : NaN)]) };
     }
     ctx.globalAlpha = 0.9;
+    ctx.fillStyle = OFF_MAT_COL;
+    for (const [a, b] of (S.predMeta && S.predMeta.off_mat_s) || []) {
+      ctx.fillRect(tlX(a, w), y, Math.max(1, tlX(b, w) - tlX(a, w)), hgt);
+    }
     for (const [x, col] of S.predLane.cols) { ctx.fillStyle = col; ctx.fillRect(x, y, 1, hgt); }
     ctx.globalAlpha = 1;
   }
@@ -674,6 +681,7 @@
       if (S.pred && S.pred.n) {
         const i = nearest(S.pred.t, t);
         if (i >= 0 && Math.abs(S.pred.t[i] - t) <= PRED_GAP_S) title += ` · model ${fmtMm(S.pred.err[i])}`;
+        else if (offMat(t)) title += ' · off the mat';
       }
       cv.title = title;
     });

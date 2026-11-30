@@ -149,11 +149,13 @@ class TestPlaybackHTTP(unittest.TestCase):
             + struct.pack('<2f', 50.0, 120.0)
         (run / f'{self.take_id}.bin').write_bytes(data)
         (run / f'{self.take_id}.json').write_text(json.dumps({'run': '20261127-120000_test', 'in_training': False,
-            'joints': ['nose'], 'frames': 2, 'metrics': {'mpjpe_mm': 85.0}, 'created_at': '2026-11-27T12:00:00'}))
+            'joints': ['nose'], 'frames': 2, 'metrics': {'mpjpe_mm': 85.0}, 'created_at': '2026-11-27T12:00:00',
+            'off_mat_s': [[0.3, 1.2]]}))
         (run / 'OTHER_TAKE.json').write_text('{}')
         code, _, body = self.get(self.url('summary'))
         preds = json.loads(body)['predictions']
         self.assertEqual([(p['run'], p['mpjpe_mm'], p['in_training']) for p in preds], [('20261127-120000_test', 85.0, False)])
+        self.assertEqual(preds[0]['off_mat_s'], [[0.3, 1.2]])          # where the model makes no prediction by design
         code, _, got = self.get(preds[0]['url'])
         self.assertEqual((code, got), (200, data))
         for bad in ('../sessions/' + self.take_id + '/take.json', '20261127-120000_test/predictions/OTHER_TAKE.bin',
