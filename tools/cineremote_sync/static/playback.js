@@ -24,6 +24,16 @@
              text-align: center; padding: 14px; color: var(--muted); font-size: 12px; z-index: 1; }
   .pbk-msg b { color: var(--text); font-size: 13px; }
   .pbk-3d { grid-area: v3; }
+  .pbk-3db { grid-area: v3b; display: none; }
+  /* Side by side: the cameras' skeleton and the model's in two views (one camera for both). Each video column
+     is as wide as its clip at full height (set from the clip's shape: --pbk-va / --pbk-vb), the rest is 3D. */
+  .pbk-grid.split { grid-template-columns: var(--pbk-va, minmax(0, 0.6fr)) var(--pbk-vb, minmax(0, 0.6fr)) minmax(0, 1fr) minmax(0, 1fr);
+                    grid-template-areas: "va vb v3 v3b" "mat mat mat side"; }
+  .pbk-grid.split .pbk-3db { display: block; }
+  .pbk-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .pbk-seg button { font-size: 12px; padding: 2px 8px; border: 0; border-radius: 0; background: transparent; color: var(--muted); }
+  .pbk-seg button[aria-pressed="true"] { background: #2a3040; color: var(--text); }
+  .pbk-seg button:disabled { opacity: 0.45; }
   .pbk-pred { position: absolute; right: 8px; bottom: 6px; font: 11px var(--mono); color: #e3d0ff; background: rgba(13, 15, 19, 0.75);
               border-radius: 6px; padding: 1px 6px; z-index: 2; }
   .pbk-head select { max-width: 360px; font-size: 12px; }
@@ -44,11 +54,14 @@
   .pbk-ev { font-size: 12px; color: var(--mark); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
   .pbk-hint { margin-left: auto; font-size: 11px; color: var(--muted); }
   @media (max-width: 1000px) { .pbk-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 30vh 30vh 22vh 18vh;
-    grid-template-areas: "va vb" "v3 v3" "mat mat" "side side"; overflow: auto; } }`;
+    grid-template-areas: "va vb" "v3 v3" "mat mat" "side side"; overflow: auto; }
+    .pbk-grid.split { grid-template-columns: 1fr 1fr; grid-template-areas: "va vb" "v3 v3b" "mat mat" "side side"; } }`;
   const SPEEDS = [0.25, 0.5, 1, 2, 4];
   const POSE_GAP_S = 0.25;            // no skeleton when the nearest 3D frame is further than this
   const PRED_GAP_S = 0.15;            // no predicted skeleton when the nearest predicted frame is further than this
   const DRIFT_SEEK_S = 0.15;
+  const COMPARE_KEY = 'mde-playback-compare';      // 'split' (default) or 'overlay', remembered in this browser
+  function comparePref() { try { return localStorage.getItem(COMPARE_KEY) === 'overlay' ? 'overlay' : 'split'; } catch { return 'split'; } }
   let S = null;                       // the open playback (one at a time)
 
   function css() {
@@ -129,7 +142,9 @@
     S.predLane = null;
     S.dirty = true;
     if (S.view) S.view.setGhost(null);
+    if (S.view2) S.view2.setGhost(null);
     S.predInfo.hidden = !p;
+    applyCompare();
     if (!p) return;
     S.predInfo.textContent = 'loading the model\'s predictions…';
     try {
@@ -230,7 +245,9 @@
     cancelAnimationFrame(s.raf);
     document.removeEventListener('keydown', onKey, true);
     for (const v of s.videos) { try { v.el.pause(); v.el.removeAttribute('src'); v.el.load(); } catch { /* gone */ } }
+    if (s.view2) s.view2.destroy();
     if (s.view) s.view.destroy();
+    if (s.gridRO) s.gridRO.disconnect();
     $('playbackRoot').replaceChildren();
     if (s.prevFocus && typeof s.prevFocus.focus === 'function') s.prevFocus.focus();
   }
@@ -251,14 +268,28 @@
       el('option', { value: '', text: 'Model: none' }), ...preds.map((p, k) => el('option', { value: String(k), text: predLabel(p) })));
       predSel.addEventListener('change', () => selectPrediction(predSel.value === '' ? null : preds[Number(predSel.value)]));
       head.insertBefore(predSel, finder);
+      // how to compare: two views side by side (default) or the model drawn over the cameras' skeleton
+      S.compare = comparePref();
+      const seg = el('span', { class: 'pbk-seg', role: 'group', 'aria-label': 'Compare the model with the cameras' });
+      S.compareBtns = [['split', 'Side by side', 'The cameras\' skeleton (left) and the model\'s (right) in two views that turn together'],
+        ['overlay', 'Overlay', 'The model\'s skeleton (violet) drawn over the cameras\' skeleton in one view']].map(([mode, text, title]) => {
+        const b = el('button', { type: 'button', text, title });
+        b.addEventListener('click', () => setCompare(mode));
+        seg.append(b);
+        return [mode, b];
+      });
+      head.insertBefore(seg, finder);
     }
     const grid = el('div', { class: 'pbk-grid' });
+    S.grid = grid;
+    S.vidBoxes = {};
     // videos
     for (const slot of ['camA', 'camB']) {
       const info = (sum.videos || []).find((v) => v.slot === slot);
       const area = slot === 'camA' ? 'va' : 'vb';
       const vb = el('div', { class: 'pbk-box pbk-vid', style: `grid-area:${area}` });
       grid.append(vb);
+      S.vidBoxes[slot] = vb;
       buildVideo(vb, slot, info);
     }
     // 3D
@@ -276,6 +307,15 @@
         el('span', { text: sum.pose ? `3D processing: ${sum.pose.status}${sum.pose.status === 'done' ? ', without a skeleton file (both cameras and a shared tag are needed)' : ''}`
           : 'It is made after both clips are copied (see Clips & 3D).' })));
     }
+    // the model's skeleton on its own, for side by side (same camera as the view above: drag either)
+    S.v3 = v3;
+    S.v3b = el('div', { class: 'pbk-box pbk-3d pbk-3db' });
+    grid.append(S.v3b);
+    if (S.view && preds.length) {
+      S.view2 = MDE3D.create(S.v3b, { linkTo: S.view, ariaLabel: `The model's 3D skeleton for ${sum.take_id}` });
+      S.view2.setScene(sum.scene || { cameras: [], tags: [], mat: null });
+    }
+    S.worldLabel = sum.pose3d && sum.scene ? `world: tag ${sum.scene.world_tag ?? '?'}` : '';
     S.predInfo = el('div', { class: 'pbk-pred', hidden: true,
       title: 'Mean joint error of the model against the camera skeleton at the playhead, and over the whole take (frames with someone on the mat). Timeline lane "model": green < 10 cm, amber < 20 cm, red above; dark = off the mat, where the model makes no prediction.' });
     v3.append(S.predInfo);
@@ -298,6 +338,11 @@
     side.append(S.bpm, S.hrCanvas, S.envRow);
     grid.append(side);
     box.append(grid);
+    applyCompare();
+    if (typeof ResizeObserver === 'function') {
+      S.gridRO = new ResizeObserver(() => sizeVideoColumns());
+      S.gridRO.observe(grid);
+    }
     // timeline + controls
     const tl = el('div', { class: 'pbk-tl' });
     S.tl = el('canvas', { 'aria-label': 'Timeline: click or drag to move the playhead' });
@@ -361,6 +406,7 @@
         rec.rot = ((info.display_rotation_deg ?? -90) + 360) % 360;
       }
       layoutVideo(rec);
+      sizeVideoColumns();
       S.dirty = true;
     });
     v.addEventListener('waiting', () => { S && (S.dirty = true); });
@@ -377,6 +423,51 @@
     v.style.width = side ? `${b.clientHeight}px` : '100%';
     v.style.height = side ? `${b.clientWidth}px` : '100%';
     v.style.transform = `translate(-50%, -50%) rotate(${rec.rot}deg)`;
+  }
+
+  // Side by side or overlay (only matters while a model is picked).
+  function setCompare(mode) {
+    S.compare = mode;
+    try { localStorage.setItem(COMPARE_KEY, mode); } catch { /* storage off */ }
+    applyCompare();
+  }
+  function applyCompare() {
+    if (!S || !S.grid) return;
+    const split = !!(S.view2 && S.predMeta && S.compare === 'split');
+    const was = S.grid.classList.contains('split');
+    S.grid.classList.toggle('split', split);
+    for (const [mode, b] of S.compareBtns || []) {
+      b.setAttribute('aria-pressed', String(mode === (S.compare || 'split')));
+      b.disabled = !S.predMeta;
+    }
+    if (S.view) S.view.setLabel(split ? `actual: cameras${S.worldLabel ? ` · ${S.worldLabel}` : ''}` : S.worldLabel || (S.sum.pose3d ? '' : 'no 3D skeleton for this take'));
+    if (S.view2) S.view2.setLabel(split ? 'predicted: model' : '');
+    if (S.predInfo) (split ? S.v3b : S.v3).append(S.predInfo);
+    if (S.view) S.view.setGhost(null);
+    if (S.view2) S.view2.setGhost(null);
+    sizeVideoColumns();
+    if (was !== split) {                                    // refit to the new shape (resize() measures it now)
+      for (const v of [S.view, S.view2]) if (v) v.resize();
+      if (S.view) S.view.resetView();
+    }
+    S.dirty = true;
+  }
+  // Side by side: each video column exactly as wide as its clip shown at the row's full height.
+  function sizeVideoColumns() {
+    if (!S || !S.grid) return;
+    for (const slot of ['camA', 'camB']) {
+      const name = slot === 'camA' ? '--pbk-va' : '--pbk-vb';
+      const box = (S.vidBoxes || {})[slot];
+      const rec = S.videos.find((v) => v.slot === slot && v.ok);
+      let aspect = 9 / 16;                                   // the phones film upright
+      if (rec && rec.el.videoWidth && rec.el.videoHeight) {
+        const side = rec.rot === 90 || rec.rot === 270;
+        aspect = side ? rec.el.videoHeight / rec.el.videoWidth : rec.el.videoWidth / rec.el.videoHeight;
+      }
+      const h = box ? box.clientHeight : 0;
+      if (h > 0) S.grid.style.setProperty(name, `${Math.round(Math.min(h * aspect + 2, S.grid.clientWidth * 0.3))}px`);
+    }
+    for (const rec of S.videos) if (rec.ok) layoutVideo(rec);
   }
 
   // ---- clock ------------------------------------------------------------------------------------
@@ -502,10 +593,12 @@
           const p = [P.xyz[o], P.xyz[o + 1], P.xyz[o + 2]];
           if (p.every(Number.isFinite)) pts[P.idx[k]] = p;
         }
-        S.view.setGhost(pts, 'model');
+        const split = S.grid.classList.contains('split');
+        (split ? S.view2 : S.view).setGhost(pts, 'model');
         S.predInfo.textContent = `model ${fmtMm(P.err[i])} now · ${fmtMm(S.predMeta.mpjpe_mm)} over the take`;
       } else {
         S.view.setGhost(null);
+        if (S.view2) S.view2.setGhost(null);
         S.predInfo.textContent = offMat(t) ? 'model: off the mat (no contact, so no prediction)' : 'model: no prediction here';
       }
     }
@@ -554,6 +647,7 @@
       ctx.fillRect(ox + (i % cols) * cell, oy + Math.floor(i / cols) * cell, cell - gap, cell - gap);
     }
     if (S.view && S.sum.scene && S.sum.scene.mat) S.view.setMat(vals ? shown : null, fs);
+    if (S.view2 && S.sum.scene && S.sum.scene.mat) S.view2.setMat(vals ? shown : null, fs);
     if (!vals) { S.matInfo.textContent = rec < 0 ? 'before the first mat frame' : 'no mat frame'; return; }
     const lbl = (i) => `R${Math.floor(i / cols) + 1}×C${(i % cols) + 1}`;
     S.matInfo.replaceChildren(...[el('span', { text: `frame ${rec + 1}/${S.pIndex.length} · ` }), el('b', { text: `${Math.round(total).toLocaleString('en-US')} mV` }),

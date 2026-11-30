@@ -282,7 +282,7 @@ API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON)
   - `pose3d.bin`: the 3D skeleton, binary;
   - `pressure_index.bin`: the time of each mat frame;
   - `file/<name>`: `pressure.bin` and the clips, with HTTP Range;
-  - `prediction?id=<run>/[fold_<x>/]predictions/<take id>.bin`: a trained model's skeleton for the take, from `../../ml/runs`. The summary lists them; playback's **Model** picker draws one in violet over the camera skeleton, with its error at the playhead and an error lane on the timeline (see `ml/README.md`).
+  - `prediction?id=<run>/[fold_<x>/]predictions/<take id>.bin`: a trained model's skeleton for the take, from `../../ml/runs`. The summary lists them; playback's **Model** picker shows one in violet, beside the camera skeleton (**Side by side**, the default) or over it (**Overlay**), with its error at the playhead and an error lane on the timeline (see `ml/README.md`).
 
 ## Using CineRemote's window instead (alternative)
 

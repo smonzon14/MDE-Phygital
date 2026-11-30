@@ -15,6 +15,8 @@
 //                    a model's prediction drawn over the camera skeleton), with a key naming both
 //   view.setMat(values /* rows*cols, row-major */, fullScale);
 //   view.setLabel(text); view.resize(); view.destroy();
+//   MDE3D.create(other, {linkTo: view}): a second view sharing the first one's camera (dragging, zooming or
+//                    resetting either moves both), e.g. the camera skeleton and a model's side by side.
 'use strict';
 (function () {
   // MediaPipe pose landmark connections.
@@ -63,9 +65,14 @@
     const st = {
       scene: { cameras: [], tags: [], mat: null }, skel: null, conf: null, src: null, ghost: null, ghostLabel: '',
       mat: null, fullScale: 1, label: '',
-      up: [0, 0, 1], target: [0, 0, 0], yaw: -0.8, pitch: 0.45, dist: 6, home: null, dirty: true, raf: 0,
+      up: [0, 0, 1], dirty: true, raf: 0,
       w: 0, h: 0, dpr: 1, empty: opts.emptyText || '',
     };
+    // The camera (orbit target, angles, distance, the fitted 'home'), shared with the views linked to this one.
+    // Only the view that owns it fits it to the scene; the others follow.
+    const linked = !!(opts.linkTo && opts.linkTo._cam);
+    const cam = linked ? opts.linkTo._cam : { target: [0, 0, 0], yaw: -0.8, pitch: 0.45, dist: 6, home: null, views: new Set() };
+    function camMoved() { for (const r of cam.views) r(); }
 
     // "Up" in the world: tags lie in all orientations, but phones film upright, so their image "down" axes
     // (camera +y in world coordinates) point at the floor. Without cameras, the world tag's z.
@@ -95,23 +102,24 @@
       return { c, r };
     }
     function fit() {
+      if (linked) { redraw(); return; }       // the owning view fits the shared camera
       // Aim at the middle of the tags / mat (where the person is), from between the cameras, looking down a bit.
       const focus = [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
       const b = sceneBounds();
-      st.target = focus.length ? mul(focus.reduce(add, [0, 0, 0]), 1 / focus.length) : b.c;
-      st.target = add(st.target, mul(st.up, 0.5));
+      cam.target = focus.length ? mul(focus.reduce(add, [0, 0, 0]), 1 / focus.length) : b.c;
+      cam.target = add(cam.target, mul(st.up, 0.5));
       const cams = st.scene.cameras.filter((c) => finite(c.position));
       if (cams.length) {
         const mid = mul(cams.reduce((a, c) => add(a, c.position), [0, 0, 0]), 1 / cams.length);
-        const d = sub(mid, st.target);
+        const d = sub(mid, cam.target);
         const [e1, e2] = basis();
-        st.yaw = Math.atan2(dot(d, e2), dot(d, e1));
+        cam.yaw = Math.atan2(dot(d, e2), dot(d, e1));
       }
-      st.pitch = 0.5;
+      cam.pitch = 0.5;
       // Back off until everything (cameras, tags, mat, skeleton) is inside the view, with a margin.
       const pts = [...st.scene.cameras.map((c) => c.position), ...st.scene.tags.map((t) => t.centre),
         ...(st.scene.mat ? st.scene.mat.corners : []), ...(st.skel || [])].filter(finite);
-      st.dist = Math.max(1.5, b.r * 0.8);
+      cam.dist = Math.max(1.5, b.r * 0.8);
       if (st.w > 1 && st.h > 1 && pts.length) {
         for (let k = 0; k < 40; k++) {
           setupProjection();
@@ -120,12 +128,13 @@
             return s2 && s2[0] > st.w * 0.08 && s2[0] < st.w * 0.92 && s2[1] > st.h * 0.1 && s2[1] < st.h * 0.92;
           });
           if (inside) break;
-          st.dist *= 1.12;
+          cam.dist *= 1.12;
         }
       } else {
-        st.dist = Math.max(2.5, b.r * 2.2);
+        cam.dist = Math.max(2.5, b.r * 2.2);
       }
-      st.home = { target: st.target.slice(), yaw: st.yaw, pitch: st.pitch, dist: st.dist };
+      cam.home = { target: cam.target.slice(), yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
+      camMoved();
     }
     function basis() {                       // two horizontal axes perpendicular to "up"
       const a = Math.abs(st.up[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
@@ -134,14 +143,14 @@
     }
     function eye() {
       const [e1, e2] = basis();
-      const h = Math.cos(st.pitch), v = Math.sin(st.pitch);
-      const dir = add(add(mul(e1, Math.cos(st.yaw) * h), mul(e2, Math.sin(st.yaw) * h)), mul(st.up, v));
-      return add(st.target, mul(dir, st.dist));
+      const h = Math.cos(cam.pitch), v = Math.sin(cam.pitch);
+      const dir = add(add(mul(e1, Math.cos(cam.yaw) * h), mul(e2, Math.sin(cam.yaw) * h)), mul(st.up, v));
+      return add(cam.target, mul(dir, cam.dist));
     }
     let P = null;                            // projection of the current frame
     function setupProjection() {
       const E = eye();
-      const f = unit(sub(st.target, E));
+      const f = unit(sub(cam.target, E));
       const r = unit(cross(f, st.up));
       const u = cross(r, f);
       const focal = 0.5 * st.h / Math.tan((opts.fovDeg || 45) * Math.PI / 360);
@@ -186,7 +195,7 @@
       const pts = [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
       const h = pts.length ? Math.min(...pts.map((p) => dot(p, st.up))) : 0;
       const [e1, e2] = basis();
-      const c0 = add(sub(st.target, mul(st.up, dot(st.target, st.up))), mul(st.up, h));
+      const c0 = add(sub(cam.target, mul(st.up, dot(cam.target, st.up))), mul(st.up, h));
       const n = 8, s = 0.5;
       for (let i = -n; i <= n; i++) {
         const major = i % 2 === 0;
@@ -301,7 +310,7 @@
       }
       // key, top right: which skeleton is which
       ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
-      const items = [['#3ccf91', 'cameras'], [GHOST, st.ghostLabel || 'model']];
+      const items = [...(st.skel ? [['#3ccf91', 'cameras']] : []), [GHOST, st.ghostLabel || 'model']];
       let y = 15;
       for (const [col, text] of items) {
         const w = ctx.measureText(text).width;
@@ -365,7 +374,7 @@
       st.dpr = window.devicePixelRatio || 1;
       st.w = Math.max(1, r.width); st.h = Math.max(1, r.height);
       canvas.width = Math.round(st.w * st.dpr); canvas.height = Math.round(st.h * st.dpr);
-      if (first && st.home && st.w > 1) fit();      // the first fit had no size to work with
+      if (first && cam.home && st.w > 1) fit();      // the first fit had no size to work with
       redraw();
     }
 
@@ -383,29 +392,31 @@
       drag.x = e.clientX; drag.y = e.clientY;
       if (drag.pan) {
         setupProjection();
-        const k = st.dist / P.focal;
-        st.target = add(st.target, add(mul(P.r, -dx * k), mul(P.u, dy * k)));
+        const k = cam.dist / P.focal;
+        cam.target = add(cam.target, add(mul(P.r, -dx * k), mul(P.u, dy * k)));
       } else {
-        st.yaw -= dx * 0.008;
-        st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch + dy * 0.008));
+        cam.yaw -= dx * 0.008;
+        cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + dy * 0.008));
       }
-      redraw();
+      camMoved();
     });
     const end = () => { drag = null; canvas.style.cursor = 'grab'; };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      st.dist = Math.max(0.5, Math.min(60, st.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
-      redraw();
+      cam.dist = Math.max(0.5, Math.min(60, cam.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
+      camMoved();
     }, { passive: false });
-    canvas.addEventListener('dblclick', () => { if (st.home) Object.assign(st, structuredClone(st.home)); else fit(); redraw(); });
+    canvas.addEventListener('dblclick', () => { if (cam.home) Object.assign(cam, structuredClone(cam.home)); else fit(); camMoved(); });
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
     if (ro) ro.observe(container); else window.addEventListener('resize', resize);
+    cam.views.add(redraw);
     resize();
 
     const view = {
       canvas,
+      _cam: cam,
       setScene(scene) {
         const had = st.scene.cameras.length || st.scene.tags.length;
         st.scene = { cameras: (scene && scene.cameras) || [], tags: (scene && scene.tags) || [], mat: (scene && scene.mat) || null };
@@ -417,7 +428,7 @@
         st.skel = Array.isArray(points) ? points : null;
         st.conf = Array.isArray(conf) ? conf : null;
         st.src = Array.isArray(src) || ArrayBuffer.isView(src) ? src : null;
-        if (!st.home && st.skel) fit();
+        if (!cam.home && st.skel) fit();
         redraw();
       },
       setGhost(points, label) {
@@ -427,9 +438,9 @@
       },
       setMat(values, fullScale) { st.mat = values || null; st.fullScale = fullScale || 1; if (st.scene.mat) redraw(); },
       setLabel(t) { st.label = t || ''; redraw(); },
-      resetView() { fit(); redraw(); },
+      resetView() { if (linked && opts.linkTo.resetView) opts.linkTo.resetView(); else fit(); },
       resize,
-      destroy() { if (ro) ro.disconnect(); else window.removeEventListener('resize', resize); if (st.raf) cancelAnimationFrame(st.raf); canvas.remove(); },
+      destroy() { cam.views.delete(redraw); if (ro) ro.disconnect(); else window.removeEventListener('resize', resize); if (st.raf) cancelAnimationFrame(st.raf); canvas.remove(); },
     };
     return view;
   }
