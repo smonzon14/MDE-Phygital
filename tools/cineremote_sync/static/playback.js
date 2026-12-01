@@ -45,7 +45,7 @@
   .pbk-bpm { font: 30px var(--mono); color: var(--hr); line-height: 1; }
   .pbk-bpm small { font-size: 12px; color: var(--muted); margin-left: 4px; }
   .pbk-side canvas { flex: 1; min-height: 50px; width: 100%; display: block; margin-top: 4px; }
-  .pbk-tl { height: 58px; margin: 0 10px; position: relative; }
+  .pbk-tl { height: 72px; margin: 0 10px; position: relative; }
   .pbk-tl canvas { width: 100%; height: 100%; display: block; cursor: pointer; touch-action: none; }
   .pbk-ctl { display: flex; align-items: center; gap: 8px; padding: 6px 12px 10px; flex-wrap: wrap; }
   .pbk-ctl button { min-width: 34px; }
@@ -139,7 +139,7 @@
     const sess = S;
     S.pred = null;
     S.predMeta = p;
-    S.predLane = null;
+    S.skel = null;                    // the skeleton row counts the model's joints
     S.dirty = true;
     if (S.view) S.view.setGhost(null);
     if (S.view2) S.view2.setGhost(null);
@@ -317,7 +317,7 @@
     }
     S.worldLabel = sum.pose3d && sum.scene ? `world: tag ${sum.scene.world_tag ?? '?'}` : '';
     S.predInfo = el('div', { class: 'pbk-pred', hidden: true,
-      title: 'Mean joint error of the model against the camera skeleton at the playhead, and over the whole take (frames with someone on the mat). Timeline lane "model": green < 10 cm, amber < 20 cm, red above; dark = off the mat, where the model makes no prediction.' });
+      title: 'Mean joint error of the model against the camera skeleton at the playhead (over the joints the cameras have), and over the whole take (frames with someone on the mat and at least 80% of the joints, as in training). Timeline rows: skeleton = the camera skeleton (full height: complete enough for training; half: partial); model = where it predicts (dark: off the mat, by design); error = its error per moment, green < 10 cm, amber < 20 cm, red above.' });
     v3.append(S.predInfo);
     if (predSel && S.view) {
       const first = preds.findIndex((p) => !p.in_training);
@@ -345,7 +345,8 @@
     }
     // timeline + controls
     const tl = el('div', { class: 'pbk-tl' });
-    S.tl = el('canvas', { 'aria-label': 'Timeline: click or drag to move the playhead' });
+    S.tlBox = tl;
+    S.tl = el('canvas', { 'aria-label': 'Timeline: click or drag to move the playhead. Rows: videos, mat frames, the camera skeleton, where the model predicts, and its error' });
     tl.append(S.tl);
     box.append(tl);
     S.t0 = Math.min(0, ...(sum.videos || []).map((v) => (isNum(v.start_t_s) ? v.start_t_s : 0)));
@@ -595,11 +596,13 @@
         }
         const split = S.grid.classList.contains('split');
         (split ? S.view2 : S.view).setGhost(pts, 'model');
-        S.predInfo.textContent = `model ${fmtMm(P.err[i])} now · ${fmtMm(S.predMeta.mpjpe_mm)} over the take`;
+        const sk = skelAt(t);
+        const seen = sk && sk.have && sk.have < sk.of ? ` (${sk.have} of ${sk.of} joints seen)` : '';
+        S.predInfo.textContent = `model ${fmtMm(P.err[i])} now${seen} · ${fmtMm(S.predMeta.mpjpe_mm)} over the take`;
       } else {
         S.view.setGhost(null);
         if (S.view2) S.view2.setGhost(null);
-        S.predInfo.textContent = offMat(t) ? 'model: off the mat (no contact, so no prediction)' : 'model: no prediction here';
+        S.predInfo.textContent = `model: ${noPredictionWhy(t)}`;
       }
     }
     renderMat(t);
@@ -696,88 +699,223 @@
   }
 
   // ---- timeline ---------------------------------------------------------------------------------
-  const TL_PAD = 16;
-  function tlX(t, w) { return TL_PAD + ((t - S.t0) / (S.t1 - S.t0)) * (w - 2 * TL_PAD); }
+  // Rows, top to bottom, each named in the left gutter:
+  //   video A / B   when each clip runs
+  //   mat           mat frames; a gap is a frame the board skipped (lost over Bluetooth)
+  //   skeleton      the camera skeleton: full height = at least 80% of the model's joints (what training needs,
+  //                 ml data.min_joint_fraction), half height = partial, nothing = none
+  //   model         where the model predicts (its skeleton's colour); dark = nobody on the mat, no prediction by
+  //                 design; a gap elsewhere = the mat skipped a frame inside the model's window
+  //   error         the model against the camera skeleton: mean over the joints the cameras have, one bar per
+  //                 pixel column (height and colour), lines at 10 and 20 cm
+  // The rows are drawn once into an offscreen canvas (per size and data), the playhead on top every frame.
+  const TL_L = 58, TL_R = 38, LANE_H = 7, LANE_GAP = 4, ERR_H = 36, ERR_CAP_MM = 300;
+  const FULL_FRAC = 0.8;
+  const BODY17 = ['nose', 'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist', 'right_wrist',
+    'left_hip', 'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle', 'left_heel', 'right_heel',
+    'left_foot_index', 'right_foot_index'];
+  const GHOST_COL = '#c77dff';         // the model's skeleton in the 3D view
+  function tlX(t, w) { return TL_L + ((t - S.t0) / (S.t1 - S.t0)) * (w - TL_L - TL_R); }
+  function tlT(x, w) { return S.t0 + ((x - TL_L) / (w - TL_L - TL_R)) * (S.t1 - S.t0); }
+
+  // Which camera-skeleton landmarks count: the model's joints when a prediction is shown, else the 17 body joints.
+  function skelJoints() {
+    if (S.pred && S.pred.idx) return S.pred.idx.filter((k) => k >= 0);
+    const names = (S.sum.pose3d && S.sum.pose3d.landmarks) || [];
+    return BODY17.map((n) => names.indexOf(n)).filter((k) => k >= 0);
+  }
+  // Per 3D frame: how many of those joints the cameras have.
+  function skelCounts() {
+    const idx = skelJoints(), key = `${S.pose ? S.pose.n : 0}:${idx.join(',')}`;
+    if (S.skel && S.skel.key === key) return S.skel;
+    const P = S.pose, n = P ? P.n : 0, have = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      let c = 0;
+      for (const k of idx) if (Number.isFinite(P.xyz[(i * P.m + k) * 3])) c++;
+      have[i] = c;
+    }
+    S.skel = { key, have, of: idx.length };
+    return S.skel;
+  }
+  // Mat frames the board skipped: [[from, to], ...] s, where consecutive frames are over 1.6 frame periods apart.
+  function matGaps() {
+    const p = S.pIndex, out = [];
+    if (S.matGapList && S.matGapList.n === (p ? p.length : 0)) return S.matGapList.gaps;
+    if (p && p.length > 2) {
+      const d = [];
+      for (let i = 1; i < p.length; i += Math.max(1, Math.floor(p.length / 2000))) d.push(p[i] - p[i - 1]);
+      d.sort((a, b) => a - b);
+      const lim = 1.6 * d[d.length >> 1];
+      for (let i = 1; i < p.length; i++) if (p[i] - p[i - 1] > lim) out.push([p[i - 1], p[i]]);
+    }
+    S.matGapList = { n: p ? p.length : 0, gaps: out };
+    return out;
+  }
+  // Runs of consecutive samples with the same class: [[from, to, class], ...]; a gap over maxGap s ends a run.
+  function runsOf(t, n, cls, maxGap) {
+    const out = [];
+    let a = -1;
+    for (let i = 0; i < n; i++) {
+      const c = cls(i);
+      if (a >= 0 && (c !== out[out.length - 1][2] || t[i] - t[i - 1] > maxGap)) a = -1;
+      if (c === null) continue;
+      if (a < 0) { out.push([t[i], t[i], c]); a = i; } else out[out.length - 1][1] = t[i];
+    }
+    return out;
+  }
+  function timelineRows() {
+    const rows = [];
+    for (const v of S.videos) {
+      if (v.ok && isNum(v.start)) {
+        const end = v.start + (Number.isFinite(v.el.duration) ? v.el.duration : (v.info.duration_s || 0));
+        rows.push({ name: `video ${v.slot === 'camA' ? 'A' : 'B'}`, h: LANE_H, draw: (c, w, y) => bar(c, w, y, v.start, end, v.slot === 'camA' ? '#fca50a' : '#4cc9f0') });
+      }
+    }
+    if (S.pIndex && S.pIndex.length) rows.push({ name: 'mat', h: LANE_H, draw: drawMatRow });
+    if (S.pose && S.pose.n) rows.push({ name: 'skeleton', h: LANE_H, draw: drawSkelRow });
+    if (S.pred && S.pred.n) {
+      rows.push({ name: 'model', h: LANE_H, draw: drawModelRow });
+      rows.push({ name: 'error', h: ERR_H, draw: drawErrorRow });
+    }
+    return rows;
+  }
+  function bar(c, w, y, a, b, col, h = LANE_H, alpha = 0.55) {
+    c.globalAlpha = alpha; c.fillStyle = col;
+    c.fillRect(tlX(a, w), y, Math.max(1, tlX(b, w) - tlX(a, w)), h);
+    c.globalAlpha = 1;
+  }
+  function drawMatRow(c, w, y) {
+    const p = S.pIndex;
+    bar(c, w, y, p[0], p[p.length - 1], '#8b5cf6');
+    for (const [a, b] of matGaps()) c.clearRect(Math.floor(tlX(a, w)), y, Math.max(1, tlX(b, w) - tlX(a, w)), LANE_H);   // skipped frames: a gap
+  }
+  function drawSkelRow(c, w, y) {
+    const sk = skelCounts(), P = S.pose;
+    const runs = runsOf(P.t, P.n, (i) => (sk.have[i] >= FULL_FRAC * sk.of ? 2 : sk.have[i] > 0 ? 1 : null), POSE_GAP_S);
+    for (const [a, b, k] of runs) bar(c, w, k === 2 ? y : y + LANE_H / 2, a, b, COL.live, k === 2 ? LANE_H : LANE_H / 2, 0.75);
+  }
+  function drawModelRow(c, w, y) {
+    for (const [a, b] of (S.predMeta && S.predMeta.off_mat_s) || []) bar(c, w, y, a, b, OFF_MAT_COL, LANE_H, 0.9);
+    for (const [a, b] of runsOf(S.pred.t, S.pred.n, () => 1, PRED_GAP_S)) bar(c, w, y, a, b, GHOST_COL, LANE_H, 0.7);
+  }
+  function drawErrorRow(c, w, y) {
+    const P = S.pred, cols = new Map();
+    for (let i = 0; i < P.n; i++) {
+      const e = P.err[i];
+      if (!Number.isFinite(e)) continue;
+      const x = Math.round(tlX(P.t[i], w)), s = cols.get(x) || [0, 0];
+      s[0] += e; s[1] += 1;
+      cols.set(x, s);
+    }
+    c.fillStyle = COL.grid; c.globalAlpha = 0.35;
+    c.fillRect(TL_L, y, w - TL_L - TL_R, ERR_H);
+    c.globalAlpha = 0.95;
+    for (const [x, [sum, n]] of cols) {
+      const e = sum / n, hgt = Math.max(1, (Math.min(e, ERR_CAP_MM) / ERR_CAP_MM) * ERR_H);
+      c.fillStyle = errColor(e);
+      c.fillRect(x, y + ERR_H - hgt, 1, hgt);
+    }
+    c.globalAlpha = 1;
+    c.font = `9px ${MONO}`; c.textAlign = 'left'; c.textBaseline = 'middle';
+    for (const mm of [100, 200, 300]) {             // scale on the right: 10, 20 and 30+ cm
+      const ly = Math.round(y + ERR_H - (mm / ERR_CAP_MM) * ERR_H) + 0.5;
+      if (mm < ERR_CAP_MM) {
+        c.strokeStyle = COL.muted; c.globalAlpha = 0.6; c.setLineDash([2, 3]);
+        c.beginPath(); c.moveTo(TL_L, ly); c.lineTo(w - TL_R, ly); c.stroke();
+        c.setLineDash([]); c.globalAlpha = 1;
+      }
+      c.fillStyle = COL.muted; c.fillText(mm < ERR_CAP_MM ? `${mm / 10} cm` : `${mm / 10}+`, w - TL_R + 4, ly);
+    }
+  }
+  function timelineLayout(rows) {
+    let y = 4;
+    const at = rows.map((r) => { const top = y; y += r.h + LANE_GAP; return top; });
+    const base = y + 3;
+    return { at, base, height: base + 28 };
+  }
   function renderTimeline(t) {
     const cv = S.tl, dpr = window.devicePixelRatio || 1;
+    const rows = timelineRows(), lay = timelineLayout(rows);
+    if (S.tlBox && S.tlBox.style.height !== `${lay.height}px`) {
+      S.tlBox.style.height = `${lay.height}px`;
+      S.dirty = true;                  // draw again at the new size on the next frame
+    }
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w) return;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const key = [w, h, dpr, rows.map((r) => r.name).join('|'), S.pred ? S.pred.n : 0, S.predMeta && S.predMeta.url,
+      S.pose ? S.pose.n : 0, S.pIndex ? S.pIndex.length : 0, S.videos.map((v) => v.el.duration).join(',')].join(';');
+    if (!S.tlCache || S.tlCache.key !== key) {
+      const off = document.createElement('canvas');
+      off.width = cv.width; off.height = cv.height;
+      const c = off.getContext('2d');
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.font = `10px ${MONO}`;
+      rows.forEach((r, k) => {
+        r.draw(c, w, lay.at[k]);
+        c.font = `10px ${MONO}`; c.fillStyle = COL.muted; c.textAlign = 'right'; c.textBaseline = 'middle';
+        c.fillText(r.name, TL_L - 6, lay.at[k] + r.h / 2);
+      });
+      const base = lay.base;
+      c.strokeStyle = COL.line; c.beginPath(); c.moveTo(TL_L, base + 0.5); c.lineTo(w - TL_R, base + 0.5); c.stroke();
+      // events: markers tall, take start/stop medium, the rest short
+      for (const e of S.sum.events || []) {
+        const x = Math.round(tlX(e.t_s, w)) + 0.5;
+        const marker = e.event === 'marker', edge = e.event === 'start' || e.event === 'stop';
+        c.strokeStyle = marker ? COL.mark : edge ? COL.text : e.event.startsWith('hr') ? COL.hr : COL.muted;
+        c.lineWidth = marker ? 2 : 1;
+        c.beginPath(); c.moveTo(x, base - (marker ? 6 : 3)); c.lineTo(x, base + (marker ? 12 : edge ? 9 : 5)); c.stroke();
+      }
+      c.lineWidth = 1;
+      const span = S.t1 - S.t0;
+      const stepS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => span / s <= 10) || 7200;
+      c.fillStyle = COL.muted; c.textAlign = 'center'; c.textBaseline = 'top';
+      for (let s = Math.ceil(S.t0 / stepS) * stepS; s <= S.t1; s += stepS) c.fillText(fmtDur(s), tlX(s, w), base + 14);
+      S.tlCache = { key, off };
+    }
     const ctx = cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(S.tlCache.off, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.font = `10px ${MONO}`;
-    const lanes = [];
-    for (const v of S.videos) {
-      if (v.ok && isNum(v.start)) lanes.push([`${v.slot === 'camA' ? 'A' : 'B'}`, v.start, v.start + (Number.isFinite(v.el.duration) ? v.el.duration : (v.info.duration_s || 0)), v.slot === 'camA' ? '#fca50a' : '#4cc9f0']);
-    }
-    if (S.pose && S.pose.n) lanes.push(['3D', S.pose.t[0], S.pose.t[S.pose.n - 1], COL.live]);
-    if (S.pIndex && S.pIndex.length) lanes.push(['mat', S.pIndex[0], S.pIndex[S.pIndex.length - 1], '#8b5cf6']);
-    if (S.pred && S.pred.n) lanes.push(['model', S.pred.t[0], S.pred.t[S.pred.n - 1], null]);
-    const laneH = 5, top = 4;
-    lanes.forEach(([name, a, b, col], k) => {
-      if (name === 'model') { drawErrorLane(ctx, w, top + k * (laneH + 2), laneH); return; }
-      ctx.fillStyle = col; ctx.globalAlpha = 0.55;
-      ctx.fillRect(tlX(a, w), top + k * (laneH + 2), Math.max(1, tlX(b, w) - tlX(a, w)), laneH);
-    });
-    ctx.globalAlpha = 1;
-    const base = top + lanes.length * (laneH + 2) + 4;
-    ctx.strokeStyle = COL.line; ctx.beginPath(); ctx.moveTo(TL_PAD, base + 0.5); ctx.lineTo(w - TL_PAD, base + 0.5); ctx.stroke();
-    // events: markers tall, take start/stop medium, the rest short
-    for (const e of S.sum.events || []) {
-      const x = Math.round(tlX(e.t_s, w)) + 0.5;
-      const marker = e.event === 'marker', edge = e.event === 'start' || e.event === 'stop';
-      ctx.strokeStyle = marker ? COL.mark : edge ? COL.text : e.event.startsWith('hr') ? COL.hr : COL.muted;
-      ctx.lineWidth = marker ? 2 : 1;
-      ctx.beginPath(); ctx.moveTo(x, base - (marker ? 6 : 3)); ctx.lineTo(x, base + (marker ? 12 : edge ? 9 : 5)); ctx.stroke();
-    }
-    // time labels
-    const span = S.t1 - S.t0;
-    const stepS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => span / s <= 10) || 7200;
-    ctx.fillStyle = COL.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    for (let s = Math.ceil(S.t0 / stepS) * stepS; s <= S.t1; s += stepS) ctx.fillText(fmtDur(s), tlX(s, w), base + 14);
-    // playhead
     const px = Math.round(tlX(t, w)) + 0.5;
     ctx.strokeStyle = COL.rec; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    ctx.lineWidth = 1;
   }
-  // The model lane: one pixel column per time slice, coloured by the model's mean error there.
-  function drawErrorLane(ctx, w, y, hgt) {
-    const P = S.pred;
-    if (!S.predLane || S.predLane.w !== w) {
-      const cols = new Map();
-      for (let i = 0; i < P.n; i++) {
-        const x = Math.round(tlX(P.t[i], w)), e = P.err[i];
-        const c = cols.get(x) || [0, 0];
-        if (Number.isFinite(e)) { c[0] += e; c[1] += 1; }
-        cols.set(x, c);
-      }
-      S.predLane = { w, cols: [...cols].map(([x, [sum, n]]) => [x, errColor(n ? sum / n : NaN)]) };
-    }
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = OFF_MAT_COL;
-    for (const [a, b] of (S.predMeta && S.predMeta.off_mat_s) || []) {
-      ctx.fillRect(tlX(a, w), y, Math.max(1, tlX(b, w) - tlX(a, w)), hgt);
-    }
-    for (const [x, col] of S.predLane.cols) { ctx.fillStyle = col; ctx.fillRect(x, y, 1, hgt); }
-    ctx.globalAlpha = 1;
+  // What the rows say at time t, for the hover and the readout under the 3D view.
+  function skelAt(t) {
+    if (!S.pose || !S.pose.n) return null;
+    const i = nearest(S.pose.t, t);
+    if (i < 0 || Math.abs(S.pose.t[i] - t) > POSE_GAP_S) return { have: 0, of: skelCounts().of };
+    const sk = skelCounts();
+    return { have: sk.have[i], of: sk.of };
+  }
+  const nearMatGap = (t) => matGaps().some(([a, b]) => t >= a - 0.9 && t <= b + 0.9);   // within a model window
+  function noPredictionWhy(t) {
+    if (offMat(t)) return 'off the mat (no contact, so no prediction)';
+    if (nearMatGap(t)) return 'no prediction: the mat skipped a frame here';
+    return 'no prediction here';
   }
   function bindTimeline() {
     const cv = S.tl;
     let drag = false, wasPlaying = false;
-    const at = (e) => { const r = cv.getBoundingClientRect(); return S.t0 + ((e.clientX - r.left - TL_PAD) / (r.width - 2 * TL_PAD)) * (S.t1 - S.t0); };
+    const at = (e) => { const r = cv.getBoundingClientRect(); return tlT(e.clientX - r.left, r.width); };
     cv.addEventListener('pointerdown', (e) => { drag = true; wasPlaying = S.clock.playing; pause(); cv.setPointerCapture(e.pointerId); seek(at(e)); });
     cv.addEventListener('pointermove', (e) => {
       if (drag) { seek(at(e)); return; }
       const t = at(e), w = cv.clientWidth;
       const ev = (S.sum.events || []).find((x) => Math.abs(tlX(x.t_s, w) - tlX(t, w)) < 4);
-      let title = ev ? `${fmtT(ev.t_s)} ${ev.event}${ev.label ? `: ${ev.label}` : ''} (${ev.source})` : fmtT(t);
+      const parts = [ev ? `${fmtT(ev.t_s)} ${ev.event}${ev.label ? `: ${ev.label}` : ''} (${ev.source})` : fmtT(t)];
+      const sk = skelAt(t);
+      if (sk) parts.push(sk.have ? `skeleton ${sk.have}/${sk.of} joints${sk.have < FULL_FRAC * sk.of ? ' (partial)' : ''}` : 'no skeleton');
+      if (S.pIndex && S.pIndex.length && matGaps().some(([a, b]) => t >= a && t <= b)) parts.push('mat skipped a frame');
       if (S.pred && S.pred.n) {
         const i = nearest(S.pred.t, t);
-        if (i >= 0 && Math.abs(S.pred.t[i] - t) <= PRED_GAP_S) title += ` · model ${fmtMm(S.pred.err[i])}`;
-        else if (offMat(t)) title += ' · off the mat';
+        if (i >= 0 && Math.abs(S.pred.t[i] - t) <= PRED_GAP_S) parts.push(`model error ${fmtMm(S.pred.err[i])}`);
+        else parts.push(`model: ${noPredictionWhy(t)}`);
       }
-      cv.title = title;
+      cv.title = parts.join(' · ');
     });
     const end = () => { if (drag) { drag = false; if (wasPlaying) play(); } };
     cv.addEventListener('pointerup', end);

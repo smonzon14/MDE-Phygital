@@ -1,8 +1,9 @@
-"""Wi-Fi clip transfer (transfers.py, ios_transfer_worker.py) with fake phones: no real phones, no
+"""Clip transfer over Wi-Fi and USB (transfers.py, ios_transfer_worker.py) with fake phones: no real phones, no
 pymobiledevice3 needed. Covers clip matching, .part / link / no-overwrite, resume and retries, take.json and
 transfer_log.csv, pausing while a take records, pairing discovery, catch-up, and the worker's protocol."""
 import csv
 import json
+from datetime import datetime
 import logging
 import os
 from pathlib import Path
@@ -240,6 +241,94 @@ class TestTransferManager(unittest.TestCase):
         with open(folder / 'transfer_log.csv', newline='') as f:
             self.assertIn('waiting_for_phone', [r['event'] for r in csv.DictReader(f)])
 
+    def test_an_empty_clip_beside_the_real_one_is_skipped(self):
+        self.rig = rig = Rig(self.td.name)
+        start = time.time() - 600
+        folder = make_take(self.td.name, 'T0043_X', start, 293.0)
+        empty = clip(start, 0, 0)
+        empty['mtime'] = empty['birth']                                     # created and abandoned at the start
+        rig.clips['Phone A'].update({'P001_C029.mov': empty, 'P001_C030.mov': clip(start, 293.0, 7000)})
+        rig.tm.queue_take('T0043_X')
+        self.assertTrue(wait_for(lambda: rig.status('T0043_X') == 'done'))
+        self.assertEqual((folder / 'T0043_X_camA.mov').read_bytes(), fake_bytes('P001_C030.mov', 0, 7000))
+        self.assertFalse((folder / 'T0043_X_camA_2.mov').exists())
+        c = json.loads((folder / 'take.json').read_text())['cameras']['camA']
+        self.assertEqual(c['original_name'], 'P001_C030.mov')
+        self.assertEqual([e['original_name'] for e in c['transfer']['clips']], ['P001_C030.mov'])
+        with open(folder / 'transfer_log.csv', newline='') as f:
+            self.assertIn('empty_clip', [r['event'] for r in csv.DictReader(f)])
+
+    def test_only_an_empty_clip_says_so(self):
+        self.rig = rig = Rig(self.td.name)
+        start = time.time() - 600
+        make_take(self.td.name, 'T0044_X', start, 30.0)
+        empty = clip(start, 0, 0)
+        empty['mtime'] = empty['birth']
+        rig.clips['Phone A']['P001_C031.mov'] = empty
+        rig.tm.queue_take('T0044_X')
+        self.assertTrue(wait_for(lambda: rig.status('T0044_X') == 'no_clip'))
+        self.assertIn('empty', rig.job('T0044_X').detail)
+        self.assertFalse([c for c in rig.backend.calls if c[0] == 'pull'])
+
+    def test_plugging_in_mid_copy_continues_over_usb(self):
+        self.rig = rig = Rig(self.td.name, rate=200_000, chunk=10_000, link_poll_s=0.05)
+        rig.backend.usb_rate = 0                                    # no limit over the cable
+        start = time.time() - 120
+        folder = make_take(self.td.name, 'T0040_X', start, 30.0)
+        rig.clips['Phone A']['C1.mov'] = clip(start, 30, 400_000)
+        rig.tm.queue_take('T0040_X')
+        self.assertTrue(wait_for(lambda: rig.job('T0040_X').bytes_done >= 50_000))
+        self.assertEqual(rig.job('T0040_X').view()['link'], 'wifi')
+        rig.backend.usb.append(UDID_A)                              # plugged in
+        self.assertTrue(wait_for(lambda: rig.status('T0040_X') == 'done', 3))
+        pulls = [c[1] for c in rig.backend.calls if c[0] == 'pull']
+        self.assertEqual([p['link'] for p in pulls], ['wifi', 'usb'])
+        self.assertEqual(pulls[0]['offset'], 0)
+        self.assertGreaterEqual(pulls[1]['offset'], 50_000)          # resumed, not restarted
+        self.assertEqual((folder / 'T0040_X_camA.mov').read_bytes(), fake_bytes('C1.mov', 0, 400_000))
+        t = json.loads((folder / 'take.json').read_text())['cameras']['camA']['transfer']
+        self.assertEqual(t['via'], transfers.VIA_USB)
+        e = t['clips'][0]
+        self.assertEqual((e['link'], e['resumed_at_bytes']), ('usb', pulls[1]['offset']))
+        with open(folder / 'transfer_log.csv', newline='') as f:
+            events = [r['event'] for r in csv.DictReader(f)]
+        self.assertIn('switch_to_usb', events)
+        self.assertNotIn('waiting_for_phone', events)
+
+    def test_unplugging_mid_copy_carries_on_over_wifi(self):
+        self.rig = rig = Rig(self.td.name, rate=200_000, chunk=10_000, link_poll_s=0.05)
+        rig.backend.usb.append(UDID_A)
+        start = time.time() - 120
+        folder = make_take(self.td.name, 'T0041_X', start, 30.0)
+        rig.clips['Phone A']['C1.mov'] = clip(start, 30, 300_000)
+        rig.tm.queue_take('T0041_X')
+        self.assertTrue(wait_for(lambda: rig.job('T0041_X').bytes_done >= 50_000))
+        self.assertEqual(rig.job('T0041_X').view()['link'], 'usb')   # plugged in before it began: USB from the start
+        rig.backend.usb.remove(UDID_A)
+        self.assertTrue(wait_for(lambda: rig.status('T0041_X') == 'done', 5))
+        pulls = [c[1] for c in rig.backend.calls if c[0] == 'pull']
+        self.assertEqual(pulls[0]['link'], 'usb')
+        self.assertEqual(pulls[-1]['link'], 'wifi')
+        self.assertGreater(pulls[-1]['offset'], 0)
+        self.assertEqual((folder / 'T0041_X_camA.mov').read_bytes(), fake_bytes('C1.mov', 0, 300_000))
+        lists = [c[1] for c in rig.backend.calls if c[0] == 'list_clips']
+        self.assertEqual(lists[0]['link'], 'usb')
+
+    def test_plugged_in_phone_needs_no_address(self):
+        self.rig = rig = Rig(self.td.name, link_poll_s=0.05)
+        rig.backend.usb.append(UDID_A)
+        rig.backend.phones[UDID_A]['ip'] = None                     # off Wi-Fi entirely
+        rig.cams.phones = []                                        # and not on the dashboard
+        start = time.time() - 120
+        folder = make_take(self.td.name, 'T0042_X', start, 30.0)
+        m = json.loads((folder / 'take.json').read_text())
+        m['cameras']['camA']['device']['host'] = None
+        (folder / 'take.json').write_text(json.dumps(m))
+        rig.clips['Phone A']['C1.mov'] = clip(start, 30, 5000)
+        rig.tm.queue_take('T0042_X')
+        self.assertTrue(wait_for(lambda: rig.status('T0042_X') == 'done'))
+        self.assertEqual((folder / 'T0042_X_camA.mov').stat().st_size, 5000)
+
     def test_unreachable_phone_is_retried_with_backoff(self):
         self.rig = rig = Rig(self.td.name, backoff=(0.3, 0.3))
         start = time.time() - 120
@@ -296,6 +385,44 @@ class TestTransferManager(unittest.TestCase):
         ok, _ = rig.tm.retry('T0009_X', 'camA')
         self.assertTrue(ok)
         self.assertTrue(wait_for(lambda: rig.status('T0009_X') == 'done'))
+
+    def test_a_clip_that_ended_late_is_matched_by_its_start(self):
+        # the stop never reached the phone (Wi-Fi dropped): it kept recording ~18 s past the take
+        self.rig = rig = Rig(self.td.name)
+        start = time.time() - 900
+        folder = make_take(self.td.name, 'T0012_X', start, 600.0)
+        m = json.loads((folder / 'take.json').read_text())
+        m['cameras']['camA'].update(recorded_duration_s=None, stop={'status': 'ERROR SessionError: not connected',
+                                                                    'answered_t_ns': int(600.5e9)})
+        (folder / 'take.json').write_text(json.dumps(m))
+        rig.clips['Phone A'].update({'A001_C010.mov': clip(start - 700, 60, 1000),           # an earlier take
+                                     'A001_C011.mov': clip(start, 600.0 + 38.0, 5000),     # ours, ended late
+                                     'A001_C012.mov': clip(start + 700, 30, 2000)})       # a later one
+        rig.tm.queue_take('T0012_X')
+        self.assertTrue(wait_for(lambda: rig.status('T0012_X') == 'done'))
+        self.assertEqual((folder / 'T0012_X_camA.mov').stat().st_size, 5000)
+        e = json.loads((folder / 'take.json').read_text())['cameras']['camA']['transfer']['clips'][0]
+        self.assertEqual(e['original_name'], 'A001_C011.mov')
+        self.assertAlmostEqual(e['ended_after_take_s'], 38.0, delta=2.0)
+        with open(folder / 'transfer_log.csv', newline='') as f:
+            self.assertIn('late_clip', [r['event'] for r in csv.DictReader(f)])
+
+    def test_late_clip_needs_a_matching_start(self):
+        m = json.loads((make_take(self.td.name, 'T0013_X', 10_000.0, 60.0) / 'take.json').read_text())
+        hi = transfers.clip_window(m, 'camA')[1]
+        late_other = {'name': 'A001_C1.mov', 'mtime': hi + 30, 'birth': 10_000.2 + 40}   # began 40 s in
+        late_ours = {'name': 'A001_C2.mov', 'mtime': hi + 30, 'birth': 10_000.2 + 1}
+        self.assertEqual(transfers.match_late_clip([late_other], m, 'camA'), [])
+        self.assertEqual(transfers.match_late_clip([late_other, late_ours], m, 'camA'), [late_ours])
+        self.assertEqual(transfers.match_late_clip([late_ours], m, 'camA', claimed={'A001_C2.mov'}), [])
+        in_window = dict(late_ours, mtime=hi - 5)                       # match_clips' business, not this one's
+        self.assertEqual(transfers.match_late_clip([in_window], m, 'camA'), [])
+        # no creation time from the phone: Blackmagic Camera's name gives the start minute
+        t = datetime.fromtimestamp(10_000.2)
+        named = {'name': f'Cam001_{t.month:02d}{t.day:02d}{t.hour:02d}{t.minute:02d}_C7.mov', 'mtime': hi + 30}
+        self.assertEqual(transfers.match_late_clip([named], m, 'camA'), [named])
+        wrong = dict(named, name=f'Cam001_{t.month:02d}{t.day:02d}{(t.hour + 1) % 24:02d}{t.minute:02d}_C8.mov')
+        self.assertEqual(transfers.match_late_clip([wrong], m, 'camA'), [])
 
     def test_a_clip_is_never_given_to_two_takes(self):
         self.rig = rig = Rig(self.td.name)
@@ -538,6 +665,23 @@ class TestWorkerProtocol(unittest.TestCase):
             b.call('pull', ip='192.0.2.10', udid=UDID_A, src='/Documents/Media/missing.mov', dst=str(dst),
                    offset=0, size=1, timeout=20)
         self.assertIn(cm.exception.kind, ('unreachable', 'not_found'))
+
+    def test_usb_link(self):
+        b = self.b
+        self.assertEqual(b.call('usb_udids', timeout=20)['udids'], [])
+        with self.assertRaises(transfers.TransferError) as cm:
+            b.call('list_clips', ip=None, udid=UDID_A, link='usb', timeout=20)
+        self.assertEqual(cm.exception.kind, 'unreachable')                    # not plugged in
+        (self.root / 'usb.json').write_text(json.dumps([{'udid': UDID_A.replace('-', '')}]))   # usbmuxd: no dash
+        self.assertEqual(len(b.call('usb_udids', timeout=20)['udids']), 1)
+        (self.root / UDID_A / 'offline').write_text('')                       # Wi-Fi down: USB still works
+        clips = b.call('list_clips', ip=None, udid=UDID_A, link='usb', timeout=20)['clips']
+        self.assertEqual([c['name'] for c in clips], ['A001_C001.mov'])
+        dst = Path(self.td.name) / 'usb.mov.part'
+        r = b.call('pull', ip=None, udid=UDID_A, src='/Documents/Media/A001_C001.mov', dst=str(dst),
+                   offset=0, size=300_000, link='usb', timeout=20)
+        self.assertEqual(r['link'], 'usb')
+        self.assertEqual(dst.read_bytes(), (self.media / 'A001_C001.mov').read_bytes())
 
     def test_worker_restarts_after_it_dies(self):
         b = self.b

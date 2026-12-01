@@ -6,6 +6,7 @@ a take records.
 
     .venv-pose/bin/python -B pose_worker.py --take <take folder> [--settings overrides.json] [--model full|heavy]
                                             [--models models/] [--calibration calibration/] [--overlay]
+                                            [--one-camera-at-a-time]
 
 Settings (thresholds, model, contrast boost, single-view completion, gap filling, smoothing) come from
 calibration/pose_settings.json (pose_settings.py), then --settings, then --model; the values used are recorded in
@@ -15,7 +16,9 @@ Reads take.json (never writes it). Writes, each atomically (temp file + rename) 
 pose2d_camA.csv, pose2d_camB.csv, cameras.json, pose3d.csv, and with --overlay overlay_camA.mp4 /
 overlay_camB.mp4. Progress on stdout as JSON lines (see the docstring of Reporter); logs on stderr.
 
-Stages: pose2d_<slot> for each clip, then calibration (tags -> camera poses), then triangulation.
+Stages: pose2d_<slot> for each clip, then calibration (tags -> camera poses), then triangulation. The cameras'
+pose2d stages run at the same time, one thread each (MediaPipe and OpenCV release the GIL: about 1.8x on an
+M5 Pro, measured 2026-11-30); --one-camera-at-a-time runs them one after the other.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -62,10 +66,13 @@ class Reporter:
 
     def __init__(self):
         self._last = {}
+        self._lock = threading.Lock()          # the cameras' threads report at the same time
 
     def send(self, obj):
-        sys.stdout.write(json.dumps(obj, separators=(',', ':')) + '\n')
-        sys.stdout.flush()
+        line = json.dumps(obj, separators=(',', ':')) + '\n'
+        with self._lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
 
     def progress(self, stage, done, total, t0, detail='', force=False):
         now = time.monotonic()
@@ -150,15 +157,17 @@ def probe(path):
 
 # ---- per-camera pass: 2D pose + tag corners ------------------------------------------------------------
 
-_TAG_FINDER = None
+_TAG_FINDERS = {}
+_TAG_FINDERS_LOCK = threading.Lock()
 
 
-def tag_finder():
-    """One detector for the whole process, never freed: pupil_apriltags' Detector.__del__ can segfault."""
-    global _TAG_FINDER
-    if _TAG_FINDER is None:
-        _TAG_FINDER = TagFinder()
-    return _TAG_FINDER
+def tag_finder(key=None):
+    """One detector per camera thread (a detector isn't safe to share between threads), kept for the whole
+    process and never freed: pupil_apriltags' Detector.__del__ can segfault."""
+    with _TAG_FINDERS_LOCK:
+        if key not in _TAG_FINDERS:
+            _TAG_FINDERS[key] = TagFinder()
+        return _TAG_FINDERS[key]
 
 
 class TagFinder:
@@ -214,7 +223,7 @@ def run_camera(slot, clip, info, args, rep, start_unix, anchor_ns, take_dir, set
     vmin = settings['visibility_min']
     boost = settings['contrast_strength'] if settings['contrast_boost'] else None
     lm = vision.PoseLandmarker.create_from_options(opts)
-    tags = tag_finder()
+    tags = tag_finder(slot)
     fps = info.get('fps') or cap.get(cv2.CAP_PROP_FPS) or 24.0
     pts = info.get('pts_s') or []
     total = info.get('frames') or int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -606,6 +615,8 @@ def main(argv=None):
     ap.add_argument('--rotation', default='coded',
                     help="upright frame: 'coded' (default; Blackmagic portrait clips are coded upright), "
                          "'display' (honour the clip's display matrix), or 0/90/180/270 clockwise")
+    ap.add_argument('--one-camera-at-a-time', action='store_true',
+                    help="run the cameras' 2D pose one after the other instead of at the same time")
     ap.add_argument('--tag-size-m', type=float, help="edge of the tags' black square in metres (default: "
                     'calibration/tags.json, else 0.100)')
     ap.add_argument('--probe', help=argparse.SUPPRESS)
@@ -660,7 +671,9 @@ def main(argv=None):
         return 1
 
     tracks, starts, align = {}, {}, {}
-    for s in slots:
+    done = {}                                  # slot -> (stats, files) or {'error': ...}
+
+    def one_camera(s):
         st = f'pose2d_{s}'
         try:
             start_unix, source, tc_minus = pk.clip_start(slot_infos[s]['slot'], infos[s], anchor_ns)
@@ -670,16 +683,35 @@ def main(argv=None):
                         'timecode_minus_phone_start_s': None if tc_minus is None else round(tc_minus, 3),
                         'frames': infos[s]['frames'], 'fps': infos[s]['fps']}
             stats, f, tracks[s] = run_camera(s, clips[s], infos[s], args, rep, start_unix, anchor_ns, take, settings)
-            files += f
-            stages_stats[st] = stats
+            done[s] = (stats, f)
             rep.send({'event': 'stage_done', 'stage': st, 'ok': True, 'skipped': False,
                       'detail': f"person in {stats['detected_pct']}% of {stats['frames']} frames", 'error': None,
                       'stats': stats})
         except Exception as e:
             log(f'pose_worker: {st}: {type(e).__name__}: {e}')
-            stages_stats[st] = {'error': f'{type(e).__name__}: {e}'[:300]}
+            done[s] = {'error': f'{type(e).__name__}: {e}'[:300]}
             rep.send({'event': 'stage_done', 'stage': st, 'ok': False, 'skipped': False, 'detail': 'failed',
                       'error': f'{type(e).__name__}: {e}'[:300], 'stats': {}})
+
+    t_2d = time.monotonic()
+    if args.one_camera_at_a_time or len(slots) < 2:
+        for s in slots:
+            one_camera(s)
+    else:
+        threads = [threading.Thread(target=one_camera, args=(s,), name=f'pose2d-{s}') for s in slots]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    for s in slots:                            # in slot order, whichever finished first
+        r = done.get(s) or {'error': 'the camera pass ended without a result'}
+        if isinstance(r, dict):
+            stages_stats[f'pose2d_{s}'] = r
+        else:
+            stages_stats[f'pose2d_{s}'], f = r
+            files += f
+    pose['pose2d'] = {'cameras_at_once': 1 if args.one_camera_at_a_time else len(slots),
+                      'seconds': round(time.monotonic() - t_2d, 1)}
     if len(slots) == 2 and all(s in starts for s in slots):
         d = starts['camB'] - starts['camA']
         align['camB_minus_camA_start_s'] = round(d, 4)

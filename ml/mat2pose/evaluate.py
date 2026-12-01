@@ -3,6 +3,9 @@
     .venv/bin/python -m mat2pose.evaluate runs/<run>/model.pt --takes T0007_20261125_165921
     .venv/bin/python -m mat2pose.evaluate runs/<run>/model.pt --predictions preds.csv
 
+(--predictions: frame counts the take's frames including stand-ins for skipped ones, data.bridge_frames;
+stand_in marks those.)
+
 Without --takes it uses every take the model was NOT trained on.
 """
 from __future__ import annotations
@@ -62,15 +65,18 @@ def main(argv=None):
     if args.playback:
         runs = args.model.resolve().parent
         name = runs.name if runs.parent.name == 'runs' else f'{runs.parent.name}/{runs.name}'
-        for path in predictions.write_dataset(runs / 'predictions', ds, pred, name, ck.get('train_takes') or [],
+        ds_play = ds_mod.WindowDataset(tds, cfg, train=False, min_joint_fraction=0.0)    # partial skeletons too
+        pp, _, _ = predict(net, ds_play, device)
+        for path in predictions.write_dataset(runs / 'predictions', ds_play, pp, name, ck.get('train_takes') or [],
                                               joints, cfg):
             print(f'playback: {path}')
     if args.predictions:
         with open(args.predictions, 'w', newline='') as f:
             wr = csv.writer(f, lineterminator='\n')
-            wr.writerow(['take', 'frame', 't_mid_ns'] + [f'{j}_{a}' for j in joints for a in 'xyz'])
+            wr.writerow(['take', 'frame', 't_mid_ns', 'stand_in'] + [f'{j}_{a}' for j in joints for a in 'xyz'])
             for (t, i, _), p in zip(ds.items, pred):
-                wr.writerow([tds[t].take_id, i, int(tds[t].t_mid_ns[i])] + [f'{v:.4f}' for v in p.reshape(-1)])
+                stand_in = int(tds[t].filled[i]) if tds[t].filled is not None else 0
+                wr.writerow([tds[t].take_id, i, int(tds[t].t_mid_ns[i]), stand_in] + [f'{v:.4f}' for v in p.reshape(-1)])
         print(f'wrote {args.predictions}')
     return 0
 

@@ -4,8 +4,12 @@ Pairing: a mat frame's rows are read one after another across its scan (~65 ms),
 middle of the scan: t_sample_ns + scan_ns / 2 (pressure_time.csv, see docs/session_format.md "Mat sample
 times"). The skeleton (pose3d.csv, 24 fps, already on the take clock) is interpolated to that time.
 
-Coordinates: with calibration/mat.json (where the mat's corners are, relative to an AprilTag; see matreg.py),
-joints are expressed in the MAT frame: origin at the outer corner by cell r1c1, x along the columns (towards
+Skipped frames: over Bluetooth the board sometimes drops a frame (its frame counter jumps). A model window must be
+evenly spaced frames, so a skip ends the run of usable frames; data.bridge_frames = N fills skips of up to N frames
+with stand-ins (copies of the frame before, TakeData.filled) so windows can span them (bridge_gaps).
+
+Coordinates: with a mat registration (the take's own mat.json, else calibration/mat.json: where the mat's corners
+are, relative to an AprilTag; see matreg.py and matfit.py) and data.frame "auto" or "mat", joints are in the MAT frame: origin at the outer corner by cell r1c1, x along the columns (towards
 c64), y along the rows (towards r18), z up out of the mat, metres. That frame is the same in every take, which
 is what lets a model map a pressure image to positions, and what the shift / mirror augmentations need.
 Without it joints stay in the take's tag world frame ('world'); that frame moves whenever the world tag does,
@@ -94,8 +98,8 @@ class MatGeometry:
     cols: int
     width_m: float               # along the columns (x)
     height_m: float              # along the rows (y)
-    R: np.ndarray = field(repr=False)        # world -> mat rotation (3x3)
-    origin: np.ndarray = field(repr=False)   # the r1c1 corner, world frame
+    R: np.ndarray = field(repr=False)        # outer frame -> mat rotation (3x3); rows = the mat's x, y, z axes
+    origin: np.ndarray = field(repr=False)   # the r1c1 corner, in the outer frame
 
     @property
     def pitch_x(self):
@@ -108,17 +112,19 @@ class MatGeometry:
     def to_mat(self, xyz):
         return (np.asarray(xyz) - self.origin) @ self.R.T
 
+    def from_mat(self, xyz):
+        return np.asarray(xyz) @ self.R + self.origin
 
-def mat_geometry(calibration_dir, cameras_json):
-    """MatGeometry for one take, or None without calibration/mat.json or when the take didn't see its tag."""
-    try:
-        reg = matreg.load(calibration_dir)
-    except (OSError, ValueError):
-        return None
-    w = matreg.to_world(reg, cameras_json)
-    if w is None:
-        return None
-    c = np.array(w['corners'], dtype=np.float64)          # r1c1, r1cN, rRcN, rRc1
+    @property
+    def corners(self):
+        """r1c1, r1cN, rRcN, rRc1 in the outer frame."""
+        m = np.array([[0, 0, 0], [self.width_m, 0, 0], [self.width_m, self.height_m, 0], [0, self.height_m, 0]])
+        return self.from_mat(m)
+
+
+def geometry_from_corners(corners, rows, cols):
+    """MatGeometry from the four corners (r1c1, r1cN, rRcN, rRc1) in some outer frame."""
+    c = np.array(corners, dtype=np.float64)
     ex = c[1] - c[0]
     width = float(np.linalg.norm(ex))
     ex /= width
@@ -127,8 +133,21 @@ def mat_geometry(calibration_dir, cameras_json):
     height = float(np.linalg.norm(ey))
     ey /= height
     ez = np.cross(ex, ey)
-    return MatGeometry(rows=w['rows'], cols=w['cols'], width_m=width, height_m=height,
+    return MatGeometry(rows=int(rows), cols=int(cols), width_m=width, height_m=height,
                        R=np.stack([ex, ey, ez]), origin=c[0])
+
+
+def mat_geometry(calibration_dir, cameras_json, take_folder=None):
+    """MatGeometry in the take's world frame, or None without a registration (matreg.load: the take's own
+    mat.json, else calibration/mat.json) or when the take didn't see its tag."""
+    try:
+        reg = matreg.load(calibration_dir, take_folder)
+    except (OSError, ValueError):
+        return None
+    w = matreg.to_world(reg, cameras_json)
+    if w is None:
+        return None
+    return geometry_from_corners(w['corners'], w['rows'], w['cols'])
 
 
 def pose_at(t_pose, xyz, weight, times, max_gap_ns):
@@ -165,14 +184,16 @@ class TakeData:
     pose_t: np.ndarray               # (P,) skeleton frame times
     pose_xyz: np.ndarray             # (P, J, 3) metres, in `frame`; NaN where missing
     pose_w: np.ndarray               # (P, J) label weight (src); 0 where missing
-    frame: str                       # 'mat' or 'world'
-    geometry: MatGeometry | None
+    frame: str                       # 'mat', 'world' or 'tag:<id>'
+    geometry: MatGeometry | None     # the mat in the take's world frame (None: no registration)
     max_gap_ns: int
     tags_world: dict = None          # AprilTag centres in the take's world frame (cameras.json)
     back: tuple = None               # (A, b): world = p @ A + b, from the training frame
     target_xyz: np.ndarray = None    # (n, J, 3) skeleton at t_mid_ns
     target_w: np.ndarray = None      # (n, J)
     body: dict = None                # {"height_cm", "weight_kg"} of the subject (subjects.json); None if unknown
+    mat: MatGeometry | None = None   # the mat in the training frame (mirror / shift augmentations need it)
+    filled: np.ndarray = None        # (n,) bool: a stand-in for a frame the board skipped (data.bridge_frames)
 
     @property
     def n(self):
@@ -185,6 +206,48 @@ class TakeData:
 
     def targets_at(self, times):
         return pose_at(self.pose_t, self.pose_xyz, self.pose_w, times, self.max_gap_ns)
+
+
+def bridge_gaps(take, bridge=0):
+    """The take's mat frames as (frames, t_mid_ns, time_quality, run_start, filled).
+
+    Over Bluetooth the board sometimes skips a frame (its frame counter jumps). A window must be a run of evenly
+    spaced frames, so a skip normally ends the run (run_start). With bridge > 0, a skip of up to `bridge` frames
+    is filled instead: each missing frame becomes a stand-in, a copy of the frame before it (what the frame_drop
+    augmentation trains on), timed evenly across the gap, and filled marks it. Longer skips still end the run.
+    Without board stamps (schema 1), a skip is a step over 1.6x the usual frame period."""
+    pressure = np.asarray(take.pressure)
+    t_sample = np.asarray(take.t_sample_ns, dtype=np.int64)
+    t_mid = (t_sample + np.asarray(take.scan_ns) // 2).astype(np.int64)
+    n = len(t_sample)
+    if n < 2:
+        return pressure, t_mid, take.time_quality, np.zeros(n, dtype=np.int64), np.zeros(n, dtype=bool)
+    dt = np.diff(t_sample)
+    if take.board_seq is not None and (take.board_us >= 0).all():
+        missing = np.diff(take.board_seq.astype(np.int64)) - 1      # < 0: the counter restarted
+    else:
+        period = np.median(dt)
+        missing = np.where(dt > 1.6 * period, np.maximum(np.round(dt / period).astype(np.int64) - 1, 1), 0)
+    fill = np.where((missing >= 1) & (missing <= bridge), missing, 0)
+    breaks = (missing != 0) & (fill == 0)
+    reps = np.ones(n, dtype=np.int64)
+    reps[:-1] += fill
+    src = np.repeat(np.arange(n), reps)           # the recorded frame each slot shows
+    first = np.concatenate([[0], np.cumsum(reps)[:-1]])
+    k = np.arange(len(src)) - first[src]          # 0: the recorded frame, 1..: its stand-ins
+    step = np.append(dt, 0)[src] // reps[src]
+    t_mid = t_mid[src] + k * step
+    filled = k > 0
+    slot_breaks = np.zeros(len(src) - 1, dtype=bool)
+    slot_breaks[first[1:][breaks] - 1] = True    # before the first slot of the frame after a long skip
+    run_start = np.zeros(len(src), dtype=np.int64)
+    for i in range(1, len(src)):
+        run_start[i] = i if slot_breaks[i - 1] else run_start[i - 1]
+    if len(src) > n:
+        pressure, quality = pressure[src], np.asarray(take.time_quality)[src]
+    else:
+        quality = take.time_quality
+    return pressure, t_mid, quality, run_start, filled
 
 
 def load(folder, cfg, calibration_dir=None):
@@ -208,13 +271,13 @@ def load(folder, cfg, calibration_dir=None):
 
     cameras_json = take.camera_geometry
     calibration_dir = calibration_dir or data_cfg.get('calibration') or DEFAULT_CALIBRATION
-    geometry = mat_geometry(calibration_dir, cameras_json) \
-        if data_cfg.get('frame', 'auto') in ('auto', 'mat') else None
+    geometry = mat_geometry(calibration_dir, cameras_json, folder)
     if data_cfg.get('frame') == 'mat' and geometry is None:
-        raise ValueError(f'{take.take_id}: frame "mat" needs calibration/mat.json and the take to see its tag')
+        raise ValueError(f'{take.take_id}: frame "mat" needs a mat.json (the take\'s or calibration/) and the take '
+                         'to see its tag')
     frame = 'world'
     back = (np.eye(3), np.zeros(3))               # training frame -> the take's world frame: world = p @ A + b
-    if geometry is not None:
+    if geometry is not None and data_cfg.get('frame', 'auto') in ('auto', 'mat'):
         xyz = geometry.to_mat(xyz)
         frame = 'mat'
         back = (geometry.R, geometry.origin)
@@ -230,22 +293,14 @@ def load(folder, cfg, calibration_dir=None):
         frame = f'tag:{tag}'
         back = (R.T, c)
 
-    n = len(take.t_ns)
-    period = np.median(np.diff(take.t_sample_ns)) if n > 1 else 65e6
-    if take.board_seq is not None and (take.board_us >= 0).all():
-        breaks = np.diff(take.board_seq.astype(np.int64)) != 1      # the board skipped frames here
-    else:
-        breaks = np.diff(take.t_sample_ns) > 1.6 * period
-    run_start = np.zeros(n, dtype=np.int64)
-    for i in range(1, n):
-        run_start[i] = i if breaks[i - 1] else run_start[i - 1]
+    frames, t_mid_ns, time_quality, run_start, filled = bridge_gaps(take, int(data_cfg.get('bridge_frames', 0)))
 
     entry = load_take.stream_info(m, 'pressure')
     td = TakeData(
         take_id=take.take_id, folder=Path(folder), subject=(m.get('subject') or 'unknown'),
         link=(m.get('devices') or {}).get('mat', {}).get('link') or 'usb',
-        frames=np.asarray(take.pressure), t_mid_ns=(take.t_sample_ns + take.scan_ns // 2).astype(np.int64),
-        time_quality=take.time_quality, run_start=run_start,
+        frames=frames, t_mid_ns=t_mid_ns, filled=filled,
+        time_quality=time_quality, run_start=run_start,
         saturation_mv=float(entry.get('saturation_mv') or 3165),
         circuit=dict(DEFAULT_CIRCUIT, **((m.get('devices') or {}).get('mat', {}).get('circuit') or {})),
         joints=names, pose_t=p3['t_ns'].astype(np.int64), pose_xyz=xyz.astype(np.float32),
@@ -255,6 +310,9 @@ def load(folder, cfg, calibration_dir=None):
         tags_world={k: np.asarray(v['centre_m'], dtype=float)
                     for k, v in ((cameras_json or {}).get('tags_world') or {}).items()})
     td.target_xyz, td.target_w = td.targets_at(td.t_mid_ns)
+    if geometry is not None:                      # world -> training frame: p = (world - b) @ A^T (A is a rotation)
+        A, b = back
+        td.mat = geometry_from_corners((geometry.corners - b) @ A.T, geometry.rows, geometry.cols)
     if m.get('subject'):
         td.body = load_subjects(Path(folder).parent).get(str(m['subject']).strip().casefold())
     return td

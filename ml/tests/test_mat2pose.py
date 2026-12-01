@@ -55,10 +55,13 @@ def blanket():
     return img
 
 
-def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, registered=False, off_mat_s=None):
+def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, registered=False, off_mat_s=None,
+              partial_s=None, gap_frames=1):
     """A take folder with mat frames (board-stamped), clock pings, pose3d.csv, and optionally cameras.json +
     a mat registration putting the mat frame on the tag frame. off_mat_s=(a, b): between a and b s the person is
-    off the mat (only blanket() on it; the cameras still see them). Returns the folder."""
+    off the mat (only blanket() on it; the cameras still see them). partial_s=(a, b): between a and b s the cameras
+    lose both legs (a partial skeleton, under data.min_joint_fraction). gap_at_s: the board skips gap_frames frames
+    there. Returns the folder."""
     cap = Capture(root, demo=True)
     cap.accept_frame({'rows': ROWS, 'cols': COLS, 'values': [0] * (ROWS * COLS), 'saturation_mv': 3165,
                       'units': 'mV', 'tag': 'S', 'board': (1, 1, 1)})
@@ -69,7 +72,7 @@ def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, regist
     t, seq = 0, 0
     while t < seconds * 1e9:
         seq += 1
-        if gap_at_s is not None and abs(t - gap_at_s * 1e9) < period / 2:
+        if gap_at_s is not None and 0 <= t - (gap_at_s * 1e9 - period / 2) < gap_frames * period:
             t += period                               # the board skipped this one
             continue
         hx = hips_x((t + scan / 2) / 1e9, phase)
@@ -89,8 +92,12 @@ def make_take(root, seconds=40.0, subject=None, phase=0.0, gap_at_s=None, regist
         tk = int(k * 1e9 / 24)
         hx = hips_x(tk / 1e9, phase)
         row = [str(tk), str(k), str(k)]
+        legs_lost = partial_s is not None and partial_s[0] <= tk / 1e9 < partial_s[1]
         for n in names:
             dx, dy, dz = TEMPLATE[n]
+            if legs_lost and any(p in n for p in ('knee', 'ankle', 'heel', 'foot')):
+                row += ['', '', '', '', '', '']
+                continue
             row += [f'{hx + dx:.4f}', f'{0.45 + dy:.4f}', f'{dz:.4f}', '2.0', '2', '0.9']
         lines.append(','.join(row))
     (folder / 'pose3d.csv').write_text('\n'.join(lines) + '\n')
@@ -141,6 +148,49 @@ class Pairing(unittest.TestCase):
             self.assertEqual(i - start, 8)
             self.assertFalse(start < gap <= i + 4, (start, i, gap))
 
+    def test_short_board_skips_are_bridged_with_stand_ins(self):
+        folder = make_take(self.root / 'sessions', seconds=12, gap_at_s=4.0, gap_frames=2)
+        base = {'calibration': str(self.root / 'none')}
+        plain = takes.load(folder, {'data': base})
+        self.assertFalse(plain.filled.any())
+        self.assertGreater(plain.run_start.max(), 0)              # without bridging the skip ends the run
+        td = takes.load(folder, {'data': dict(base, bridge_frames=2)})
+        self.assertEqual(td.n, plain.n + 2)
+        k = np.flatnonzero(td.filled)
+        self.assertEqual(len(k), 2)
+        self.assertEqual(k[1], k[0] + 1)
+        for j in k:                                                # a stand-in repeats the last frame the board sent
+            np.testing.assert_array_equal(td.frames[j], td.frames[k[0] - 1])
+        steps = np.diff(td.t_mid_ns)                               # ... timed evenly across the gap
+        self.assertLess(np.abs(steps - np.median(steps)).max(), 2e6)
+        self.assertTrue((td.run_start == 0).all())                 # one run: windows span the skip
+        hip = td.joints.index('left_hip')
+        np.testing.assert_allclose(td.target_xyz[k, hip, 0], [hips_x(t / 1e9) for t in td.t_mid_ns[k]], atol=0.004)
+        self.assertTrue(any(start < k[0] <= i + 4 for i, start in dataset.sample_index(td, 13, 4, 1, 0.8)))
+        # a skip longer than bridge_frames still ends the run
+        one = takes.load(folder, {'data': dict(base, bridge_frames=1)})
+        self.assertEqual(one.n, plain.n)
+        self.assertFalse(one.filled.any())
+        np.testing.assert_array_equal(one.run_start, plain.run_start)
+        # the validation tail keeps the marks
+        fit, val = dataset.holdout_val([td], 0.5)
+        self.assertEqual(len(fit[0].filled) + len(val[0].filled), td.n)
+        self.assertEqual(int(fit[0].filled.sum() + val[0].filled.sum()), 2)
+
+    def test_training_can_keep_partial_skeletons(self):
+        folder = make_take(self.root / 'sessions', seconds=14, partial_s=(5.0, 9.0))
+        cfg = {'data': {'calibration': str(self.root / 'none'), 'train_min_joint_fraction': 0.3}}
+        td = takes.load(folder, cfg)
+        scored = dataset.WindowDataset([td], cfg, train=False)
+        trained = dataset.WindowDataset([td], cfg, train=True)
+        partial = lambda ds: [(td.target_w[i] > 0).mean() < 0.8 for _, i, _ in ds.items]
+        self.assertFalse(any(partial(scored)))                     # validation / test: full skeletons only
+        self.assertGreater(sum(partial(trained)), 40)              # training: partial ones too
+        self.assertEqual(len(trained), len(scored) + sum(partial(trained)))
+        item = trained[partial(trained).index(True)]
+        self.assertTrue((item['w'] == 0).any())                    # the missing joints carry no weight
+        self.assertTrue((item['w'] > 0).any())
+
     def test_mat_frame_from_the_registration(self):
         calib = self.root / 'calibration'
         write_registration(calib)
@@ -149,6 +199,17 @@ class Pairing(unittest.TestCase):
         self.assertEqual(td.frame, 'mat')
         self.assertAlmostEqual(td.geometry.pitch_x, WIDTH / COLS)
         self.assertAlmostEqual(td.geometry.pitch_y, HEIGHT / ROWS)
+        np.testing.assert_allclose(td.mat.to_mat(td.target_xyz[:3]), td.target_xyz[:3], atol=1e-6)   # identity
+        # a take's own mat.json (e.g. fitted) wins, and the tag frame still knows where the mat is
+        shifted = {'r1c1': [0.05, 0, 0], 'r1c64': [WIDTH + 0.05, 0, 0], 'r18c64': [WIDTH + 0.05, HEIGHT, 0],
+                   'r18c1': [0.05, HEIGHT, 0]}
+        (folder / 'mat.json').write_text(json.dumps({'tag_id': 1, 'corners_m': shifted, 'source': 'fit'}))
+        tag = takes.load(folder, {'data': {'calibration': str(calib), 'frame': 'tag:1'}})
+        mat = takes.load(folder, {'data': {'calibration': str(calib), 'frame': 'mat'}})
+        self.assertEqual(tag.frame, 'tag:1')
+        np.testing.assert_allclose(tag.mat.origin, [0.05, 0, 0], atol=1e-9)
+        good = np.isfinite(mat.target_xyz).all(-1)
+        np.testing.assert_allclose(tag.mat.to_mat(tag.target_xyz)[good], mat.target_xyz[good], atol=1e-5)
 
     def test_tag_frame_is_the_skeleton_relative_to_one_tag(self):
         folder = make_take(self.root / 'sessions', seconds=4)
@@ -281,13 +342,36 @@ class CleanAndAugment(unittest.TestCase):
         x = np.random.default_rng(0).uniform(0, 500, (2, ROWS, COLS)).astype(np.float32)
         y = np.random.default_rng(1).uniform(0, 1, (17, 3)).astype(np.float32)
         w = np.arange(17, dtype=np.float32)
-        x1, y1, w1 = aug.mirror(x.copy(), y.copy(), w.copy(), g, axis=0)
+        x1, y1, w1 = aug.mirror(x.copy(), y.copy(), w.copy(), g, 'sides')
         li, ri = skeleton.BODY17.index('left_wrist'), skeleton.BODY17.index('right_wrist')
         self.assertAlmostEqual(y1[li, 1], HEIGHT - y[ri, 1], places=5)
         self.assertEqual(w1[li], w[ri])
-        x2, y2, w2 = aug.mirror(x1, y1, w1, g, axis=0)
+        x2, y2, w2 = aug.mirror(x1, y1, w1, g, 'sides')
         np.testing.assert_allclose(x2, x)
         np.testing.assert_allclose(y2, y, atol=1e-6)
+
+    def test_mirror_ends_in_a_tag_frame(self):
+        # the mat seen from a tag frame: turned 90 degrees about z and moved, so mat x = frame y
+        R = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]], dtype=float)        # rows: the mat's axes in the frame
+        g = takes.MatGeometry(ROWS, COLS, WIDTH, HEIGHT, R, np.array([0.5, -1.0, 0.2]))
+        off = {k: {'p': 0.0} for k in augment.DEFAULTS}
+        aug = augment.Augmenter({'augment': dict(off, mirror={'p': 1.0, 'flips': ['ends']})}, skeleton.BODY17,
+                                np.random.default_rng(0))
+        x = np.zeros((2, ROWS, COLS), dtype=np.float32)
+        x[:, 3, 5] = 400                                                     # pressure near the r1c1 end
+        nose, lw, rw = (skeleton.BODY17.index(n) for n in ('nose', 'left_wrist', 'right_wrist'))
+        ym = np.zeros((17, 3), dtype=np.float32)
+        ym[nose] = [0.1, 0.2, 0.15]                                          # mat coordinates
+        ym[lw], ym[rw] = [0.3, 0.1, 0.05], [0.4, 0.35, 0.05]
+        y = g.from_mat(ym).astype(np.float32)
+        w = np.ones(17, dtype=np.float32)
+        x2, y2, w2 = aug(x, y, w, geometry=g)
+        self.assertEqual(x2[0, 3, COLS - 1 - 5], 400)                        # columns reversed: head and foot swap
+        back = g.to_mat(y2)
+        np.testing.assert_allclose(back[nose], [WIDTH - 0.1, 0.2, 0.15], atol=1e-5)   # along the mat only
+        np.testing.assert_allclose(back[lw], [WIDTH - 0.4, 0.35, 0.05], atol=1e-5)    # and left / right swapped
+        with self.assertRaisesRegex(ValueError, 'ends'):
+            aug.mirror(x, ym.copy(), w, g, 'diagonal')
 
     def test_shift_moves_the_skeleton_by_whole_cells(self):
         g = takes.MatGeometry(ROWS, COLS, WIDTH, HEIGHT, np.eye(3), np.zeros(3))
@@ -340,10 +424,14 @@ class Training(unittest.TestCase):
             calib = root / 'calibration'
             write_registration(calib)
             make_take(root / 'sessions', seconds=60, registered=True, subject='A')
-            make_take(root / 'sessions', seconds=30, registered=True, subject='B', phase=1.3, off_mat_s=(20.0, 26.0))
+            make_take(root / 'sessions', seconds=30, registered=True, subject='B', phase=1.3, off_mat_s=(20.0, 26.0),
+                      partial_s=(5.0, 9.0))
             cfg = train.load_config(train.DEFAULT_CONFIG, [
                 f'data.calibration="{calib}"', 'data.frame="mat"', 'train.epochs=6', 'train.device="cpu"', 'model.width=8',
-                'model.hidden=64', 'train.patience=6'])
+                'model.hidden=64', 'train.patience=6',
+                # the synthetic pressure is a round blob that says nothing about which end the head is at, so a
+                # head-to-foot mirror would make the pose unknowable; across the sides it is symmetric
+                'augment.mirror.flips=["sides"]'])
             tds = train.load_takes([root / 'sessions'], cfg)
             self.assertEqual({t.frame for t in tds}, {'mat'})
             tr, te = dataset.split_takes(tds, 'subject', ['B'])
@@ -357,12 +445,22 @@ class Training(unittest.TestCase):
             meta = json.loads((root / 'run' / 'predictions' / f'{test_id}.json').read_text())
             self.assertFalse(meta['in_training'])
             self.assertEqual(len(meta['off_mat_s']), 1)                        # B leaves the mat once
-            self.assertEqual(meta['metrics']['mpjpe_mm'], result['test']['mpjpe_mm'])
+            # the take's score counts the same frames as the test (>= min_joint_fraction of the joints) ...
+            self.assertAlmostEqual(meta['metrics']['mpjpe_mm'], result['test']['mpjpe_mm'], delta=0.2)
+            self.assertEqual(meta['labels']['scored_frames'], result['test']['frames'])
+            # ... but the frames where the cameras lost the legs (5-9 s) are predicted too
+            self.assertGreater(meta['labels']['partial_frames'], 40)
             data = (root / 'run' / 'predictions' / f'{test_id}.bin').read_bytes()
             magic, n, j = struct.unpack_from('<8sII', data)
             self.assertEqual((magic, j), (predictions.MAGIC, 17))
+            self.assertEqual(n, meta['labels']['scored_frames'] + meta['labels']['partial_frames']
+                             + meta['labels']['unlabelled_frames'])
+            t = np.frombuffer(data, '<f8', n, 16)
             err = np.frombuffer(data, '<f4', n, 16 + 8 * n + 12 * n * j)
-            self.assertAlmostEqual(float(np.nanmean(err)), result['test']['mpjpe_mm'], delta=1.0)
+            partial = (t >= 5.3) & (t < 8.7)
+            self.assertTrue(partial.sum() > 40 and np.isfinite(err[partial]).all())   # error over the joints seen
+            full = (t < 4.7) | (t >= 9.3)
+            self.assertAlmostEqual(float(np.nanmean(err[full])), result['test']['mpjpe_mm'], delta=3.0)
 
     def test_model_with_height_and_weight(self):
         from mat2pose import evaluate, train

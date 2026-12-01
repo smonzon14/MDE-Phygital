@@ -2050,7 +2050,7 @@ def list_takes(output, limit=12, capture=None, transfers=None, poses=None, camer
                 v = live_tr[slot]
                 tr = {**(tr or {}), 'status': v['status'], 'detail': v['detail'], 'pct': v['pct'],
                       'mb_per_s': v['mb_per_s'], 'retry_in_s': v['retry_in_s'], 'error': v['error'],
-                      'clip_index': v['clip_index'], 'clip_count': v['clip_count']}
+                      'clip_index': v['clip_index'], 'clip_count': v['clip_count'], 'link': v.get('link')}
             cams[slot] = {'enabled': c.get('enabled'), 'device_name': (c.get('device') or {}).get('name'),
                           'status': c.get('status'), 'file': f, 'file_present': (folder / f).exists(),
                           'original_name': c.get('original_name'), 'transfer': tr}
@@ -2469,6 +2469,8 @@ def main(argv=None):
                       help='MediaPipe pose model after a take, overriding the Pose settings panel (full: about '
                            '6x real time per camera; heavy: about 3x, finds arms and legs more reliably)')
     pose.add_argument('--pose-overlay', action='store_true', help='also write low-res overlay videos for checking')
+    pose.add_argument('--pose-jobs', type=int, default=None, metavar='N',
+                      help='takes processed at once (default 2; each runs its two cameras at once)')
     pose.add_argument('--pose-python', type=Path, default=HERE / '.venv-pose' / 'bin' / 'python',
                       help='Python of the pose environment (default: .venv-pose, made by setup.sh)')
     extension_modules = []
@@ -2522,7 +2524,8 @@ def main(argv=None):
         import processing
         runner = processing.simulated_runner() if args.demo else processing.WorkerRunner(
             args.pose_python, HERE / 'pose_worker.py', model=args.pose_model, overlay=args.pose_overlay)
-        poses = processing.PoseManager(cap, transfers, runner, demo=args.demo)
+        poses = processing.PoseManager(cap, transfers, runner, demo=args.demo,
+                                       max_parallel=args.pose_jobs or processing.POSE_JOBS)
     orch = Orchestrator(cap, cams, transfers=transfers, poses=poses)
     for mod in extension_modules:
         try:

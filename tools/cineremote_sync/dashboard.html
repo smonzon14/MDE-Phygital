@@ -2016,13 +2016,14 @@ async function findPairing(key) {
 }
 function transferChip(t, slot, c, tr) {
   const letter = SLOT_LETTER[slot], st = tr.status;
-  const title = [c.device_name, c.original_name && `phone clip: ${c.original_name}`, `Wi-Fi transfer: ${st.replace(/_/g, ' ')}`,
+  const over = tr.link === 'usb' ? ' over USB' : tr.link === 'wifi' ? ' over Wi-Fi' : '';
+  const title = [c.device_name, c.original_name && `phone clip: ${c.original_name}`, `transfer${over}: ${st.replace(/_/g, ' ')}`,
     tr.detail, tr.error && tr.error !== tr.detail ? tr.error : null,
     tr.clip_count > 1 ? `clip ${tr.clip_index} of ${tr.clip_count}` : null,
     isNum(tr.retry_in_s) ? `next try in ${tr.retry_in_s} s` : null].filter(Boolean).join('\n');
   let text, cls;
   if (st === 'copying') {
-    text = `${letter} ${isNum(tr.pct) ? Math.floor(tr.pct) : 0}%${isNum(tr.mb_per_s) ? ` ${tr.mb_per_s.toFixed(1)} MB/s` : ''}`;
+    text = `${letter} ${isNum(tr.pct) ? Math.floor(tr.pct) : 0}%${isNum(tr.mb_per_s) ? ` ${tr.mb_per_s.toFixed(1)} MB/s` : ''}${tr.link === 'usb' ? ' USB' : ''}`;
     cls = 'busy';
   } else if (st === 'done') {
     text = `${letter} ✓ ${fmtMB(tr.bytes)}`.trim(); cls = 'ok';

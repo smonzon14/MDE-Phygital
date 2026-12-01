@@ -1,7 +1,10 @@
 """Predictions for playback: what a model said for every frame of a take, next to what the cameras saw.
 
 Written by train.py for each test take, and by evaluate.py --playback, into
-runs/<run>/[fold_<x>/]predictions/<take_id>.bin + .json. The dashboard's take playback (▶ in Recent takes)
+runs/<run>/[fold_<x>/]predictions/<take_id>.bin + .json. Every window with someone on the mat gets a prediction,
+including frames where the camera skeleton is partial or missing (its err_mm then covers only the joints the
+cameras have, or is NaN). The take's metrics in the .json count only the frames with at least
+data.min_joint_fraction of the joints, like the run's test metrics, so they stay comparable. The dashboard's take playback (▶ in Recent takes)
 lists them under Model and draws the predicted skeleton over the camera one.
 
 The joints are converted back to the take's own world frame (the one its pose3d.csv and cameras.json use),
@@ -26,15 +29,15 @@ LAYOUT = ('little-endian: 8 bytes magic "MDEPRD1\\0", uint32 n (frames), uint32 
 def frame_errors_mm(pred, y, w):
     """Mean joint error per frame (mm), over the joints that have a label; NaN without any."""
     e = np.linalg.norm(pred - y, axis=-1)
-    valid = w > 0
-    with np.errstate(invalid='ignore'):
-        out = np.where(valid.any(1), (e * valid).sum(1) / np.maximum(valid.sum(1), 1), np.nan)
+    valid = (w > 0) & np.isfinite(e)          # a missing joint's y is NaN: keep it out of the sum, not just weighted 0
+    out = np.where(valid.any(1), np.where(valid, e, 0.0).sum(1) / np.maximum(valid.sum(1), 1), np.nan)
     return out * 1000.0
 
 
-def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, off_mat_s=None):
+def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, off_mat_s=None, labels=None):
     """pred (n, J, 3) in the training frame for td's frames (indices). off_mat_s: [[start, end], ...] seconds
-    where nobody touches the mat (no prediction there by design). Returns the .bin path."""
+    where nobody touches the mat (no prediction there by design). labels: how many of the frames the metrics
+    count (see write_dataset). Returns the .bin path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = np.asarray(frames)
@@ -54,13 +57,15 @@ def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, o
             'metrics': metrics or {}, 'window': (cfg or {}).get('data', {}).get('window'),
             'target': (cfg or {}).get('data', {}).get('target'),
             'off_mat_s': off_mat_s if off_mat_s is not None else [],
+            'labels': labels or {},
             'created_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'layout': LAYOUT}
     (out_dir / f'{td.take_id}.json').write_text(json.dumps(meta, indent=2) + '\n')
     return path
 
 
-def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg):
-    """Split a WindowDataset's predictions by take and write each. Returns the paths."""
+def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg, score_fraction=None):
+    """Split a WindowDataset's predictions by take and write each. The metrics count the frames whose camera
+    skeleton has at least score_fraction of the joints (default data.min_joint_fraction). Returns the paths."""
     from . import contact, dataset, metrics
     by_take = {}
     for (t, i, _), p in zip(ds.items, pred):
@@ -72,10 +77,18 @@ def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg):
         td = ds.takes[t]
         ps = np.stack(ps)
         frames = np.asarray(frames)
-        rep = metrics.report(ps, td.target_xyz[frames], td.target_w[frames], joints)
+        have = (td.target_w[frames] > 0).mean(axis=1)
+        scored = have >= (dataset.data_settings(cfg)['min_joint_fraction'] if score_fraction is None
+                          else score_fraction)
+        rep = metrics.report(ps[scored], td.target_xyz[frames][scored], td.target_w[frames][scored], joints) \
+            if scored.any() else {}
+        labels = {'scored_frames': int(scored.sum()), 'partial_frames': int(((have > 0) & ~scored).sum()),
+                  'unlabelled_frames': int((have == 0).sum()),
+                  'scored_min_joint_fraction': float(dataset.data_settings(cfg)['min_joint_fraction']
+                                                     if score_fraction is None else score_fraction)}
         on = dataset.take_contact(td, cfg)
         paths.append(write(out_dir, td, frames, ps, run, td.take_id in set(train_take_ids),
                            {k: rep[k] for k in ('frames', 'mpjpe_mm', 'pa_mpjpe_mm', 'pck@100mm', 'pck@150mm',
-                                                'per_axis_mm', 'per_joint_mm')}, cfg,
-                           contact.off_intervals(td.t_mid_ns / 1e9, on) if on is not None else []))
+                                                'per_axis_mm', 'per_joint_mm') if k in rep}, cfg,
+                           contact.off_intervals(td.t_mid_ns / 1e9, on) if on is not None else [], labels))
     return paths

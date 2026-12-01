@@ -395,7 +395,7 @@ class Playback:
         # heart rate, environment, events
         out['hr'], out['env'], out['events'] = self._hr(folder, m), self._env(folder, m), self._events(folder, m)
         # the 3D scene
-        out['scene'] = self._scene(cam_json, warnings)
+        out['scene'] = self._scene(cam_json, warnings, folder)
         ends = [out['duration_s'] or 0.0]
         for v in out['videos']:
             if v.get('start_t_s') is not None and v.get('duration_s'):
@@ -500,7 +500,7 @@ class Playback:
                 continue
         return out
 
-    def _scene(self, cam_json, warnings):
+    def _scene(self, cam_json, warnings, folder=None):
         if not cam_json:
             return None
         cams = []
@@ -517,13 +517,13 @@ class Playback:
                 if t.get('R') and t.get('centre_m')]
         mat = None
         try:
-            reg = matreg.load(self.here / 'calibration')
+            reg = matreg.load(self.here / 'calibration', folder)
             mat = matreg.to_world(reg, cam_json)
             if reg and mat is None:
-                warnings.append(f"calibration/mat.json refers to tag {reg['tag_id']}, which this take's cameras.json "
-                                "doesn't know: the mat isn't drawn in 3D")
+                warnings.append(f"{Path(reg['path']).parent.name}/mat.json refers to tag {reg['tag_id']}, which this "
+                                "take's cameras.json doesn't know: the mat isn't drawn in 3D")
         except (ValueError, KeyError, TypeError, OSError) as e:
-            warnings.append(f'calibration/mat.json: {e}')
+            warnings.append(f'mat.json: {e}')
         if not cams and not tags:
             return None
         return {'cameras': cams, 'tags': tags, 'mat': mat, 'world': (cam_json.get('world') or {}).get('definition'),

@@ -121,15 +121,25 @@ The pairing record itself stays with macOS. The recorder never stores or logs it
 **What gets copied.** In Blackmagic Camera's `Media` folder (not `Proxy`), the recorder looks for the clip the phone finished writing during the take. It uses the phone's own start time and clip length from `take.json`, with a few seconds of slack.
 - If the phone started and stopped more than once during a take, every clip is copied: `<take id>_camA.mov`, `<take id>_camA_2.mov`, ...
 - A clip already copied for another take is never used again.
+- An empty (0-byte) clip is skipped. Blackmagic Camera sometimes leaves one beside the real clip when a recording starts. If the take's only clip is empty, the copy ends as **no clip** and says so.
+- If **Stop all** didn't reach a phone (it dropped off Wi-Fi) and the clip was stopped by hand later, the clip ends after the take. It is still found, by when it began: the phone's file creation time within 5 s of the take's start on that phone (or, without one, the start minute in Blackmagic Camera's file name). It is copied whole, and `ended_after_take_s` in `take.json` says how much longer it runs.
 
 **Safely.**
 - Copies go to `<file>.part` first. The size is checked, then the file is moved into place.
 - An existing file is never replaced, and nothing is ever deleted from the phone.
-- If the phone drops off Wi-Fi or sleeps, the copy waits and tries again (5 s, 10 s, ... up to every minute), resuming where it stopped.
+- If the phone drops off Wi-Fi or sleeps (or is unplugged mid-copy), the copy waits and tries again (5 s, 10 s, ... up to every minute), resuming where it stopped.
 - One copy per phone at a time (a phone doesn't cope with two sessions at once), newest take first; the two phones copy in parallel.
 - The copy and its timing go into the take's `take.json` camera slot, and every step goes into `transfer_log.csv` in the take folder.
 
-**Speed.** Expect about 3–6 MB/s per phone on campus Wi-Fi, both phones at once. A take therefore takes roughly 1 to 1.5 times its own length to copy, in the background. A 31 s take (about 140 MB per phone) took 25–50 s.
+**Speed.** Expect about 3–6 MB/s per phone on campus Wi-Fi, both phones at once, and as little as 1 MB/s on a busy network. A take therefore takes roughly 1 to 1.5 times its own length to copy, in the background (much longer on a slow network). A 31 s take (about 140 MB per phone) took 25–50 s.
+
+**Faster: plug the phone in.** While a phone is plugged into this Mac with a cable, its clips copy over USB instead of Wi-Fi. Nothing needs to be pressed:
+- The recorder checks every 3 s which phones are plugged in (while copies are waiting).
+- A copy already running over Wi-Fi stops and carries on over the cable from where it got to. The bytes already copied are kept.
+- Unplug it again and an unfinished copy carries on over Wi-Fi the same way.
+- The progress chip shows **USB** next to the speed. `take.json` and `transfer_log.csv` say which way each clip came (`link`, `switch_to_usb`).
+
+USB uses the same pairing as Wi-Fi (the phone already trusts this Mac). If the phone asks to trust this computer again, unlock it and tap Trust. A phone on USB doesn't need to be on Wi-Fi or on the dashboard at all. Copies still pause while a take records.
 
 **During the next take.** Copies pause while a take records and resume after Stop all, so they never compete with a recording or the start/stop commands. `--transfer-while-recording` lets them continue instead.
 
@@ -144,11 +154,13 @@ The pairing record itself stays with macOS. The recorder never stores or logs it
 
 Once both clips of a take are copied, the recorder works out the person's pose by itself, in the background:
 
-1. **2D pose** in each camera's clip, every frame (MediaPipe Pose Landmarker, 33 body points). It runs at about 6 times real time per camera on an M-series Mac.
+1. **2D pose** in each camera's clip, every frame (MediaPipe Pose Landmarker, 33 body points).
 2. **Calibration**: where the two cameras are, from the AprilTags in view (see below).
 3. **3D skeleton**: the two cameras' 2D points triangulated into metres, in a frame fixed to the tags, and lightly smoothed.
 
 Every row has the take's clock (`t_ns`), so the skeleton lines up with the pressure and heart-rate rows. The two phones' clocks agree to about ±1 frame.
+
+**Speed.** The pose model runs on the CPU and is what takes the time; calibration and 3D take seconds. Both cameras of a take run at the same time, and **two takes** are processed at once (`--pose-jobs N` changes that; a third adds little). On an M5 Pro with the heavy model, one camera alone runs at about 55 frames/s (a take took about 0.9 times its own length, cameras one after the other). Both cameras together give about 1.8 times that, and two takes at once about 2.9 times. A GPU wouldn't help: MediaPipe in Python doesn't use one.
 
 It never runs while a take records: a running job is frozen and continues after Stop all, so recording and the previews stay smooth. Earlier takes from the last week are caught up when the recorder starts. **Reprocess** (in Recent takes or the Clips popover) runs a take again, e.g. after a new calibration. The results are files in the take folder (`pose2d_camA.csv`, `pose2d_camB.csv`, `cameras.json`, `pose3d.csv`) and a `pose` section in `take.json`; see [`docs/session_format.md`](../../docs/session_format.md). `load_take.py` reads them (`take.pose2d`, `take.pose3d`).
 
@@ -174,7 +186,9 @@ If the cameras don't see a common tag, the take still gets its 2D pose, and the 
                "r18c64": [2.10, 0.70, 0.0], "r18c1": [0.20, 0.70, 0.0]}}
 ```
 
-`r1c1` is the cell the mat sends first (row 1, column 1). The other corners follow along row 1, then row 18. Use a tag that lies flat next to the mat and doesn't move. Live 3D and playback then show the mat in place. Without the file, the mat stays in its own panel.
+`r1c1` is the cell the mat sends first (row 1, column 1). The other corners follow along row 1, then row 18. Use a tag that lies flat next to the mat and doesn't move. Live 3D and playback then show the mat in place, as an opaque slab with the pressure on top that hides whatever is behind it. Without the file, the mat stays in its own panel.
+
+A take can also carry its own `mat.json` in its folder, which wins over `calibration/mat.json` in playback (the mat shifts a cell or two between sessions). Without a tape measurement, `ml/`'s `python -m mat2pose.matfit --write` fits one per take from the take's pressure and camera skeleton, to about ±3 cm and ±3°, and marks it `"source": "fit"`; playback labels that mat "fitted". The fit never overwrites a measured one. It also records which way is up (`up_m`, the bed's normal), so the 3D scene stands upright even in takes where the phones filmed sideways (before, the view guessed "up" from how the phones were held).
 
 **Pose settings.** **⚙ Pose settings** on the Live 3D card adjusts how the pose is found. Each setting has a short explanation; **Reset to defaults** undoes everything.
 - **Detection:** the model used after a take (heavy by default) and the model's three confidence thresholds.
@@ -265,6 +279,7 @@ Other options:
 | `--no-pose` | No 2D pose / calibration / 3D after the copies |
 | `--pose-model full\|heavy` | The pose model (default `full`; `heavy` is about half as fast, slightly better) |
 | `--pose-overlay` | Also write small overlay videos of the 2D pose, for checking |
+| `--pose-jobs N` | Takes processed at once (default 2; each runs its two cameras at once) |
 | `--pose-python PATH` | The pose environment's Python (default `.venv-pose/bin/python`) |
 | `--no-live` | No live 3D |
 | `--live-fps N` | A cap on live 3D's frame rate per camera (the rate itself is in Pose settings, default 12) |
@@ -325,6 +340,21 @@ take.manifest['cameras']['camA']   # the phone, its start time, clip length, com
 
 It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (or `--video-a` / `--video-b`) and writes `aligned_frames.csv` there, with each mat frame's sample time (`t_sample_ns`, from `pressure_time.csv`; arrival `t_ns` for a take without it) and the matching frame of each camera. Two taps (start and end) also correct for clock drift. It needs `ffprobe` (`brew install ffmpeg`).
 
+## Sharing the processed data
+
+`export_takes.py` copies every take's processed data into one folder, pseudonymized, ready to upload (for example as a private Hugging Face dataset):
+
+```bash
+.venv/bin/python export_takes.py --out ../../exports/takes --runs ../../ml/runs
+cd ../../ml && .venv/bin/hf upload <hf-user>/mde-phygital-takes ../exports/takes . --repo-type dataset --exclude ".cache/*"
+```
+
+- **In:** per take, `take.json`, the mat frames and their times, the 2D and 3D skeletons, `cameras.json`, `mat.json`, temperature and humidity, mat status and events. With `--runs`, each ML run's config, log and metrics.
+- **Out:** the videos, heart rate (`hr.csv` and the strap's details), `subjects.json` (heights and weights), `transfer_log.csv`, and anything else.
+- **Pseudonyms:** each person becomes S01, S02, ... in order of their first take. Their real names are replaced everywhere, in folder names too, and phone names, clip names, IP addresses, device ids and the WHOOP serial are removed. The key is `sessions/pseudonyms.json`, which stays on this computer, so later exports keep the same pseudonyms. Add other spellings of a name under `aliases` (e.g. `"Kate": "Katherine"`) and any other text to remove under `redact`.
+- **Checked:** the export re-reads everything it wrote and stops if any of that is left.
+- **Disk space:** unchanged files are hard links, so the export takes almost no extra space. Run it again to refresh the folder.
+
 ## Files
 
 | File | |
@@ -334,7 +364,7 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 | `mat_sd.py` | The board's SD card recordings (it records while nothing is connected live): `list`, `get --from/--to` over USB, `show`; `read_recording()` gives frames with UTC times |
 | `mat_time.py` | When each mat frame was scanned: board clock + clock pings, or an approximate fit for older takes; writes `pressure_time.csv` (`python mat_time.py --all sessions` to redo) |
 | `cameras.py` | The phones: discovery, Keychain passwords, slots, previews, record commands, simulated phones |
-| `transfers.py` | Wi-Fi clip copies: which clip, the queue, retries, take.json updates (no pymobiledevice3 here) |
+| `transfers.py` | Clip copies (Wi-Fi, or USB while plugged in): which clip, the queue, retries, take.json updates (no pymobiledevice3 here) |
 | `ios_transfer_worker.py` | The part that talks to the phones (pymobiledevice3), run as a separate process in `.venv-ios` |
 | `processing.py` | The 3D pose queue (after the copies, paused while recording) and the per-take stages the dashboard shows |
 | `pose_worker.py`, `posekit.py` | 2D pose, AprilTag calibration and triangulation, run as a separate process in `.venv-pose` |
@@ -342,7 +372,8 @@ It reads the clips named `<take id>_camA.mov` / `_camB.mov` in the take folder (
 | `live.py`, `live_pose_worker.py`, `static/live.js` | Live 3D: the queue of preview frames, the MediaPipe worker (`.venv-pose`), the dashboard card |
 | `playback.py`, `static/playback.js` | Playing back a take: its data and clips (with HTTP Range), the modal |
 | `static/view3d.js` | The 3D view both use (canvas, no libraries) |
-| `matreg.py` | The optional mat registration (`calibration/mat.json`) |
+| `matreg.py` | The optional mat registration (`calibration/mat.json`, or a take's own `mat.json`) |
+| `export_takes.py` | The processed data of every take, pseudonymized, for sharing (no video, heart rate or body measurements) |
 | `dashboard.html` | The dashboard page |
 | `original_viewer.html` | The full mat viewer (`/viewer?bridge=1`) |
 | `load_take.py`, `align_video.py` | Reading takes, lining up video |

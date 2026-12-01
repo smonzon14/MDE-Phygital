@@ -51,6 +51,7 @@ class PoseJob:
         self.cancel = threading.Event()
         self.created = time.monotonic()
         self.started = None
+        self.interrupted = 0        # times its worker was stopped from outside (and the run started again)
 
     def view(self):
         return {'take_id': self.take_id, 'status': self.status, 'detail': self.detail, 'error': self.error,
@@ -120,7 +121,8 @@ class WorkerRunner:
                     pass
             job.proc = None
         if not got_result:
-            on_event({'event': 'result', 'ok': False, 'pose': None, 'warnings': [],
+            sig = -proc.returncode if (proc.returncode or 0) < 0 else None
+            on_event({'event': 'result', 'ok': False, 'pose': None, 'warnings': [], 'signal': sig,
                       'error': f'the pose worker stopped (exit {proc.returncode})'
                                + (f': {tail[-1]}' if tail else '')})
             if tail:
@@ -156,12 +158,17 @@ def simulated_runner(seconds_per_stage=1.5):
 
 # ---- the queue ------------------------------------------------------------------------------
 
+POSE_JOBS = 2      # takes processed at once (each runs its two cameras at once): ~2.9x one camera at a time on
+                   # an M5 Pro (4 MediaPipe streams 161 fps vs 1 stream 56); a third take adds only ~20%
+
+
 class PoseManager:
-    """One pose job at a time, newest take first; frozen while a take records."""
+    """Up to `max_parallel` pose jobs at a time, newest takes first; frozen while a take records."""
 
     def __init__(self, capture, transfers=None, runner=None, *, auto=True, demo=False, catchup_days=7,
-                 tick_s=0.25):
+                 tick_s=0.25, max_parallel=POSE_JOBS):
         self.capture, self.transfers, self.runner = capture, transfers, runner
+        self.max_parallel = max(1, int(max_parallel))
         self.output = Path(capture.output)
         self.auto, self.demo, self.catchup_days, self.tick_s = auto, demo, catchup_days, tick_s
         self.lock = threading.RLock()
@@ -240,8 +247,25 @@ class PoseManager:
 
     def notify_copied(self, take_id):
         m = self._manifest(take_id)
-        if m is not None and self.ready(m, self.output / take_id) and not (m.get('pose') or {}).get('status'):
+        if m is None or not self.ready(m, self.output / take_id):
+            return
+        pose = m.get('pose') or {}
+        if not pose.get('status'):
             self._queue(take_id, m, 'after_copy')
+        elif pose.get('status') in ('partial', 'failed') and self._new_clips(m, pose, self.output / take_id):
+            # processed before a clip arrived (e.g. one that ended late and was copied later): run again with it
+            self._queue(take_id, m, 'clip_arrived', force=True)
+
+    @staticmethod
+    def _new_clips(m, pose, folder):
+        """Recorded slots whose clip is in the folder now but had no 2D pass in the last run."""
+        done = set(pose.get('files') or [])
+        out = []
+        for slot in SLOTS:
+            c = (m.get('cameras') or {}).get(slot) or {}
+            if c.get('enabled') and c.get('file') and (folder / c['file']).exists() and f'pose2d_{slot}.csv' not in done:
+                out.append(slot)
+        return out
 
     def _queue(self, take_id, m, reason, force=False):
         with self.lock:
@@ -350,15 +374,14 @@ class PoseManager:
                     j.paused.clear()
                     self._signal(j, signal.SIGCONT)
                     j.status, j.detail = 'running', ''
-            if running or recording or not self.available:
+            if recording or not self.available or len(running) >= self.max_parallel:
                 return
-            queued = [j for j in self.jobs.values() if j.status == 'queued']
-            if not queued:
-                return
-            job = max(queued, key=lambda j: (j.take_time, -j.created))       # newest take first
-            job.status, job.started = 'running', time.time()
-            job.thread = threading.Thread(target=self._run, args=(job,), name='pose-job', daemon=True)
-            job.thread.start()
+            queued = sorted((j for j in self.jobs.values() if j.status == 'queued'),
+                            key=lambda j: (j.take_time, -j.created), reverse=True)        # newest take first
+            for job in queued[:self.max_parallel - len(running)]:
+                job.status, job.started = 'running', time.time()
+                job.thread = threading.Thread(target=self._run, args=(job,), name='pose-job', daemon=True)
+                job.thread.start()
 
     def _run(self, job):
         results, outcome = {}, {}
@@ -386,8 +409,20 @@ class PoseManager:
         except Exception as e:
             log.exception('3D pose %s', job.take_id)
             outcome.update(ok=False, pose=None, error=f'{type(e).__name__}: {e}'[:300])
-        if job.cancel.is_set():          # shutting down: leave take.json as it was; the next start catches up
+        # A worker stopped by a signal we didn't send: usually the recorder itself is being stopped (stopping its
+        # process tree signals the worker too, before close() runs). That is not a failed run.
+        outside = outcome.get('signal') in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) and not job.cancel.is_set()
+        if outside:
+            self._stop.wait(3.0)
+        if job.cancel.is_set() or self._stop.is_set():   # shutting down: leave take.json as it was; the next start catches up
             job.status = 'queued'
+            job.thread = None
+            return
+        if outside and job.interrupted < 1:              # only the worker was stopped: run it again, once
+            job.interrupted += 1
+            log.info('3D pose: %s: the pose worker was stopped from outside (signal %s); running it again',
+                     job.take_id, outcome.get('signal'))
+            job.status, job.detail = 'queued', ''
             job.thread = None
             return
         pose = dict(outcome.get('pose') or {})

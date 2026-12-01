@@ -1,13 +1,14 @@
 // MDE3D: a small, self-contained 3D view for the dashboard (live 3D) and take playback.
 // Canvas 2D, no libraries (the tool may run offline). Draws the tag world frame: a ground grid, the AprilTags,
-// the mat (if registered), the two cameras as frustums, and the skeleton (33 MediaPipe landmarks) coloured
+// the mat (if registered: an opaque slab that hides skeleton parts behind it, with the pressure on top), the two
+// cameras as frustums, and the skeleton (33 MediaPipe landmarks) coloured
 // by confidence; joints placed from one camera are dashed and dimmer, filled ones dotted and fainter (a key
 // appears while any are shown). Drag = orbit, wheel / pinch = zoom, shift-drag or right-drag = pan, double-click = reset.
 //
 //   const view = MDE3D.create(container);
 //   view.setScene({cameras: [{name, position, R /* world->camera */, K: {fx, fy, cx, cy}, size: [w, h], color}],
 //                  tags: [{id, R /* tag->world */, centre, size_m}],
-//                  mat: {corners: [r1c1, r1cN, rRcN, rRc1], rows, cols} | null});
+//                  mat: {corners: [r1c1, r1cN, rRcN, rRc1] /* top surface */, rows, cols, source} | null});
 //   view.setSkeleton(points /* 33 x ([x,y,z] | null) */, conf /* 33 x 0..1 | null */,
 //                    src /* 33 x (2 two cameras | 1 one camera | 0 interpolated) | null */);
 //   Joints placed from one camera are drawn dimmer with dashed bones, interpolated ones fainter and dotted.
@@ -74,10 +75,12 @@
     const cam = linked ? opts.linkTo._cam : { target: [0, 0, 0], yaw: -0.8, pitch: 0.45, dist: 6, home: null, views: new Set() };
     function camMoved() { for (const r of cam.views) r(); }
 
-    // "Up" in the world: tags lie in all orientations, but phones film upright, so their image "down" axes
-    // (camera +y in world coordinates) point at the floor. Without cameras, the world tag's z.
-    // A tag lying flat (its normal within 25 degrees of that estimate) then gives the exact floor normal.
-    function estimateUp(cams, tags) {
+    // "Up" in the world: a registered mat says it outright (mat.up, the bed's normal). Otherwise: tags lie in all
+    // orientations, but phones usually film upright, so their image "down" axes (camera +y in world coordinates)
+    // point at the floor. Without cameras, the world tag's z. A tag lying flat (its normal within 25 degrees of
+    // that estimate) then gives the exact floor normal.
+    function estimateUp(cams, tags, mat) {
+      if (mat && finite(mat.up) && norm(mat.up) > 0) return unit(mat.up);
       let g = [0, 0, 0];
       for (const c of cams) if (c.R) g = add(g, matT(c.R)[1]);
       const est = norm(g) > 0.3 ? unit(mul(g, -1)) : [0, 0, 1];
@@ -162,7 +165,41 @@
       if (z < 0.05) return null;
       return [P.cx + P.focal * dot(d, P.r) / z, P.cy - P.focal * dot(d, P.u) / z, z];
     }
-    function line(a, b, color, width = 1, alpha = 1, dash = null) {
+    // The mat as an opaque slab: its top surface is the registered rectangle, MAT_T thick below it.
+    const MAT_T = 0.015;
+    let slab = null;                         // this frame's slab, from setupSlab()
+    function setupSlab() {
+      const m = st.scene.mat;
+      slab = null;
+      if (!m || !m.corners || m.corners.length !== 4 || !m.corners.every(finite)) return;
+      const c = m.corners, ex = sub(c[1], c[0]), ey = sub(c[3], c[0]);
+      let n = unit(cross(ex, ey));
+      if (dot(n, st.up) < 0) n = mul(n, -1);                     // the top faces up
+      const lx = norm(ex), ly = norm(ey);
+      slab = { c, n, o: c[0], ux: mul(ex, 1 / lx), uy: mul(ey, 1 / ly), lx, ly,
+        bottom: c.map((q) => sub(q, mul(n, MAT_T))) };
+    }
+    // Is p hidden from the eye by the mat? Only when the sight line crosses the mat's plane inside the mat and p
+    // is clearly on the far side (a joint resting on or just under the surface stays visible).
+    function hidden(p) {
+      if (!slab) return false;
+      const hE = dot(sub(P.E, slab.o), slab.n), hP = dot(sub(p, slab.o), slab.n);
+      const far = hE > 0 ? hP < -MAT_T - 0.03 : hP > 0.03;
+      if (!far || Math.abs(hE - hP) < 1e-9) return false;
+      const t = hE / (hE - hP);
+      const q = add(P.E, mul(sub(p, P.E), t));
+      const d = sub(q, slab.o), x = dot(d, slab.ux), y = dot(d, slab.uy);
+      return x >= 0 && x <= slab.lx && y >= 0 && y <= slab.ly;
+    }
+    function line(a, b, color, width = 1, alpha = 1, dash = null, occlude = false) {
+      if (occlude && slab && (hidden(a) || hidden(b) || hidden(mul(add(a, b), 0.5)))) {
+        const k = 12;                                            // draw only the visible pieces
+        for (let i = 0; i < k; i++) {
+          const p0 = add(a, mul(sub(b, a), i / k)), p1 = add(a, mul(sub(b, a), (i + 1) / k));
+          if (!hidden(add(p0, mul(sub(p1, p0), 0.5)))) line(p0, p1, color, width, alpha, dash);
+        }
+        return;
+      }
       const pa = project(a), pb = project(b);
       if (!pa || !pb) return;
       ctx.globalAlpha = alpha;
@@ -227,8 +264,18 @@
     }
     function drawMat() {
       const m = st.scene.mat;
-      if (!m || !m.corners || m.corners.length !== 4) return;
-      poly(m.corners, '#1b1f28', '#4b5468', 0.9);
+      if (!slab) return;
+      // faces of the slab that face the eye (a convex box: those never overlap each other)
+      const { c, bottom, n } = slab;
+      const sides = [0, 1, 2, 3].map((i) => [c[i], c[(i + 1) % 4], bottom[(i + 1) % 4], bottom[i]]);
+      const centre = mul(c.reduce(add), 0.25);
+      for (const f of sides) {
+        const fc = mul(f.reduce(add), 0.25), out = sub(fc, add(centre, mul(n, -MAT_T / 2)));
+        if (dot(out, sub(P.E, fc)) > 0) poly(f, '#2c3240', '#4b5468', 1);
+      }
+      const above = dot(sub(P.E, c[0]), n) > 0;
+      if (!above) { poly(bottom, '#20242e', '#4b5468', 1); return; }
+      poly(c, '#1b1f28', '#4b5468', 1);
       const vals = st.mat, R = m.rows || 18, C = m.cols || 64;
       if (vals && vals.length === R * C) {
         const fs = st.fullScale || 1;
@@ -239,11 +286,11 @@
             const [cr, cg, cb] = ramp(t);
             poly([matPoint(m.corners, c / C, r / R), matPoint(m.corners, (c + 1) / C, r / R),
               matPoint(m.corners, (c + 1) / C, (r + 1) / R), matPoint(m.corners, c / C, (r + 1) / R)],
-            `rgb(${cr},${cg},${cb})`, null, 0.95);
+            `rgb(${cr},${cg},${cb})`, null, 1);
           }
         }
       }
-      text(m.corners[0], 'mat r1c1', '#8b93a7');
+      text(m.corners[0], m.source === 'fit' ? 'mat r1c1 (fitted)' : 'mat r1c1', '#8b93a7');
     }
     function drawCameras() {
       for (const cam of st.scene.cameras) {
@@ -285,9 +332,9 @@
         if (!finite(a) || !finite(b)) continue;
         const c = conf ? Math.min(conf[i] ?? 1, conf[j] ?? 1) : null;
         const sty = SRC_STYLE[Math.min(srcOf(i), srcOf(j))];
-        line(a, b, confColor(c), 3, sty.alpha, sty.dash);
+        line(a, b, confColor(c), 3, sty.alpha, sty.dash, true);
       }
-      const order = pts.map((p, i) => [p, i]).filter(([p]) => finite(p))
+      const order = pts.map((p, i) => [p, i]).filter(([p]) => finite(p) && !hidden(p))
         .map(([p, i]) => [project(p), i]).filter(([q]) => q).sort((x, y) => y[0][2] - x[0][2]);
       for (const [q, i] of order) {
         const sty = SRC_STYLE[srcOf(i)];
@@ -302,10 +349,10 @@
       const pts = st.ghost;
       if (!pts) return;
       ctx.lineCap = 'round';
-      for (const [i, j] of BONES) if (finite(pts[i]) && finite(pts[j])) line(pts[i], pts[j], GHOST, 3, 0.9, null);
+      for (const [i, j] of BONES) if (finite(pts[i]) && finite(pts[j])) line(pts[i], pts[j], GHOST, 3, 0.9, null, true);
       ctx.fillStyle = GHOST;
       for (const p of pts) {
-        const q = finite(p) ? project(p) : null;
+        const q = finite(p) && !hidden(p) ? project(p) : null;
         if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 2 * Math.PI); ctx.fill(); }
       }
       // key, top right: which skeleton is which
@@ -350,6 +397,7 @@
       ctx.fillRect(0, 0, st.w, st.h);
       if (!st.w || !st.h) return;
       setupProjection();
+      setupSlab();
       drawGrid();
       drawMat();
       drawTags();
@@ -420,7 +468,7 @@
       setScene(scene) {
         const had = st.scene.cameras.length || st.scene.tags.length;
         st.scene = { cameras: (scene && scene.cameras) || [], tags: (scene && scene.tags) || [], mat: (scene && scene.mat) || null };
-        st.up = scene && Array.isArray(scene.up) ? unit(scene.up) : estimateUp(st.scene.cameras, st.scene.tags);
+        st.up = scene && Array.isArray(scene.up) ? unit(scene.up) : estimateUp(st.scene.cameras, st.scene.tags, st.scene.mat);
         if (!had || (scene && scene.refit)) fit();
         redraw();
       },

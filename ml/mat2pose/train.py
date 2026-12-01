@@ -1,8 +1,9 @@
 """Train (and test) a pressure -> 3D skeleton model.
 
     .venv/bin/python -m mat2pose.train                                  # configs/baseline.json, all takes
-    .venv/bin/python -m mat2pose.train --split subject --test Sam      # hold out a person
+    .venv/bin/python -m mat2pose.train --split subject --test Sam       # hold out a person
     .venv/bin/python -m mat2pose.train --cv subject                     # leave-one-subject-out, all folds
+    .venv/bin/python -m mat2pose.train --all                            # the model to use: every take, no test set
     .venv/bin/python -m mat2pose.train --set train.epochs=5 --set augment.fold_short.p=0.3
 
 Every run writes runs/<time>_<name>/: config.json (as used), model.pt, metrics.json (test metrics next to the
@@ -106,7 +107,8 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     if not len(ds_train):
         raise SystemExit('No training windows (no takes with a 3D skeleton?)')
     joints = fit_takes[0].joints
-    ys, ws = ds_mod.WindowDataset(fit_takes, cfg, train=False).targets()
+    ys, ws = ds_mod.WindowDataset(fit_takes, cfg, train=False,
+                                  min_joint_fraction=ds_train.d['min_joint_fraction']).targets()
     mean_pose, scale = ds_mod.target_stats(ys, ws)
     bones = skeleton.bone_index(joints)
     ranges = ds_mod.bone_ranges(ys, ws, bones)
@@ -168,7 +170,9 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
         result['mean_pose_baseline'] = metrics.report(base, ty, tw, joints)
         log(f"test MPJPE {result['test']['mpjpe_mm']} mm (mean-pose baseline "
             f"{result['mean_pose_baseline']['mpjpe_mm']} mm), PA-MPJPE {result['test']['pa_mpjpe_mm']} mm")
-        predictions.write_dataset(out_dir / 'predictions', ds_test, tp, run_name or out_dir.name,
+        ds_play = ds_mod.WindowDataset(test_takes, cfg, train=False, min_joint_fraction=0.0)   # partial skeletons too
+        pp, _, _ = predict(net, ds_play, device)
+        predictions.write_dataset(out_dir / 'predictions', ds_play, pp, run_name or out_dir.name,
                                   result['train_takes'], joints, cfg)
         log(f"predictions for playback: {out_dir / 'predictions'}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -190,6 +194,8 @@ def main(argv=None):
     ap.add_argument('--split', choices=['take', 'subject'], default='take')
     ap.add_argument('--test', nargs='*', help='test take ids (--split take) or subjects (--split subject)')
     ap.add_argument('--cv', choices=['take', 'subject'], help='leave-one-out cross-validation over takes/subjects')
+    ap.add_argument('--all', action='store_true', help='train on every take, no test set (the last bit of each '
+                    'take still validates); for the model to use, once --cv has measured the recipe')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='override a config value')
     ap.add_argument('--name', default=None, help='run name (default: the config file name)')
     ap.add_argument('--runs', type=Path, default=ML / 'runs')
@@ -234,6 +240,9 @@ def main(argv=None):
         (out / 'metrics.json').write_text(json.dumps(summary, indent=2) + '\n')
         log(f"cross-validation ({args.cv}): test MPJPE {summary['mean_test_mpjpe_mm']} mm vs mean-pose "
             f"{summary['mean_baseline_mpjpe_mm']} mm over {len(tested)} folds")
+    elif args.all:
+        log('test takes: none (--all: every take trains; validation is the last part of each)')
+        train_one(all_takes, [], cfg, out, log)
     else:
         tr, te = ds_mod.split_takes(all_takes, args.split, args.test)
         log(f"test takes: {', '.join(t.take_id for t in te) or 'none'}")

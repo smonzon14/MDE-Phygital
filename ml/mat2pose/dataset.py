@@ -14,7 +14,10 @@ import numpy as np
 
 from . import augment, clean, contact
 
-DATA_DEFAULTS = {'window': 13, 'target': 4, 'stride': 1, 'min_joint_fraction': 0.8}
+# min_joint_fraction: the share of joints the camera skeleton must have at a window's target for validation, test
+# and the metrics (scored frames). train_min_joint_fraction: the same for training windows (None = the same
+# gate); lower keeps partial skeletons in training, and the masked loss learns from the joints they do have.
+DATA_DEFAULTS = {'window': 13, 'target': 4, 'stride': 1, 'min_joint_fraction': 0.8, 'train_min_joint_fraction': None}
 
 # model.body: the subject's measurements given to the model, each as (value - centre) / spread. Fixed adult
 # centres rather than training-set statistics: with a few people those would be a few points.
@@ -102,12 +105,18 @@ class WindowDataset:
     b (F,) float32, the subject's body features, when model.body asks for them.
     y is in metres in the take's frame; weights are 0 where the joint is missing (y then holds 0).
     Only windows with someone on the mat (data.contact, see contact.py); off_mat counts the labelled windows left
-    out for that."""
+    out for that. The share of joints the camera skeleton must have at the target is data.min_joint_fraction, or
+    data.train_min_joint_fraction for a training set (train=True) when set; min_joint_fraction overrides both:
+    0 keeps every window on the mat, labelled or not (predictions for playback)."""
 
-    def __init__(self, takes, cfg, train=False, seed=0):
+    def __init__(self, takes, cfg, train=False, seed=0, min_joint_fraction=None):
         self.takes = takes
         self.cfg = cfg
         self.d = data_settings(cfg)
+        if min_joint_fraction is None and train and self.d.get('train_min_joint_fraction') is not None:
+            min_joint_fraction = self.d['train_min_joint_fraction']
+        if min_joint_fraction is not None:
+            self.d['min_joint_fraction'] = float(min_joint_fraction)
         self.clean = clean.settings(cfg)
         self.train = train
         self.rng = np.random.default_rng(seed)
@@ -144,7 +153,7 @@ class WindowDataset:
             if (ww[0] > 0).mean() >= self.d['min_joint_fraction']:
                 y, w = yy[0], ww[0]
         if self.aug is not None:
-            x, y, w = self.aug(x, y, w, geometry=td.geometry, circuit=td.circuit, saturation_mv=td.saturation_mv)
+            x, y, w = self.aug(x, y, w, geometry=td.mat, circuit=td.circuit, saturation_mv=td.saturation_mv)
         xin = clean.encode(x, self.clean, td.saturation_mv, td.circuit)
         y = np.nan_to_num(np.asarray(y, dtype=np.float32))
         item = {'x': xin, 'y': y, 'w': np.asarray(w, dtype=np.float32), 'take': t, 'frame': i}
@@ -216,6 +225,8 @@ def holdout_val(takes, fraction=0.1):
             part.frames = td.frames[sl]
             part.t_mid_ns = td.t_mid_ns[sl]
             part.time_quality = td.time_quality[sl]
+            if td.filled is not None:
+                part.filled = td.filled[sl]
             part.target_xyz = td.target_xyz[sl]
             part.target_w = td.target_w[sl]
             rs = td.run_start[sl] - sl.start

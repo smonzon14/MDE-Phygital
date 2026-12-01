@@ -47,3 +47,5 @@ tools/cineremote_sync/hr.local.tmp
 # ml: environment and training runs (models, metrics, logs)
 ml/.venv/
 ml/runs/
+# processed-data exports (export_takes.py), uploaded elsewhere
+exports/

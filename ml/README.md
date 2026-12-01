@@ -17,6 +17,7 @@ cd ml
 .venv/bin/python -m mat2pose.train                              # configs/baseline.json; last ~20% of takes = test
 .venv/bin/python -m mat2pose.train --split subject --test Ana   # hold out a person
 .venv/bin/python -m mat2pose.train --cv subject                 # leave-one-subject-out, every fold
+.venv/bin/python -m mat2pose.train --all                        # the model to use: every take trains, no test set
 .venv/bin/python -m mat2pose.train --set augment.fold_short.p=0.3 --set train.epochs=60
 .venv/bin/python -m mat2pose.evaluate runs/<run>/model.pt --predictions preds.csv
 ```
@@ -49,8 +50,9 @@ Metrics are in millimetres:
 - **Pairing:** a frame's 18 rows are read one after another over about 65 ms. So each mat frame is paired with the skeleton at the middle of its scan, `t_sample_ns + scan_ns / 2` from `pressure_time.csv`, interpolated from the 24 fps skeleton.
   - A joint is missing (weight 0) where either neighbouring skeleton frame lacks it.
   - Label weights follow how the joint was placed: two cameras 1.0, one camera 0.5, interpolated 0.25.
+  - **Partial skeletons:** validation, test and the reported metrics use frames where the camera skeleton has at least `data.min_joint_fraction` of the joints (default 0.8, 14 of 17). Training can take more: `data.train_min_joint_fraction` (default 0.3, from 2026-11-30) keeps frames with a partial skeleton, and the loss learns from the joints they have. About 8% of on-mat frames are partial, mostly with the far-side leg out of view.
   - Takes recorded before board timing have approximate mat times (±15 ms frame to frame, ±40 ms overall over Bluetooth). That is small next to how fast a lying body moves, but `time_jitter` can train for it.
-- **Windows:** M consecutive frames (`data.window`, default 13, about 0.8 s), never across a gap where the board skipped frames. `data.target` sets which frame's pose is the target:
+- **Windows:** M consecutive frames (`data.window`, default 13, about 0.8 s), never across a gap where the board skipped frames. Short skips are bridged first: `data.bridge_frames` (default 2, from 2026-11-30) fills a skip of up to that many frames with copies of the frame before (what `frame_drop` trains on), so windows span it. 80% of skips are one frame and 17% two; without bridging about 9% of on-mat frames had no usable window, with it under 1%. `data.target` sets which frame's pose is the target:
   - a number k (default 4): the frame k frames before the end of the window, so k frames of future and the rest past. The default is 8 frames before the target and 4 after (about 0.5 s and 0.25 s);
   - `last`: causal, which is what a live bed-exit system can use (`--set data.window=9 --set data.target=last` was the default before 2026-11-30);
   - `center`: as much future as past.
@@ -63,14 +65,15 @@ Metrics are in millimetres:
   - `world` behaviour (`auto` without a registration): the take's own tag world frame, which moved whenever the world tag did. `mat2pose.inventory` numbers the tag layouts, and training warns when takes from different layouts are mixed.
 
   More on the mat frame, which depends on whether the mat's position is registered:
-  - With `tools/cineremote_sync/calibration/mat.json` (the mat's corners measured from an AprilTag, see `matreg.py`), joints are in the **mat frame**:
+  - A registration is the take's own `mat.json` (in its folder), else `tools/cineremote_sync/calibration/mat.json`: the mat's corners relative to an AprilTag (see `matreg.py`). `python -m mat2pose.matfit --write` fits one per take from the pressure and the camera skeleton (below).
+  - With a registration and `data.frame` `mat` or `auto`, joints are in the **mat frame**:
     - origin at the outer corner by cell r1c1;
     - x along the columns, y along the rows, z up;
     - metres.
   
-    That frame is the same in every take, and the mirror and shift augmentations need it.
-  - Without it, joints stay in each take's tag world frame. That's only consistent while the world tag stays put, and geometric augmentation is off.
-  - **Measuring `mat.json` relative to tag 1 is the most useful next step:** it keeps tag 1's consistency and also enables the mirror and shift augmentations.
+    That frame follows the mat, wherever it lay in each take.
+  - In any frame, a registered take gets the mirror and shift augmentations: they move the skeleton in mat coordinates and bring it back. Takes without a registration skip them.
+  - **Fitted placement** (`mat2pose.matfit`, nothing measured yet): the mattress plane comes from people lying flat (all takes pooled), the bed's long axis from tag 1's x axis. Each take's mat pose (4 orientations, -10° to +5° rotation, 1 cm steps) is the one whose pressure images best match where the camera skeleton touches the mattress, over up to 300 frames. Fitting each half of a take separately gives the precision: about ±3 cm and ±3° on the 2026-11 takes. A tape-measured `mat.json` is better and is never overwritten.
 - **Only while someone touches the mat:** once a person has fully left the mat, the pressure image holds nothing about their pose, so those frames are neither trained on, tested on, nor predicted (`data.contact`, `contact.py`). A frame has contact when at least 20 cells read over 100 mV **and** the summed pressure (cells over 30 mV, each capped at 1,500 mV so a fold short can't count) reaches 8,000 mV. With nobody on the bed, blankets light up at most 16 such cells and 6,000 mV (99th percentile over the 2026-11 takes); sitting and lying are far above. A window is used when any of its frames has contact, so the model follows a person out for about half a second after the last touch: contact ends when the buttocks lift, and the hips are almost upright a median 0.33 s later. Metrics are over these windows; training logs how many were left out. Playback shows the stretches without contact as "off the mat" (dark on the model lane). `--set data.contact=null` turns the gate off.
 - **Splits:** by take or by subject, never by frame. Neighbouring frames are near-copies, so a frame-level split would leak the test set into training. Validation is the last 10% of each training take.
 
@@ -107,9 +110,20 @@ Augmentation is in `augment.py` and configured in the config's `augment` section
 | `noise` | 0.5 | Gaussian noise on pressed cells, plus rare one-frame blips |
 | `dead_line` | 0.05 | a broken row or column trace |
 | `frame_drop` | 0.1 | a frame the board skipped (Bluetooth) |
-| `mirror` | 0.5 | mat frame only: reflect across either axis and swap left/right joints |
-| `shift` | 0.5 | mat frame only: move by whole cells, with the skeleton moved by as many cell pitches (only shifts that push no pressure off the mat) |
+| `mirror` | 0 | needs a registration: reflect the pressure and the skeleton and swap left/right joints. `flips` picks from `ends` (head and foot ends swap, the exit side stays) and `sides` (the long sides swap). Off: it made the model worse (below) |
+| `shift` | 0.5 | needs a registration: move by whole cells (up to 2 rows, 6 columns), with the skeleton moved by as many cell pitches (only shifts that push no pressure off the mat) |
 | `time_jitter` | 0 | the target taken up to ±30 ms off (sync error) |
+
+Shift and mirror, measured on 2026-11-30 (leave-one-person-out over the four people of the 2026-11-25/29 takes, each take's fitted mat, same frames):
+
+| | per person (mm) | mean |
+|---|---|---|
+| neither | 172.7, 133.0, 208.7, 154.5 | 167.2 mm |
+| mirror (`ends`) | 189.6, 148.1, 198.3, 151.7 | 171.9 mm |
+| mirror + shift | 176.7, 134.1, 186.9, 141.1 | 159.7 mm |
+| **shift** (the default) | 160.5, 124.1, 195.0, 145.7 | **156.3 mm** |
+
+Shift helped everyone: people lie at different places, and the mat itself moves a cell or two between sessions. The head-to-foot mirror cost 4–5 mm with or without shift. A mirrored person lies with their head at the foot end, which never happens on this bed, so the model loses the prior that the head is at the pillow end. The fitted mat's ±3 cm also counts double on a mirrored sample.
 
 ## Model
 

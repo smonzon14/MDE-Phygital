@@ -1,4 +1,5 @@
-"""Wi-Fi clip transfer for MDE Capture: after Stop all, copy each phone's clip into its take folder.
+"""Clip transfer for MDE Capture: after Stop all, copy each phone's clip into its take folder, over Wi-Fi, or
+over USB while the phone is plugged into this Mac.
 
 The phone side runs in ios_transfer_worker.py, in its own environment (.venv-ios, pymobiledevice3), as a
 subprocess this module talks to over JSON lines (WorkerBackend). Nothing here imports pymobiledevice3, and
@@ -8,6 +9,10 @@ a dead worker is simply restarted.
 A phone is identified by its UDID, kept in cameras.local.json next to the dashboard's phone entry. It is
 learned from a phone plugged in over USB, or by trying the UDIDs macOS knows (USB, earlier matches, and on
 request the system log) against the phone's IP until one's pairing is accepted ("Find Wi-Fi pairing").
+
+USB: every few seconds the manager asks which phones are plugged in. A phone that is copies over the cable
+(same pairing, same files); one plugged in mid-copy has its Wi-Fi copy stopped and resumed over USB from the
+bytes already in the .part file, and one unplugged mid-copy carries on over Wi-Fi the same way.
 
 Copying is safe: into <file>.part (resumed after an interruption), size checked, then linked into place
 without ever replacing an existing file; nothing is deleted from the phone. Each copy is recorded in the take's
@@ -34,6 +39,8 @@ log = logging.getLogger('mde.transfers')
 MEDIA_DIR = '/Documents/Media'
 SLOTS = ('camA', 'camB')
 VIA = 'Wi-Fi: lockdown + house_arrest (pymobiledevice3), from Blackmagic Camera /Documents/Media'
+VIA_USB = 'USB: lockdown via usbmuxd + house_arrest (pymobiledevice3), from Blackmagic Camera /Documents/Media'
+LINK_POLL_S = 3.0          # how often to ask which phones are plugged in over USB (while copies are pending)
 LOG_FILE = 'transfer_log.csv'
 UDID_RE = re.compile(r'\b[0-9A-F]{8}-[0-9A-F]{16}\b')
 BACKOFF_S = (5, 10, 20, 40, 60)
@@ -44,6 +51,9 @@ CATCHUP_DAYS = 7
 SLACK_BEFORE_S = 3.0       # a clip's file time is when it was finalized: at (or just after) the stop
 SLACK_AFTER_S = 20.0
 MAC_CLOCK_SLACK_S = 10.0   # extra slack when only the Mac's times are known (no phone start time)
+LATE_START_SLACK_S = 5.0   # a clip that ended late is matched by when it began: within this of the phone's start
+LATE_MAX_S = 4 * 3600.0    # ... and finalized at most this long after the take's expected end
+CLIP_NAME_TIME_RE = re.compile(r'_(\d{2})(\d{2})(\d{2})(\d{2})_C\d+', re.I)   # Blackmagic Camera: <reel>_MMDDHHMM_C<n>
 _manifest_lock = threading.Lock()
 
 
@@ -55,6 +65,11 @@ class TransferError(Exception):
 
 def _short(exc):
     return f'{type(exc).__name__}: {exc}'[:200]
+
+
+def norm_udid(u):
+    """usbmuxd may report a UDID without its dash."""
+    return u.replace('-', '').upper() if u else None
 
 
 def iso(unix_s):
@@ -211,8 +226,9 @@ class FakeBackend:
     """In-process stand-in for the worker (tests and --demo). phones: udid -> {'ip', 'clips': {name: {size,
     mtime, birth}}, 'offline': calls to fail as unreachable (-1 forever), 'drop_at': byte offset to drop at once}."""
 
-    def __init__(self, rate=3e6, usb=(), chunk=256 * 1024, probe_delay=0.0):
+    def __init__(self, rate=3e6, usb=(), chunk=256 * 1024, probe_delay=0.0, usb_rate=None):
         self.phones, self.rate, self.usb, self.chunk = {}, rate, list(usb), chunk
+        self.usb_rate = usb_rate          # bytes/s over USB (None: same as rate)
         self.probe_delay = probe_delay
         self.calls = []
         self.pulls = []               # (udid, start, end) of every pull, for tests
@@ -245,6 +261,8 @@ class FakeBackend:
             return {'ok': True, 'version': 'fake'}
         if op == 'usb_devices':
             return {'ok': True, 'devices': [{'udid': u, 'name': self.phones.get(u, {}).get('name')} for u in self.usb]}
+        if op == 'usb_udids':
+            return {'ok': True, 'udids': list(self.usb)}
         if op == 'probe':
             time.sleep(self.probe_delay)
             try:
@@ -254,7 +272,12 @@ class FakeBackend:
                     return {'ok': True, 'paired': False, 'reason': str(e)}
                 raise
             return {'ok': True, 'paired': True, 'name': phone['name']}
-        phone = self._phone(p['ip'], p['udid'])
+        if p.get('link') == 'usb':
+            if p['udid'] not in self.usb:
+                raise TransferError('unreachable', 'the phone is not plugged in over USB')
+            phone = self.phones[p['udid']]
+        else:
+            phone = self._phone(p['ip'], p['udid'])
         if op == 'list_clips':
             return {'ok': True, 'clips': [{'name': n, 'size': c['size'], 'mtime': c['mtime'], 'birth': c.get('birth')}
                                           for n, c in list(phone['clips'].items())]}
@@ -282,9 +305,13 @@ class FakeBackend:
             f.truncate(offset)
             f.seek(offset)
             done = offset
+            usb = p.get('link') == 'usb'
+            rate = self.usb_rate if usb and self.usb_rate is not None else self.rate
             while done < size:
                 if cancel is not None and cancel.is_set():
                     raise TransferError('cancelled', 'cancelled')
+                if usb and p['udid'] not in self.usb:
+                    raise TransferError('unreachable', 'USB unplugged')
                 if phone['drop_at'] is not None and done >= phone['drop_at']:
                     phone['drop_at'] = None
                     raise TransferError('unreachable', 'Wi-Fi dropped')
@@ -293,11 +320,11 @@ class FakeBackend:
                     n = min(n, max(1, phone['drop_at'] - done))
                 f.write(fake_bytes(name, done, n))
                 done += n
-                if self.rate:
-                    time.sleep(n / self.rate)
+                if rate:
+                    time.sleep(n / rate)
                 if progress is not None:
                     progress(done, size)
-        return {'ok': True, 'bytes': size - offset, 'seconds': time.monotonic() - t0}
+        return {'ok': True, 'bytes': size - offset, 'seconds': time.monotonic() - t0, 'link': p.get('link') or 'wifi'}
 
     def close(self):
         pass
@@ -324,6 +351,16 @@ def scan_system_log(hours=168, timeout=120):
 
 # ---- which clip belongs to a take ----------------------------------------------------------
 
+def clip_start(manifest, slot):
+    """(start, basis): when this slot's phone began recording, phone-clock unix seconds: the phone's own start
+    time (basis 'phone'), or the Mac's start command (basis 'mac') when that is missing."""
+    c = manifest['cameras'][slot]
+    start = (c.get('phone_start') or {}).get('unix_s')
+    if start:
+        return float(start), 'phone'
+    return manifest['clock']['anchor_unix_ns'] / 1e9 + ((c.get('start') or {}).get('sent_t_ns') or 0) / 1e9, 'mac'
+
+
 def clip_window(manifest, slot):
     """(earliest, latest, basis): the phone-clock unix-seconds window in which this slot's clip file was last
     written (finalized), from the phone's own start time and clip length (basis 'phone'), or from the Mac's
@@ -331,11 +368,7 @@ def clip_window(manifest, slot):
     c = manifest['cameras'][slot]
     clock = manifest['clock']
     anchor = clock['anchor_unix_ns'] / 1e9
-    start = (c.get('phone_start') or {}).get('unix_s')
-    basis = 'phone'
-    if not start:
-        basis = 'mac'
-        start = anchor + ((c.get('start') or {}).get('sent_t_ns') or 0) / 1e9
+    start, basis = clip_start(manifest, slot)
     dur = c.get('recorded_duration_s')
     if dur is None:
         stop_t = (c.get('stop') or {}).get('answered_t_ns') or clock.get('stop_t_ns')
@@ -345,6 +378,44 @@ def clip_window(manifest, slot):
             dur = manifest.get('duration_s') or 0.0
     extra = MAC_CLOCK_SLACK_S if basis == 'mac' else 0.0
     return start - SLACK_BEFORE_S - extra, start + max(float(dur), 0.0) + SLACK_AFTER_S + extra, basis
+
+
+def _name_minute_matches(name, start, slack):
+    """Blackmagic Camera names a clip after the minute it began (<reel>_MMDDHHMM_C<n>, the phone's local time):
+    does that minute fall within start +- slack?"""
+    m = CLIP_NAME_TIME_RE.search(name)
+    if not m:
+        return False
+    want = tuple(int(g) for g in m.groups())
+    minutes = {(t.month, t.day, t.hour, t.minute) for t in
+               (datetime.fromtimestamp(start + d) for d in (-slack, 0.0, slack))}
+    return want in minutes
+
+
+def match_late_clip(clips, manifest, slot, claimed=()):
+    """[the clip] that began with the take but was finalized after its window, or []. That happens when the stop
+    never reached the phone (e.g. Wi-Fi dropped) and it kept recording until someone stopped it. Matched by when
+    the clip began: its file's creation time within LATE_START_SLACK_S of the phone's start (wider on the Mac's
+    clock), or, if the phone doesn't report one, the start minute in Blackmagic Camera's file name. Finalized at
+    most LATE_MAX_S after the window; the closest start wins."""
+    start, basis = clip_start(manifest, slot)
+    hi = clip_window(manifest, slot)[1]
+    slack = LATE_START_SLACK_S + (MAC_CLOCK_SLACK_S if basis == 'mac' else 0.0)
+    best = None
+    for c in clips:
+        if c['name'] in claimed or c.get('mtime') is None or not hi < c['mtime'] <= hi + LATE_MAX_S:
+            continue
+        if c.get('birth') is not None:
+            off = abs(c['birth'] - start)
+            if off > slack:
+                continue
+        elif _name_minute_matches(c['name'], start, slack):
+            off = slack                                   # weaker evidence than a creation time
+        else:
+            continue
+        if best is None or off < best[0]:
+            best = (off, c)
+    return [best[1]] if best else []
 
 
 def match_clips(clips, window, claimed=()):
@@ -431,6 +502,7 @@ class Job:
         self.clip = None
         self.clip_index = self.clip_count = 0
         self.size_done = 0
+        self.link = None                    # 'wifi' or 'usb' while running
 
     def progress(self, done, total):
         self.bytes_done, self.bytes_total = done, total
@@ -453,7 +525,8 @@ class Job:
                 'error': self.error, 'clip': self.clip, 'clip_index': self.clip_index, 'clip_count': self.clip_count,
                 'bytes_done': self.bytes_done, 'bytes_total': self.bytes_total, 'pct': pct,
                 'mb_per_s': round(self.rate / 1e6, 2) if self.rate and self.status == 'copying' else None,
-                'retry_in_s': round(wait) if wait else None, 'attempts': self.attempts}
+                'retry_in_s': round(wait) if wait else None, 'attempts': self.attempts,
+                'link': self.link if self.status in ('looking', 'copying') else None}
 
 
 class TransferManager:
@@ -464,7 +537,8 @@ class TransferManager:
 
     def __init__(self, capture, cameras, backend, *, pause_while_recording=True, auto=True, demo=False,
                  backoff=BACKOFF_S, no_clip_retry_s=5.0, log_scanner=scan_system_log, catchup_days=CATCHUP_DAYS,
-                 pairing_poll_s=5.0, pairing_backoff=PAIRING_BACKOFF_S, usb_poll_s=15.0, max_parallel=2):
+                 pairing_poll_s=5.0, pairing_backoff=PAIRING_BACKOFF_S, usb_poll_s=15.0, max_parallel=2,
+                 link_poll_s=LINK_POLL_S):
         self.capture, self.cameras, self.backend = capture, cameras, backend
         self.output = Path(capture.output)
         self.pause_while_recording, self.auto, self.demo = pause_while_recording, auto, demo
@@ -472,6 +546,9 @@ class TransferManager:
         self.log_scanner, self.catchup_days = log_scanner, catchup_days
         self.pairing_poll_s, self.max_parallel = pairing_poll_s, max_parallel
         self.pairing_backoff, self.usb_poll_s = tuple(pairing_backoff), usb_poll_s
+        self.link_poll_s = link_poll_s
+        self.usb_now = set()          # normalized UDIDs plugged in over USB (last poll)
+        self._next_link = 0.0
         self.lock = threading.RLock()
         self.jobs = {}
         self.paused = False
@@ -842,6 +919,14 @@ class TransferManager:
 
     def _tick(self):
         paused = self.pause_while_recording and self.capture.active
+        now = time.monotonic()
+        if self.available and not paused and now >= self._next_link:    # before starting copies: pick the link
+            try:
+                if self._poll_links():
+                    self._next_link = now + self.link_poll_s
+            except Exception:
+                log.exception('transfer: USB check')
+                self._next_link = now + self.link_poll_s
         with self.lock:
             if paused != self.paused:
                 self.paused = paused
@@ -875,6 +960,7 @@ class TransferManager:
                     continue
                 j.cancel.clear()
                 j.cancel_reason = None
+                j.link = None
                 j.thread = threading.Thread(target=self._run, args=(j,), name=f'transfer-{j.slot}', daemon=True)
                 running.append(j)
                 busy.add(phone)
@@ -885,6 +971,42 @@ class TransferManager:
                 self._auto_pairing(now)
             except Exception:
                 log.exception('automatic Wi-Fi pairing')
+
+    def _poll_links(self):
+        """Which phones are plugged in over USB. A phone that just was: its running Wi-Fi copy stops and resumes
+        over the cable (from the .part file), its waiting copies start now. One just unplugged: its copies
+        waiting to retry start now (over Wi-Fi)."""
+        with self.lock:
+            if not any(j.status not in FINAL for j in self.jobs.values()):
+                return False                 # nothing to copy: ask again as soon as there is
+        try:
+            got = self.backend.call('usb_udids', timeout=10).get('udids') or []
+        except TransferError:
+            return True
+        usb = {norm_udid(u) for u in got if u}
+        with self.lock:
+            plugged, unplugged = usb - self.usb_now, self.usb_now - usb
+            self.usb_now = usb
+            if not (plugged or unplugged):
+                return True
+            for j in self.jobs.values():
+                if j.status in FINAL:
+                    continue
+                u = norm_udid(self.udid_for(j.device.get('key'), j.device.get('name')))
+                if u in plugged:
+                    if j.thread is not None:
+                        if j.link == 'wifi' and not j.cancel.is_set():
+                            j.cancel_reason = 'usb'
+                            j.cancel.set()
+                    else:
+                        j.next_try = 0.0
+                elif u in unplugged and j.thread is None:
+                    j.next_try = 0.0
+        if plugged:
+            log.info('transfer: %d phone(s) plugged in over USB; copying over the cable', len(plugged))
+        if unplugged:
+            log.info('transfer: %d phone(s) unplugged; copying over Wi-Fi', len(unplugged))
+        return True
 
     # -- one job
     def _run(self, job):
@@ -931,16 +1053,38 @@ class TransferManager:
         udid = self.udid_for(device.get('key'), device.get('name'))
         if not udid:
             raise TransferError('not_paired', 'needs one-time Wi-Fi pairing')
+        with self.lock:
+            job.link = 'usb' if norm_udid(udid) in self.usb_now else 'wifi'
         ip = self._ip_for(device)
-        if not ip:
-            raise TransferError('unreachable', "the phone's address isn't known (is it on the dashboard?)")
-        job.status, job.detail, job.error = 'looking', 'listing the clips on the phone', None
-        clips = self.backend.call('list_clips', ip=ip, udid=udid, dir=MEDIA_DIR, timeout=40, cancel=job.cancel)['clips']
+        if not ip and job.link == 'wifi':
+            raise TransferError('unreachable', "the phone's address isn't known (is it on the dashboard?) "
+                                               "and it isn't plugged in over USB")
+        job.status, job.error = 'looking', None
+        job.detail = 'listing the clips on the phone' + (' (USB)' if job.link == 'usb' else '')
+        clips = self.backend.call('list_clips', ip=ip, udid=udid, dir=MEDIA_DIR, link=job.link, timeout=40,
+                                  cancel=job.cancel)['clips']
         window = clip_window(m, job.slot)
-        chosen = match_clips(clips, window, self._claimed(job.take_id, device.get('name')))
+        claimed = self._claimed(job.take_id, device.get('name'))
+        # Blackmagic Camera sometimes leaves an empty (0-byte) clip next to the real one when a recording starts
+        # (T0022: C029 empty, C030 the take, same second): never copy those, and never let one take the take's name
+        empty = [c['name'] for c in match_clips([c for c in clips if not int(c.get('size') or 0)], window, claimed)]
+        clips = [c for c in clips if int(c.get('size') or 0) > 0]
+        if empty:
+            self._note(job, 'empty_clip', f"{', '.join(empty)}: empty on the phone (0 bytes); skipped")
+        chosen = match_clips(clips, window, claimed)
+        late_s = None
         if not chosen:
+            chosen = match_late_clip(clips, m, job.slot, claimed)
+            if chosen:
+                late_s = chosen[0]['mtime'] - (window[1] - SLACK_AFTER_S)
+                self._note(job, 'late_clip', f"{chosen[0]['name']} began with the take but ended {late_s:.0f} s "
+                                             "after it (the stop didn't reach the phone?); taking it")
+        if not chosen:
+            if empty:
+                raise TransferError('no_clip', f"the phone's clip for this take ({', '.join(empty)}) is empty "
+                                               "(0 bytes): the recording wasn't saved on the phone")
             raise TransferError('no_clip', f"no clip on the phone finished between {iso(window[0])} and "
-                                           f"{iso(window[1])} ({window[2]} clock)")
+                                           f"{iso(window[1])}, nor began with the take ({window[2]} clock)")
         done = {e.get('original_name'): e for e in (c.get('transfer') or {}).get('clips') or []
                 if e.get('original_name') and e.get('status') in ('copied', 'already_present')}
         names = {e.get('original_name'): e.get('file') for e in (c.get('transfer') or {}).get('clips') or []
@@ -958,6 +1102,8 @@ class TransferManager:
                 used.add(name)
             job.clip, job.clip_index = clip['name'], i + 1
             entry = self._copy(job, ip, udid, clip, name)
+            if late_s is not None:
+                entry['ended_after_take_s'] = round(late_s, 1)       # the clip runs past the take by about this
             self._record(job, entry, final=False)
         self._record(job, None, final=True)
         self._note(job, 'done', f'{len(chosen)} clip(s)')
@@ -998,18 +1144,23 @@ class TransferManager:
                 return {**entry, 'status': 'already_present'}
             raise TransferError('conflict', f'{name} is already in the take folder with a different size; '
                                             'not overwritten')
+        if size <= 0:
+            raise TransferError('conflict', f"{clip['name']} is empty on the phone (0 bytes)")
         offset = part.stat().st_size if part.exists() else 0
         if offset > size:
             part.unlink()
             offset = 0
-        job.status, job.detail = 'copying', f"{clip['name']}"
+        link = job.link or 'wifi'
+        over = 'USB' if link == 'usb' else 'Wi-Fi'
+        job.status, job.detail = 'copying', f"{clip['name']} over {over}"
         job.bytes_done, job.bytes_total, job._rate_pts, job.rate = offset, size, [], None
         started, t0 = time.time(), time.monotonic()
         self._note(job, 'copy_started', f"{clip['name']} -> {name} ({size} bytes"
-                                        + (f', resuming at {offset}' if offset else '') + ')')
+                                        + (f', resuming at {offset}' if offset else '') + f') over {over}')
         if offset < size:
             self.backend.call('pull', ip=ip, udid=udid, src=f"{MEDIA_DIR}/{clip['name']}", dst=str(part),
-                              offset=offset, size=size, timeout=60, progress=job.progress, cancel=job.cancel)
+                              offset=offset, size=size, link=link, timeout=60, progress=job.progress,
+                              cancel=job.cancel)
         got = part.stat().st_size
         if got != size:
             raise TransferError('error', f'copied {got} bytes of {size}')
@@ -1020,11 +1171,12 @@ class TransferManager:
             except OSError:
                 pass
         secs = max(time.monotonic() - t0, 1e-3)
-        entry.update(status='copied', started_at=iso(started), finished_at=iso(time.time()),
+        entry.update(status='copied', link=link, started_at=iso(started), finished_at=iso(time.time()),
                      seconds=round(secs, 1), mb_per_s=round((size - offset) / 1e6 / secs, 2))
         if offset:
             entry['resumed_at_bytes'] = offset
-        self._note(job, 'copied', f"{name}: {size / 1e6:.1f} MB in {secs:.1f} s ({entry['mb_per_s']} MB/s)")
+        self._note(job, 'copied', f"{name}: {(size - offset) / 1e6:.1f} MB in {secs:.1f} s ({entry['mb_per_s']} MB/s) "
+                                  f"over {over}" + (f', after {offset / 1e6:.1f} MB before' if offset else ''))
         return entry
 
     def _present_file(self, job):
@@ -1044,7 +1196,9 @@ class TransferManager:
             if entry is not None:
                 clips = [e for e in clips if e.get('original_name') != entry['original_name']] + [entry]
                 clips.sort(key=lambda e: e.get('file') or '')
-            t.update(via=VIA, clips=clips, updated_at=iso(time.time()))
+            links = {e.get('link') for e in clips if e.get('status') == 'copied'}
+            t.update(via=VIA_USB if links == {'usb'} else VIA if links <= {'wifi', None} else f'{VIA_USB}; {VIA}',
+                     clips=clips, updated_at=iso(time.time()))
             if final:
                 t['status'] = status or 'done'
                 t['error'] = error
@@ -1066,6 +1220,10 @@ class TransferManager:
             if job.cancel_reason == 'paused':
                 job.status, job.detail, job.next_try = 'paused', 'paused while a take records', 0.0
                 self._note(job, 'paused', 'a take started; resumes after it')
+            elif job.cancel_reason == 'usb':
+                where = f' from {job.bytes_done / 1e6:.1f} MB' if job.status == 'copying' and job.bytes_done else ''
+                job.status, job.detail, job.next_try = 'queued', 'plugged in: continuing over USB', 0.0
+                self._note(job, 'switch_to_usb', f'plugged in over USB; continuing over the cable{where}')
             else:
                 job.status, job.next_try = 'queued', 0.0
             return

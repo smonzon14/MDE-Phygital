@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wi-Fi clip transfer worker for MDE Capture. Runs in .venv-ios (pymobiledevice3); the recorder never
+"""Clip transfer worker (Wi-Fi or USB) for MDE Capture. Runs in .venv-ios (pymobiledevice3); the recorder never
 imports pymobiledevice3, it talks to this process (transfers.py WorkerBackend). If anything in here crashes or
 hangs, only this process is affected: the recorder restarts it, and recording never depends on it.
 
@@ -8,6 +8,8 @@ How it reaches a phone (verified on iPhones with Blackmagic Camera 3.5):
   2. macOS's usbmuxd hands this (normal user) process the pair record for the phone's UDID, even unplugged.
   3. Lockdown over TCP (port 62078) to the phone's IP with that record (no Bonjour needed).
   4. house_arrest into Blackmagic Camera's Documents; clips are in /Documents/Media (Proxy/ holds proxies).
+With link "usb" (the phone is plugged into this Mac) step 3 goes through usbmuxd over the cable instead: same
+pairing, same files, without the Wi-Fi bottleneck.
 The pair record stays in this process's memory: never logged, written or sent to the recorder.
 
 Protocol: one JSON object per line.
@@ -15,11 +17,14 @@ Protocol: one JSON object per line.
   progress  {"id": 7, "progress": <bytes in .part>, "total": <bytes>}
   reply     {"id": 7, "ok": true, ...}  or  {"id": 7, "ok": false, "kind": K, "error": "..."}
             K: unreachable (Wi-Fi, asleep, timeout), not_paired, not_found, cancelled, changed, error
-Ops: hello; usb_devices; probe {ip, udid}; list_clips {ip, udid, dir}; pull {ip, udid, src, dst, offset, size};
-     cancel {target}; quit. Requests run concurrently (one task each), so two phones copy in parallel.
+Ops: hello; usb_devices (with names, slower); usb_udids (just the UDIDs plugged in); probe {ip, udid};
+     list_clips {ip, udid, dir, link}; pull {ip, udid, src, dst, offset, size, link}; cancel {target}; quit.
+     link is "wifi" (default: lockdown over TCP to ip) or "usb" (ip unused). Requests run concurrently (one task
+     each), so two phones copy in parallel; one session per phone at a time.
 
 --fake DIR serves DIR/<udid>/ as phones (DIR/<udid>/ip holds the IP, DIR/<udid>/Media/ the clips, an
-'offline' file makes it unreachable, DIR/usb.json lists "plugged-in" phones); for tests, no pymobiledevice3.
+'offline' file makes it unreachable, DIR/usb.json lists "plugged-in" phones [{"udid": ..}] for link "usb");
+for tests, no pymobiledevice3.
 """
 import argparse
 import asyncio
@@ -65,6 +70,11 @@ def classify(exc):
 
 async def _maybe(x):
     return await x if inspect.isawaitable(x) else x
+
+
+def same_udid(a, b):
+    """usbmuxd may report a UDID without its dash."""
+    return bool(a and b) and a.replace('-', '').upper() == b.replace('-', '').upper()
 
 
 def _ts(v):
@@ -113,7 +123,27 @@ class RealPhones:
         except Exception:
             self.version = '?'
 
-    async def _lockdown(self, ip, udid):
+    async def _usb_lockdown(self, udid):
+        from pymobiledevice3 import usbmux
+        from pymobiledevice3.lockdown import create_using_usbmux
+        dev = next((d for d in await usbmux.list_devices() if d.is_usb and same_udid(d.serial, udid)), None)
+        if dev is None:
+            raise WorkerError('unreachable', 'the phone is not plugged in over USB')
+        try:
+            ld = await asyncio.wait_for(_maybe(create_using_usbmux(serial=dev.serial, connection_type='USB',
+                                                                   autopair=False)), CONNECT_TIMEOUT_S)
+        except Exception as e:
+            if classify(e) == 'not_paired':
+                raise WorkerError('not_paired', 'this Mac is not trusted by the phone (unlock it and tap Trust)') from None
+            raise
+        if not ld.paired:
+            await _maybe(ld.close())
+            raise WorkerError('not_paired', 'this Mac is not trusted by the phone (unlock it and tap Trust)')
+        return ld
+
+    async def _lockdown(self, ip, udid, link='wifi'):
+        if link == 'usb':
+            return await self._usb_lockdown(udid)
         from pymobiledevice3.lockdown import create_using_tcp
         from pymobiledevice3.pair_records import get_usbmux_pairing_record
         try:
@@ -144,13 +174,13 @@ class RealPhones:
         finally:
             await _maybe(ld.close())
 
-    def session(self, ip, udid):
+    def session(self, ip, udid, link='wifi'):
         phones = self
 
         class Session:
             async def __aenter__(self):
                 from pymobiledevice3.services.house_arrest import HouseArrestService
-                self.ld = await phones._lockdown(ip, udid)
+                self.ld = await phones._lockdown(ip, udid, link)
                 try:
                     self.svc = await asyncio.wait_for(HouseArrestService.create(self.ld, BUNDLE, documents_only=True),
                                                       CONNECT_TIMEOUT_S)
@@ -192,12 +222,16 @@ class RealPhones:
             out.append(item)
         return out
 
+    async def usb_udids(self):
+        from pymobiledevice3 import usbmux
+        return [d.serial for d in await usbmux.list_devices() if d.is_usb]
+
 
 # ---- fake phones (tests) -------------------------------------------------------------------
 
 class FakeAfc:
-    def __init__(self, root, rate):
-        self.root, self.rate = root, rate
+    def __init__(self, root, rate, gone):
+        self.root, self.rate, self.gone = root, rate, gone       # gone(): the link dropped
 
     def _p(self, path):
         rel = path.removeprefix('/Documents').lstrip('/')
@@ -227,7 +261,7 @@ class FakeAfc:
         data = handle.read(n)
         if self.rate:
             await asyncio.sleep(len(data) / self.rate)
-        if os.path.exists(os.path.join(os.path.dirname(self.root), 'offline')):
+        if self.gone():
             raise ConnectionResetError('fake phone went away')
         return data
 
@@ -262,13 +296,32 @@ class FakePhones:
         self._phone(ip, udid)
         return {'paired': True, 'name': f'Fake {udid[-4:]}', 'product_type': 'iPhone0,0', 'ios': '0.0'}
 
-    def session(self, ip, udid):
+    def _usb_phone(self, udid):
+        if not any(same_udid(u, udid) for u in self._usb()):
+            raise WorkerError('unreachable', 'the phone is not plugged in over USB')
+        d = os.path.join(self.root, udid)
+        if not os.path.isdir(d):
+            raise WorkerError('not_paired', 'this Mac is not trusted by the phone (unlock it and tap Trust)')
+        return d
+
+    def _usb(self):
+        try:
+            with open(os.path.join(self.root, 'usb.json')) as f:
+                return [d['udid'] for d in json.load(f)]
+        except OSError:
+            return []
+
+    def session(self, ip, udid, link='wifi'):
         phones = self
 
         class Session:
             async def __aenter__(self):
-                d = phones._phone(ip, udid)
-                return FakeAfc(os.path.join(d, 'Documents'), phones.rate)
+                d = phones._usb_phone(udid) if link == 'usb' else phones._phone(ip, udid)
+                if link == 'usb':
+                    gone = lambda: not any(same_udid(u, udid) for u in phones._usb())      # unplugged
+                else:
+                    gone = lambda: os.path.exists(os.path.join(d, 'offline'))              # off Wi-Fi
+                return FakeAfc(os.path.join(d, 'Documents'), phones.rate, gone)
 
             async def __aexit__(self, *exc):
                 return False
@@ -281,6 +334,9 @@ class FakePhones:
         except OSError:
             return []
 
+    async def usb_udids(self):
+        return self._usb()
+
 
 # ---- the worker ----------------------------------------------------------------------------
 
@@ -289,12 +345,12 @@ class Worker:
         self.phones = phones
         self.tasks = {}
         self._out = threading.Lock()
-        self._ip_locks = {}
+        self._locks = {}
 
-    def phone_lock(self, ip):
-        """One lockdown / house_arrest session per phone at a time: overlapping sessions to one phone lose
-        lockdown heartbeats (ConnectionTerminatedError) and time out."""
-        return self._ip_locks.setdefault(ip, asyncio.Lock())
+    def phone_lock(self, udid):
+        """One lockdown / house_arrest session per phone at a time (over Wi-Fi and USB together): overlapping
+        sessions to one phone lose lockdown heartbeats (ConnectionTerminatedError) and time out."""
+        return self._locks.setdefault(udid.replace('-', '').upper(), asyncio.Lock())
 
     def send(self, obj):
         line = json.dumps(obj, separators=(',', ':'))
@@ -322,9 +378,12 @@ class Worker:
     async def op_usb_devices(self, req):
         return {'devices': await self.phones.usb_devices()}
 
+    async def op_usb_udids(self, req):
+        return {'udids': list(await self.phones.usb_udids())}
+
     async def op_probe(self, req):
         try:
-            async with self.phone_lock(req['ip']):
+            async with self.phone_lock(req['udid']):
                 return await self.phones.probe(req['ip'], req['udid'])
         except WorkerError as e:
             if e.kind == 'not_paired':
@@ -333,7 +392,8 @@ class Worker:
 
     async def op_list_clips(self, req):
         folder = req.get('dir') or '/Documents/Media'
-        async with self.phone_lock(req['ip']), self.phones.session(req['ip'], req['udid']) as afc:
+        async with self.phone_lock(req['udid']), \
+                self.phones.session(req.get('ip'), req['udid'], req.get('link') or 'wifi') as afc:
             names = [n for n in await afc.listdir(folder)
                      if not n.startswith('.') and n.lower().endswith(VIDEO_EXT)]
             gate = asyncio.Semaphore(8)          # AFC calls on one connection may overlap; Wi-Fi RTT dominates
@@ -350,7 +410,8 @@ class Worker:
         rid, src, dst = req.get('id'), req['src'], req['dst']
         offset, size = int(req.get('offset') or 0), int(req['size'])
         t0 = time.monotonic()
-        async with self.phone_lock(req['ip']), self.phones.session(req['ip'], req['udid']) as afc:
+        async with self.phone_lock(req['udid']), \
+                self.phones.session(req.get('ip'), req['udid'], req.get('link') or 'wifi') as afc:
             st = await afc.stat(src)
             if st['size'] != size:
                 raise WorkerError('changed', f'{src} is {st["size"]} bytes on the phone, expected {size}')
@@ -381,7 +442,7 @@ class Worker:
                     except Exception:
                         pass
         self.send({'id': rid, 'progress': size, 'total': size})
-        return {'bytes': size - offset, 'seconds': round(time.monotonic() - t0, 3)}
+        return {'bytes': size - offset, 'seconds': round(time.monotonic() - t0, 3), 'link': req.get('link') or 'wifi'}
 
     async def op_cancel(self, req):
         task = self.tasks.get(req.get('target'))

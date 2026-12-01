@@ -13,10 +13,15 @@ DEFAULTS; the fold-short ones come from the spikes measured in the 2026-11-25 ta
   noise        Gaussian noise (sigma in mV) on pressed cells, and rare one-frame single-cell blips.
   dead_line    a broken trace: one row or column reads 0 for the whole window.
   frame_drop   a frame the board skipped (Bluetooth): a frame repeats the one before it.
-  mirror       (mat frame only) reflect the mat across its long or short axis, the skeleton with it, and swap
-               left / right joints (a mirrored person's left arm is where the right one was).
-  shift        (mat frame only) move the pressure image by whole cells and the skeleton by as many cell
-               pitches; only shifts that push (almost) no pressure off the mat.
+  mirror       reflect the pressure image and the skeleton with it, and swap left / right joints (a mirrored
+               person's left arm is where the right one was). `flips` picks from "ends" (head and foot ends
+               swap: columns reversed, the exit side stays where it is) and "sides" (the two long sides swap:
+               rows reversed).
+  shift        move the pressure image by whole cells and the skeleton by as many cell pitches; only shifts
+               that push (almost) no pressure off the mat.
+               Both need to know where the mat is (a mat registration, see matreg.py / matfit.py); takes
+               without one skip them. They work in any training frame: the skeleton is moved in mat
+               coordinates and brought back.
   time_jitter  is applied by the dataset: the target is taken up to +-ms off the frame's time (sync error).
   body_jitter  is applied by the dataset when the model gets height / weight (model.body): Gaussian noise on them
                (sd in cm and kg), so with a handful of people the exact numbers can't act as a name tag.
@@ -35,7 +40,7 @@ DEFAULTS = {
     'noise': {'p': 0.5, 'sigma_mv': [0.0, 10.0], 'blip_p': 0.002},
     'dead_line': {'p': 0.05},
     'frame_drop': {'p': 0.1},
-    'mirror': {'p': 0.5},
+    'mirror': {'p': 0.0, 'flips': ['ends']},       # off: it cost 4-5 mm (README, 2026-11-30)
     'shift': {'p': 0.5, 'max_rows': 2, 'max_cols': 6, 'max_lost': 0.02},
     'time_jitter': {'p': 0.0, 'ms': 30.0},
     'body_jitter': {'p': 1.0, 'height_cm': 2.0, 'weight_kg': 3.0},
@@ -97,10 +102,15 @@ class Augmenter:
         rng = self.rng
         M, R, C = x.shape
         if geometry is not None:
-            if self._on('mirror'):
-                x, y, w = self.mirror(x, y, w, geometry, axis=int(rng.integers(0, 2)))
-            if self._on('shift'):
-                x, y = self.shift(x, y, geometry)
+            mirror, shift = self._on('mirror'), self._on('shift')
+            if mirror or shift:
+                y = geometry.to_mat(y).astype(np.float32)
+                if mirror:
+                    flips = self.s['mirror']['flips']
+                    x, y, w = self.mirror(x, y, w, geometry, flips[int(rng.integers(0, len(flips)))])
+                if shift:
+                    x, y = self.shift(x, y, geometry)
+                y = geometry.from_mat(y).astype(np.float32)
         if self._on('gain'):
             lo, hi = self.s['gain']['range']
             x *= rng.uniform(lo, hi)
@@ -152,17 +162,21 @@ class Augmenter:
             col[:, r] = short_reading(ohms, circuit, sat) * rng.uniform(0.97, 1.0)
         return x
 
-    def mirror(self, x, y, w, g, axis):
-        """axis 0: across the long axis (rows reversed, y -> H - y); 1: across the short axis (columns, x)."""
-        if axis == 0:
+    def mirror(self, x, y, w, g, flip):
+        """y in mat coordinates. flip 'ends': columns reversed, x -> W - x (head and foot ends swap);
+        'sides': rows reversed, y -> H - y (the long sides swap)."""
+        if flip == 'sides':
             x = x[:, ::-1, :]
             y[:, 1] = g.height_m - y[:, 1]
-        else:
+        elif flip == 'ends':
             x = x[:, :, ::-1]
             y[:, 0] = g.width_m - y[:, 0]
+        else:
+            raise ValueError(f"augment.mirror.flips: 'ends' or 'sides', not {flip!r}")
         return np.ascontiguousarray(x), y[self.mirror_idx], w[self.mirror_idx]
 
     def shift(self, x, y, g):
+        """y in mat coordinates."""
         s, rng = self.s['shift'], self.rng
         total = float(x.sum())
         for _ in range(4):                             # a few tries for a shift that loses (almost) nothing

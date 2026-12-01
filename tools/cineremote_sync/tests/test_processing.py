@@ -79,6 +79,30 @@ class TestPoseQueue(unittest.TestCase):
         self.assertEqual(list(st), ['copy_camA', 'copy_camB', 'pose2d_camA', 'pose2d_camB', 'calibration',
                                     'triangulation'])
 
+    def test_runs_again_when_a_missing_clip_arrives_later(self):
+        # processed with camB only (camA's clip wasn't found then: it ended late), then camA's copy lands
+        rig = self.rig
+        start = time.time() - 120
+        folder = make_take(self.td.name, 'T0003_L', start, 20.0, phones=(PHONE_A, PHONE_B))
+        (folder / 'T0003_L_camB.mov').write_bytes(b'b')
+        def mark(m):
+            m['cameras']['camA']['transfer'] = {'status': 'no_clip'}
+            m['cameras']['camB']['transfer'] = {'status': 'done'}
+            m['pose'] = {'status': 'partial', 'files': ['pose2d_camB.csv']}
+        m = json.loads((folder / 'take.json').read_text()); mark(m)
+        (folder / 'take.json').write_text(json.dumps(m))
+        self.pm = pm = PoseManager(rig.capture, rig.tm, fake_runner(self.log), auto=False, tick_s=0.02)
+        pm.start()
+        pm.notify_copied('T0003_L')                                  # nothing new: camA still missing
+        time.sleep(0.2)
+        self.assertEqual([e for e in self.log if e[0] == 'start'], [])
+        (folder / 'T0003_L_camA.mov').write_bytes(b'a')
+        m['cameras']['camA']['transfer'] = {'status': 'done'}
+        (folder / 'take.json').write_text(json.dumps(m))
+        pm.notify_copied('T0003_L')
+        self.assertTrue(wait_for(lambda: (self.pose_of('T0003_L') or {}).get('status') == 'done'))
+        self.assertEqual(self.pose_of('T0003_L')['reason'], 'clip_arrived')
+
     def test_not_ready_until_every_copy_is_finished(self):
         rig = self.rig
         start = time.time() - 120
@@ -118,6 +142,27 @@ class TestPoseQueue(unittest.TestCase):
         order = [e[1] for e in self.log if e[0] == 'start']
         self.assertEqual(order, ['T0003_N', 'T0002_N', 'T0001_N'])
         self.assertEqual(pm.scan(), 0)                              # all have a pose section now
+
+    def test_two_takes_at_once_never_three(self):
+        rig = self.rig
+        t0 = time.time() - 3600
+        for i in range(3):
+            folder = make_take(self.td.name, f'T001{i}_P', t0 + i * 100, 20.0, phones=(PHONE_A, PHONE_B))
+            for s in ('camA', 'camB'):
+                (folder / f'T001{i}_P_{s}.mov').write_bytes(b'x')
+        self.pm = pm = PoseManager(rig.capture, None, fake_runner(self.log, seconds=0.4), auto=False, tick_s=0.02,
+                                   max_parallel=2)
+        pm.scan()
+        pm.start()
+        self.assertTrue(wait_for(lambda: all((self.pose_of(f'T001{i}_P') or {}).get('status') == 'done'
+                                             for i in range(3)), 10))
+        edges = sorted((t, +1 if kind == 'start' else -1) for kind, _, t in self.log)
+        running, most = 0, 0
+        for _, d in edges:
+            running += d
+            most = max(most, running)
+        self.assertEqual(most, 2)
+        self.assertEqual([e[1] for e in self.log if e[0] == 'start'][:2], ['T0012_P', 'T0011_P'])   # newest first
 
     def test_failure_is_a_failed_stage_with_reprocess(self):
         rig = self.rig
@@ -191,7 +236,8 @@ class TestPoseQueue(unittest.TestCase):
 
 
 FAKE_WORKER = textwrap.dedent('''
-    import json, sys, time
+    import json, os, signal, sys, time
+    from pathlib import Path
     def say(**ev):
         print(json.dumps(ev), flush=True)
     mode = sys.argv[sys.argv.index('--take') + 1].rsplit('_', 1)[-1]
@@ -202,6 +248,11 @@ FAKE_WORKER = textwrap.dedent('''
     if mode == 'CRASH':
         print('Traceback: something broke', file=sys.stderr, flush=True)
         sys.exit(3)
+    once = Path(sys.argv[sys.argv.index('--take') + 1]) / '.stopped_once'
+    if mode == 'TERM' or (mode == 'TERMONCE' and not once.exists()):
+        once.write_text('')
+        os.kill(os.getpid(), signal.SIGTERM)            # stopped from outside (like stopping the recorder's tree)
+        time.sleep(5)
     say(event='stage_done', stage='pose2d_camA', ok=True, skipped=False, detail='ok', error=None, stats={})
     say(event='stage_done', stage='calibration', ok=False, skipped=True, detail="cameras don't see a common tag",
         error=None, stats={})
@@ -298,6 +349,16 @@ class TestWorkerRunner(unittest.TestCase):
         self.assertEqual(pose['status'], 'failed')
         self.assertIn('exit 3', pose['error'])
         self.assertIn('something broke', pose['error'])
+
+    def test_worker_stopped_from_outside_runs_again(self):
+        pose, pm = self.run_take('T0004_TERMONCE')
+        self.assertEqual(pose['status'], 'partial')                       # never recorded as failed
+        self.assertEqual(pm.jobs['T0004_TERMONCE'].interrupted, 1)
+
+    def test_worker_stopped_twice_is_a_failure(self):
+        pose, pm = self.run_take('T0005_TERM')
+        self.assertEqual(pose['status'], 'failed')
+        self.assertIn('exit -15', pose['error'])
 
     def test_missing_environment(self):
         r = WorkerRunner('/nonexistent/python', self.script)
