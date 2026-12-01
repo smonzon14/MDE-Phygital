@@ -114,9 +114,12 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     ranges = ds_mod.bone_ranges(ys, ws, bones)
     R, C = fit_takes[0].frames.shape[1:]
     feats = ds_train.body_feats
+    extra = model_mod.extra_kwargs(mc, fit_takes, ys, ws)
     net = model_mod.build(mc['name'], in_channels=ds_train.channels, n_joints=len(joints), rows=R, cols=C,
                           width=mc['width'], hidden=mc['hidden'], dropout=mc['dropout'],
-                          mean_pose=mean_pose, scale=scale, n_body=len(feats)).to(device)
+                          mean_pose=mean_pose, scale=scale, n_body=len(feats), **extra).to(device)
+    if extra.get('vol_shape'):
+        log(f"voxel volume {' x '.join(map(str, extra['vol_shape']))} at {extra['voxel_m'] * 100:.0f} cm")
     opt = torch.optim.AdamW(net.parameters(), lr=tc['lr'], weight_decay=tc['weight_decay'])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, tc['epochs']))
     loader = DataLoader(ds_train, batch_size=tc['batch_size'], shuffle=True, drop_last=False,
@@ -137,6 +140,8 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
             x, y, w = b['x'].to(device), b['y'].to(device), b['w'].to(device)
             pred = net(x, b['b'].to(device) if 'b' in b else None)
             loss = model_mod.masked_loss(pred, y, w) + tc['bone_weight'] * model_mod.bone_loss(pred, bones, ranges)
+            if hasattr(net, 'aux_loss'):                 # voxel: heatmap supervision
+                loss = loss + net.aux_loss(y, w)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -179,7 +184,7 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     torch.save({'state_dict': net.state_dict(), 'config': cfg, 'joints': joints, 'channels': ds_train.channels,
                 'rows': R, 'cols': C, 'frame': fit_takes[0].frame, 'mean_pose': mean_pose, 'scale': scale,
                 'bones': bones, 'bone_ranges': ranges, 'train_takes': result['train_takes'],
-                'body_features': feats},
+                'body_features': feats, 'model_kwargs': extra},
                out_dir / 'model.pt')
     (out_dir / 'metrics.json').write_text(json.dumps(result, indent=2) + '\n')
     return result

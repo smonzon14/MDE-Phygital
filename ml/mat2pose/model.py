@@ -4,8 +4,7 @@ PressureCNN (baseline): the window's frames (and their suspect-cell masks) as in
 over the 18 x 64 grid, then a fully connected head regressing every joint's x, y, z. It predicts the offset
 from the training set's mean pose, scaled by the targets' spread, so a fresh model starts at the mean-pose
 baseline. Intelligent Carpet instead decodes 3D heatmaps over a voxel grid (96 x 96 carpet -> 3D confidence
-maps); with an 18-row mat and a few hundred thousand frames, direct regression is the sensible first step,
-and a heatmap head can be added under another name here.
+maps): model.name "voxel" (voxel.py) does that.
 
 With model.body (e.g. the subject's height and weight, see dataset.BODY_FEATURES), those few numbers go through a
 small layer and join the pressure features at the head: the model can then size the skeleton to the person
@@ -58,9 +57,24 @@ MODELS = {'cnn': PressureCNN}
 
 
 def build(name, **kw):
+    if name == 'voxel':                           # voxel.py: Intelligent Carpet's voxel decoder
+        from .voxel import VoxelPose
+        return VoxelPose(**kw)
     if name not in MODELS:
-        raise ValueError(f'model: unknown {name!r} (known: {", ".join(MODELS)})')
+        raise ValueError(f'model: unknown {name!r} (known: {", ".join(list(MODELS) + ["voxel"])})')
     return MODELS[name](**kw)
+
+
+def extra_kwargs(mc, fit_takes, ys, ws):
+    """Constructor options a model needs from the training data (saved with the model as model_kwargs)."""
+    if mc.get('name') != 'voxel':
+        return {}
+    from . import voxel
+    o = dict(voxel.DEFAULTS, **{k: mc[k] for k in voxel.DEFAULTS if k in mc})
+    out = voxel.placement(fit_takes, ys, ws, voxel_m=o['voxel_m'], margin_m=o['margin_m'])
+    out.update({k: o[k] for k in ('vol_channels', 'global_channels', 'prior_sigma_m', 'heatmap_weight',
+                                 'target_sigma_m', 'decoder')})
+    return out
 
 
 def masked_loss(pred, y, w, beta=0.02):

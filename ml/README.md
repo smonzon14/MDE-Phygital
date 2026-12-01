@@ -18,6 +18,7 @@ cd ml
 .venv/bin/python -m mat2pose.train --split subject --test Ana   # hold out a person
 .venv/bin/python -m mat2pose.train --cv subject                 # leave-one-subject-out, every fold
 .venv/bin/python -m mat2pose.train --all                        # the model to use: every take trains, no test set
+.venv/bin/python -m mat2pose.train --cv subject --set model.name=voxel   # Intelligent Carpet's voxel decoder
 .venv/bin/python -m mat2pose.train --set augment.fold_short.p=0.3 --set train.epochs=60
 .venv/bin/python -m mat2pose.evaluate runs/<run>/model.pt --predictions preds.csv
 ```
@@ -134,7 +135,16 @@ Shift helped everyone: people lie at different places, and the mat itself moves 
 - **Loss:** Smooth L1 per joint, weighted by label quality, plus Intelligent Carpet's limb-length penalty (predicted bones outside the training set's 3rd–97th percentile).
 - **Height and weight (optional):** `--set 'model.body=["height", "weight"]'` gives the model the subject's height and weight, so it can size the skeleton to the person instead of averaging over everyone. They join the pressure features at the head, scaled as (cm − 170) / 10 and (kg − 70) / 15. During training they get Gaussian noise (`augment.body_jitter`: 2 cm, 3 kg), so with a handful of people the exact numbers can't act as a name tag. Held out, the shortest or heaviest person is outside what training saw, so expect less help for them. The model file keeps only which features it uses, not anyone's numbers; evaluating it needs `subjects.json` for the takes evaluated.
 
-Intelligent Carpet decodes 3D heatmaps over a voxel grid instead. That suits a 96 × 96 carpet with 1.8M frames; with our 18 rows and far less data, direct regression is the first step. New models go in `model.MODELS`.
+The baseline's fully connected head throws away where on the mat the pressure is, so it has to learn, spot by spot, that pressure here means a body above here. Its error is largely placement: across 14 people, 167 mm, against 107 mm once each predicted skeleton is aligned to the camera's.
+
+`voxel` (`voxel.py`, `--set model.name=voxel`) follows Intelligent Carpet's 3D voxel decoder instead:
+- **Volume:** a grid of 10 cm voxels (`model.voxel_m`) laid out along the mat's axes and placed by the training takes' average mat registration (it needs `mat.json`, from `matfit`). It covers where the training joints were, 0.1–99.9th percentile plus 10 cm (about 2.4 × 1.8 × 1.9 m), well beyond the mat: feet hang off the edge and reach the floor, and heads rise a metre when sitting.
+- **Network:** the baseline's 2D encoder at 5 cm cells. Each voxel column samples the features of the mat under it (zero off the mat), plus where it is (x, y, height, on or off the mat) and a summary of the whole window. Dilated convolutions let pressure under the mat reach about 50 cm past its edge, then one heatmap per joint.
+- **Output:** each joint is the heatmap-weighted average of the voxel centres (spatial softmax), so answers aren't rounded to the voxels. A learnable per-joint prior volume starts as a Gaussian (15 cm) around the training mean pose, so like the baseline it starts at the mean pose.
+- **Loss:** the baseline's (Smooth L1 on the positions, plus the limb-length penalty), plus Intelligent Carpet's heatmap supervision: a KL divergence between each joint's heatmap and a Gaussian blob at the true joint (`model.heatmap_weight`, default 1). Without it the model learns very slowly, because the position loss only moves voxels that already hold some of the heatmap.
+- **Decoder:** `model.decoder` `2d` (the default) makes the heatmaps with 2D convolutions over the bed plane, the heights being output channels: about 70 ms per training step on a laptop GPU (the baseline: 13 ms). `3d` uses 3D convolutions over the volume, as the paper does: 0.6–0.8 s per step, which is days for a cross-validation on a laptop, so it is for a big GPU.
+
+Other differences from the paper: positions get the baseline's loss as well as the heatmaps (the paper uses mean squared error on the heatmaps and the positions only for the limb-length penalty), and there is a single person per take, so a joint is one weighted average rather than a search for several peaks.
 
 ## Data compared with Intelligent Carpet
 

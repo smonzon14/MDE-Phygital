@@ -462,6 +462,30 @@ class Training(unittest.TestCase):
             full = (t < 4.7) | (t >= 9.3)
             self.assertAlmostEqual(float(np.nanmean(err[full])), result['test']['mpjpe_mm'], delta=3.0)
 
+    def test_voxel_model_trains_saves_and_reloads(self):
+        from mat2pose import evaluate, train
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            calib = root / 'calibration'
+            write_registration(calib)
+            make_take(root / 'sessions', seconds=40, registered=True, subject='A')
+            make_take(root / 'sessions', seconds=20, registered=True, subject='B', phase=1.3)
+            cfg = train.load_config(train.DEFAULT_CONFIG, [
+                f'data.calibration="{calib}"', 'data.frame="tag:1"', 'train.epochs=8', 'train.device="cpu"',
+                'model.name="voxel"', 'model.width=8', 'model.vol_channels=8', 'model.global_channels=8',
+                'model.voxel_m=0.15', 'train.patience=8', 'augment.mirror.flips=["sides"]'])
+            tds = train.load_takes([root / 'sessions'], cfg)
+            tr, te = dataset.split_takes(tds, 'subject', ['B'])
+            logs = []
+            result = train.train_one(tr, te, cfg, root / 'run', log=logs.append)
+            self.assertTrue(any(m.startswith('voxel volume') for m in logs), logs)
+            self.assertLess(result['test']['mpjpe_mm'], result['mean_pose_baseline']['mpjpe_mm'])
+            net, ck = evaluate.load_model(root / 'run' / 'model.pt', 'cpu')     # rebuilt from model_kwargs
+            self.assertEqual(ck['model_kwargs']['voxel_m'], 0.15)
+            ds = dataset.WindowDataset(te, cfg, train=False)
+            pred, y, w = train.predict(net, ds, 'cpu')
+            self.assertAlmostEqual(metrics.mpjpe(pred, y, w), result['test']['mpjpe_mm'], delta=0.2)
+
     def test_model_with_height_and_weight(self):
         from mat2pose import evaluate, train
         with tempfile.TemporaryDirectory() as td:

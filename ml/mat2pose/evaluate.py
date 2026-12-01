@@ -29,7 +29,8 @@ def load_model(path, device):
     mc = dict({'name': 'cnn', 'width': 32, 'hidden': 512, 'dropout': 0.2}, **(ck['config'].get('model') or {}))
     net = model_mod.build(mc['name'], in_channels=ck['channels'], n_joints=len(ck['joints']), rows=ck['rows'],
                           cols=ck['cols'], width=mc['width'], hidden=mc['hidden'], dropout=mc['dropout'],
-                          mean_pose=ck['mean_pose'], scale=ck['scale'], n_body=len(ck.get('body_features') or []))
+                          mean_pose=ck['mean_pose'], scale=ck['scale'], n_body=len(ck.get('body_features') or []),
+                          **(ck.get('model_kwargs') or {}))
     net.load_state_dict(ck['state_dict'])
     return net.to(device).eval(), ck
 
