@@ -100,6 +100,13 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     mc = dict(MODEL_DEFAULTS, **(cfg.get('model') or {}))
     torch.manual_seed(tc['seed'])
     device = device_for(tc['device'])
+    align = takes_mod.mat_align_settings(cfg)
+    if align is not None:                            # one reference mat from the training takes, saved below
+        align['reference'] = takes_mod.mat_reference(train_takes)
+        train_takes, test_takes = ([takes_mod.align_to_mat(t, align['reference'], align['along'], align['across'])
+                                    for t in tt] for tt in (train_takes, test_takes))
+        log(f"mat alignment: {align['along']:g} of each fitted offset along the bed, {align['across']:g} across, "
+            f"reference from {len(train_takes)} take(s)")
     fit_takes, val_takes = ds_mod.holdout_val(train_takes, tc['val_fraction'])
     ds_train = ds_mod.WindowDataset(fit_takes, cfg, train=True, seed=tc['seed'])
     ds_val = ds_mod.WindowDataset(val_takes, cfg, train=False)
@@ -184,7 +191,7 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     torch.save({'state_dict': net.state_dict(), 'config': cfg, 'joints': joints, 'channels': ds_train.channels,
                 'rows': R, 'cols': C, 'frame': fit_takes[0].frame, 'mean_pose': mean_pose, 'scale': scale,
                 'bones': bones, 'bone_ranges': ranges, 'train_takes': result['train_takes'],
-                'body_features': feats, 'model_kwargs': extra},
+                'body_features': feats, 'model_kwargs': extra, 'mat_align': align},
                out_dir / 'model.pt')
     (out_dir / 'metrics.json').write_text(json.dumps(result, indent=2) + '\n')
     return result

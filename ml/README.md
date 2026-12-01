@@ -19,6 +19,7 @@ cd ml
 .venv/bin/python -m mat2pose.train --cv subject                 # leave-one-subject-out, every fold
 .venv/bin/python -m mat2pose.train --all                        # the model to use: every take trains, no test set
 .venv/bin/python -m mat2pose.train --cv subject --set model.name=voxel   # Intelligent Carpet's voxel decoder
+.venv/bin/python -m mat2pose.train --cv subject --set 'data.mat_align={}'   # each take's mat, aligned in the bed plane
 .venv/bin/python -m mat2pose.train --set augment.fold_short.p=0.3 --set train.epochs=60
 .venv/bin/python -m mat2pose.evaluate runs/<run>/model.pt --predictions preds.csv
 ```
@@ -51,7 +52,7 @@ Metrics are in millimetres:
 - **Pairing:** a frame's 18 rows are read one after another over about 65 ms. So each mat frame is paired with the skeleton at the middle of its scan, `t_sample_ns + scan_ns / 2` from `pressure_time.csv`, interpolated from the 24 fps skeleton.
   - A joint is missing (weight 0) where either neighbouring skeleton frame lacks it.
   - Label weights follow how the joint was placed: two cameras 1.0, one camera 0.5, interpolated 0.25.
-  - **Partial skeletons:** validation, test and the reported metrics use frames where the camera skeleton has at least `data.min_joint_fraction` of the joints (default 0.8, 14 of 17). Training can take more: `data.train_min_joint_fraction` (default 0.3, from 2026-11-30) keeps frames with a partial skeleton, and the loss learns from the joints they have. About 8% of on-mat frames are partial, mostly with the far-side leg out of view.
+  - **Partial skeletons:** validation, test and the reported metrics use frames where the camera skeleton has at least `data.min_joint_fraction` of the joints (default 0.8, 14 of 17). Training can take more: `data.train_min_joint_fraction` (default null = the same 0.8) keeps frames with a partial skeleton, and the loss learns from the joints they have. About 8% of on-mat frames are partial, mostly with the far-side leg out of view. Tried at 0.3 over the 14-person leave-one-out (2026-11-30): no change on full-skeleton frames (152.9 vs 152.6 mm) and worse on the partial frames themselves (183 to 193 mm), so it is off.
   - Takes recorded before board timing have approximate mat times (±15 ms frame to frame, ±40 ms overall over Bluetooth). That is small next to how fast a lying body moves, but `time_jitter` can train for it.
 - **Windows:** M consecutive frames (`data.window`, default 13, about 0.8 s), never across a gap where the board skipped frames. Short skips are bridged first: `data.bridge_frames` (default 2, from 2026-11-30) fills a skip of up to that many frames with copies of the frame before (what `frame_drop` trains on), so windows span it. 80% of skips are one frame and 17% two; without bridging about 9% of on-mat frames had no usable window, with it under 1%. `data.target` sets which frame's pose is the target:
   - a number k (default 4): the frame k frames before the end of the window, so k frames of future and the rest past. The default is 8 frames before the target and 4 after (about 0.5 s and 0.25 s);
@@ -64,6 +65,17 @@ Metrics are in millimetres:
     - Measured on 2026-11-27: testing on T0007, tag 1's frame gave 127 mm against 497 mm in the take's own world frame; testing on T0003, 136 mm against 673 mm.
   - `mat` / `auto`: the mat frame, from a registration (described below).
   - `world` behaviour (`auto` without a registration): the take's own tag world frame, which moved whenever the world tag did. `mat2pose.inventory` numbers the tag layouts, and training warns when takes from different layouts are mixed.
+  - **Mat alignment** (`data.mat_align`, on top of `tag:1`; off by default): the mat slides a few centimetres under its cover between takes, and each take's fitted `mat.json` says where. Alignment moves each take within the bed plane only, by its fitted rotation, all of its fitted offset across the bed, and `along` (default 0.5) of its offset along the bed. Up and height stay the same for every take: those of the training takes' average mat, which is saved with the model so `evaluate` frames new takes the same way. Turn it on with `--set data.mat_align={}`, or `{"along": 1.0}` for the whole fitted offset. Measured on 2026-12-01 (14-person leave-one-out, CNN, same frames as the `tag:1` model):
+
+    | frame | people mean | all frames | partial skeletons |
+    |---|---|---|---|
+    | `tag:1` | 166.1 mm | 152.6 mm | 193.5 mm |
+    | `mat` (each take's own fit, height and tilt too) | 163.7 | 152.8 | 178.3 |
+    | aligned, `along` 1.0 | 164.3 | 154.7 | 178.8 |
+    | aligned, `along` 0.5 | **162.4** | **150.3** | **175.5** |
+
+    - The `mat` frame fixed offsets across the bed but added 4–6 cm height offsets for some people (the fit's up and height come from how people stood and lay). Fixing up and height kept the first and removed the second.
+    - Along the bed, about half of a fitted offset is real: the `tag:1` model's error follows the fitted offset with slope −0.5 and the full-shift model's with +0.5. With half, neither does. The half was measured on the same takes it was tested on.
 
   More on the mat frame, which depends on whether the mat's position is registered:
   - A registration is the take's own `mat.json` (in its folder), else `tools/cineremote_sync/calibration/mat.json`: the mat's corners relative to an AprilTag (see `matreg.py`). `python -m mat2pose.matfit --write` fits one per take from the pressure and the camera skeleton (below).

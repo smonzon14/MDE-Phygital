@@ -113,6 +113,16 @@ def write_registration(calib):
         'r1c1': [0, 0, 0], 'r1c64': [WIDTH, 0, 0], 'r18c64': [WIDTH, HEIGHT, 0], 'r18c1': [0, HEIGHT, 0]}}))
 
 
+def write_fitted_mat(folder, dx=0.0, dy=0.0, dz=0.0, yaw_deg=0.0):
+    """The take's own mat.json (as matfit writes it): the calibration mat turned yaw_deg about its r1c1 corner (in
+    the bed plane) and moved by (dx, dy, dz)."""
+    a = np.radians(yaw_deg)
+    rot = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    base = {'r1c1': [0, 0, 0], 'r1c64': [WIDTH, 0, 0], 'r18c64': [WIDTH, HEIGHT, 0], 'r18c1': [0, HEIGHT, 0]}
+    corners = {k: (rot @ np.array(v, dtype=float) + [dx, dy, dz]).tolist() for k, v in base.items()}
+    (Path(folder) / 'mat.json').write_text(json.dumps({'tag_id': 1, 'corners_m': corners, 'source': 'fit'}))
+
+
 class Pairing(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -210,6 +220,37 @@ class Pairing(unittest.TestCase):
         np.testing.assert_allclose(tag.mat.origin, [0.05, 0, 0], atol=1e-9)
         good = np.isfinite(mat.target_xyz).all(-1)
         np.testing.assert_allclose(tag.mat.to_mat(tag.target_xyz)[good], mat.target_xyz[good], atol=1e-5)
+
+    def test_mat_align_moves_takes_in_the_bed_plane_only(self):
+        calib = self.root / 'calibration'
+        write_registration(calib)
+        a = make_take(self.root / 'sessions', seconds=6, registered=True)
+        b = make_take(self.root / 'sessions', seconds=6, registered=True, phase=1.0)
+        write_fitted_mat(a, dx=0.04, dy=0.02, dz=0.03, yaw_deg=3.0)     # slid, raised and turned a little
+        write_fitted_mat(b, dx=-0.04, dy=-0.02, dz=-0.03, yaw_deg=-3.0)
+        cfg = {'data': {'calibration': str(calib), 'frame': 'tag:1'}}
+        ta, tb = takes.load(a, cfg), takes.load(b, cfg)
+        ref = takes.mat_reference([ta, tb])
+        np.testing.assert_allclose(ref['up'], [0, 0, 1], atol=1e-9)
+        np.testing.assert_allclose(ref['origin'], [0, 0, 0], atol=1e-9)
+        self.assertAlmostEqual(ref['height'], 0.0)
+        half = takes.align_to_mat(ta, ref)                               # defaults: half along, all across
+        self.assertEqual((half.frame, ta.frame), ('tag:1+mat', 'tag:1'))
+        # half of the 4 cm along the bed stays (seen from the take's own axes, turned 3 degrees), none of the 2 cm
+        # across; the fit's 3 cm height is not followed
+        c, s3 = np.cos(np.radians(3.0)), np.sin(np.radians(3.0))
+        np.testing.assert_allclose(half.mat.origin, [0.02 * c, -0.02 * s3, 0.03], atol=1e-6)
+        np.testing.assert_allclose(half.mat.R[0], [1, 0, 0], atol=1e-6)  # x follows the take's fitted turn
+        full = takes.align_to_mat(ta, ref, along=1.0)
+        np.testing.assert_allclose(full.mat.origin, [0.0, 0.0, 0.03], atol=1e-6)
+        # the same skeleton in the world, and the original take is untouched
+        good = np.isfinite(ta.target_xyz).all(-1)
+        np.testing.assert_allclose(half.to_world(half.target_xyz)[good], ta.to_world(ta.target_xyz)[good], atol=1e-5)
+        np.testing.assert_allclose(ta.mat.origin, [0.04, 0.02, 0.03], atol=1e-9)
+        with self.assertRaisesRegex(ValueError, 'tag frame'):
+            takes.mat_reference([takes.load(a, {'data': {'calibration': str(calib), 'frame': 'mat'}})])
+        self.assertIsNone(takes.mat_align_settings({'data': {'mat_align': None}}))
+        self.assertEqual(takes.mat_align_settings({'data': {'mat_align': {'along': 0.25}}}), {'along': 0.25, 'across': 1.0})
 
     def test_tag_frame_is_the_skeleton_relative_to_one_tag(self):
         folder = make_take(self.root / 'sessions', seconds=4)
@@ -485,6 +526,38 @@ class Training(unittest.TestCase):
             ds = dataset.WindowDataset(te, cfg, train=False)
             pred, y, w = train.predict(net, ds, 'cpu')
             self.assertAlmostEqual(metrics.mpjpe(pred, y, w), result['test']['mpjpe_mm'], delta=0.2)
+
+    def test_mat_align_trains_saves_and_evaluates(self):
+        import contextlib, io
+        from mat2pose import evaluate, train
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            calib = root / 'calibration'
+            write_registration(calib)
+            a = make_take(root / 'sessions', seconds=30, registered=True, subject='A')
+            b = make_take(root / 'sessions', seconds=15, registered=True, subject='B', phase=1.3)
+            write_fitted_mat(a, dx=0.03, dy=0.01)
+            write_fitted_mat(b, dx=-0.02, dy=-0.01, yaw_deg=2.0)
+            cfg = train.load_config(train.DEFAULT_CONFIG, [
+                f'data.calibration="{calib}"', 'data.frame="tag:1"', 'data.mat_align={}', 'train.epochs=2',
+                'train.device="cpu"', 'model.width=8', 'model.hidden=64', 'augment.mirror.flips=["sides"]'])
+            tds = train.load_takes([root / 'sessions'], cfg)
+            tr, te = dataset.split_takes(tds, 'subject', ['B'])
+            logs = []
+            train.train_one(tr, te, cfg, root / 'run', log=logs.append)
+            self.assertTrue(any(m.startswith('mat alignment: 0.5') for m in logs), logs)
+            self.assertEqual({t.frame for t in tds}, {'tag:1'})                # the loaded takes are not changed
+            import torch
+            ck = torch.load(root / 'run' / 'model.pt', map_location='cpu', weights_only=False)
+            self.assertEqual(ck['frame'], 'tag:1+mat')
+            ref = ck['mat_align']['reference']                                # from the training take only
+            np.testing.assert_allclose(ref['origin'], [0.03, 0.01, 0.0], atol=1e-6)
+            # evaluate re-frames new takes with the saved reference (else its frame check would refuse them)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = evaluate.main([str(root / 'run' / 'model.pt'), '--sessions', str(root / 'sessions'),
+                                      '--takes', te[0].take_id, '--device', 'cpu'])
+            self.assertEqual(code, 0)
+            self.assertIn('"mpjpe_mm"', out.getvalue())
 
     def test_model_with_height_and_weight(self):
         from mat2pose import evaluate, train

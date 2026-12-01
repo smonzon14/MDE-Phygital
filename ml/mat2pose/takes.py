@@ -16,6 +16,16 @@ Without it joints stay in the take's tag world frame ('world'); that frame moves
 so takes don't share it reliably, and geometric augmentation is off. data.frame = "tag:<id>" uses one AprilTag
 as the origin instead: shared by every take in which that tag stayed put relative to the mat (and saw it).
 
+Mat alignment (data.mat_align, on top of a tag frame): where the mat lay on the bed differs a little from take to
+take (it slides under its cover), and each take's own mat.json (matfit) says where. Re-framing every take on its own
+fitted mat ('mat' frame) also takes the fit's height and tilt, which come from how people stood and lay and are worse
+than the tag's (they added 4-6 cm height offsets for some people in leave-one-out). So align_to_mat keeps ONE up axis
+and height for every take (the training takes' average mat, mat_reference, saved with the model) and moves each take
+only within the bed plane: by its fitted rotation in that plane, all of its fitted offset across the bed, and
+`along` (default half) of its offset along the bed. On the 2026-11 takes about half of a fitted along-the-bed offset
+is real (the tag-frame model's error follows it with slope -0.5) and half is the fit (the full-shift model's error
+follows it with slope +0.5); across the bed the fit is right. Frame name: '<tag frame>+mat'.
+
 Body measurements: <sessions>/subjects.json gives each subject's height and weight, keyed by the name typed on the
 dashboard (case and surrounding spaces ignored): {"Sam": {"height_cm": 172, "weight_kg": 68}, ...}. It is
 personal data, so it lives with the takes (sessions/ is not in git), not in this repository. Each take gets
@@ -23,7 +33,7 @@ TakeData.body = {"height_cm", "weight_kg"} (None where unknown); model.body feed
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import sys
 
@@ -341,6 +351,65 @@ def frame_groups(tds, tolerance_m=0.10):
             reps.append(td.tags_world or {})
             groups.append(len(reps))
     return groups
+
+
+MAT_ALIGN_DEFAULTS = {'along': 0.5, 'across': 1.0}
+
+
+def mat_align_settings(cfg):
+    """data.mat_align as a dict (along, across), or None when off (null / false / absent). true or {} = defaults."""
+    v = (cfg.get('data') or {}).get('mat_align')
+    if v is None or v is False:
+        return None
+    return dict(MAT_ALIGN_DEFAULTS, **(v if isinstance(v, dict) else {}))
+
+
+def mat_reference(tds):
+    """The average fitted mat of these takes, in their shared (tag) frame: one up axis (the mean mat normal), the
+    height of the mat's r1c1 corner along it, that corner's mean position (at that height) and the mean direction
+    of the mat's x axis in the bed plane. Plain lists, so a model can save it."""
+    missing = [t.take_id for t in tds if t.mat is None]
+    if missing or not tds:
+        raise ValueError('data.mat_align needs every take\'s mat registration (mat.json: python -m mat2pose.matfit '
+                         '--write); missing: ' + (', '.join(missing) or 'no takes'))
+    if any(t.frame in ('world', 'mat') or '+mat' in t.frame for t in tds):
+        raise ValueError('data.mat_align works on a tag frame (data.frame "tag:<id>"), not '
+                         + ', '.join(sorted({t.frame for t in tds})))
+    up = np.mean([t.mat.R[2] for t in tds], 0)
+    up /= np.linalg.norm(up)
+    corners = np.array([t.mat.origin for t in tds])
+    height = float(np.mean(corners @ up))
+    origin = corners.mean(0)
+    origin -= (origin @ up - height) * up
+    x = np.mean([t.mat.R[0] for t in tds], 0)
+    x -= (x @ up) * up
+    x /= np.linalg.norm(x)
+    return {'up': up.tolist(), 'height': height, 'origin': origin.tolist(), 'x_axis': x.tolist(),
+            'takes': len(tds)}
+
+
+def align_to_mat(td, ref, along=MAT_ALIGN_DEFAULTS['along'], across=MAT_ALIGN_DEFAULTS['across']):
+    """A copy of td (the original is untouched) in the aligned frame: up and height from ref, the take's fitted
+    rotation in the bed plane, and its fitted offset from ref's mat: `across` of it across the bed, `along` of it
+    along the bed. Axes: x along the take's mat (in the bed plane), y across it, z = ref's up; the origin is the
+    (partly) shifted mat corner at ref's height. World positions are unchanged (back is updated)."""
+    if td.mat is None:
+        raise ValueError(f'{td.take_id}: data.mat_align needs the take\'s mat registration (mat.json)')
+    up, o_ref, x_ref = (np.asarray(ref[k], dtype=np.float64) for k in ('up', 'origin', 'x_axis'))
+    y_ref = np.cross(up, x_ref)
+    m = td.mat
+    x = m.R[0] - (m.R[0] @ up) * up
+    x /= np.linalg.norm(x)
+    R = np.stack([x, np.cross(up, x), up])
+    d = m.origin - o_ref
+    o = o_ref + along * (d @ x_ref) * x_ref + across * (d @ y_ref) * y_ref
+
+    def f(p):
+        return (np.asarray(p, dtype=np.float64) - o) @ R.T
+    A, b = td.back
+    return replace(td, pose_xyz=f(td.pose_xyz).astype(np.float32), target_xyz=f(td.target_xyz).astype(np.float32),
+                   back=(R @ A, o @ A + b), mat=geometry_from_corners(f(m.corners), m.rows, m.cols),
+                   frame=f'{td.frame}+mat')
 
 
 def summary(td):

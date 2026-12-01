@@ -53,6 +53,9 @@ def main(argv=None):
     tds = load_takes(roots, cfg, args.takes, exclude)
     if not tds:
         raise SystemExit('No takes to evaluate')
+    align = ck.get('mat_align')
+    if align:                                        # the model's own reference mat, from its training takes
+        tds = [takes_mod.align_to_mat(t, align['reference'], align['along'], align['across']) for t in tds]
     if any(t.frame != ck['frame'] for t in tds):
         raise SystemExit(f"The model works in the {ck['frame']} frame; these takes are not all in it")
     ds = ds_mod.WindowDataset(tds, cfg, train=False)
