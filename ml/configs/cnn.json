@@ -1,0 +1,39 @@
+{
+  "data": {
+    "joints": "body17",
+    "frame": "tag:1",
+    "window": 13,
+    "target": 4,
+    "stride": 1,
+    "min_joint_fraction": 0.8,
+    "train_min_joint_fraction": null,
+    "bridge_frames": 2,
+    "mat_align": null,
+    "max_pose_gap_ms": 90,
+    "src_weight": {"2": 1.0, "1": 0.5, "0": 0.25},
+    "contact": {"cell_mv": 100, "min_cells": 20, "floor_mv": 30, "clip_mv": 1500, "min_total_mv": 8000,
+                "start_cells": 80, "start_total_mv": 25000, "baseline_frames": 150,
+                "end_fraction": 0.1, "end_frames": 150}
+  },
+  "clean": {
+    "floor_mv": 20,
+    "spike_mv": 1500,
+    "spikes": "keep",
+    "spike_mask": "lines",
+    "transform": "linear"
+  },
+  "augment": {
+    "fold_short": {"p": 0.15},
+    "gain": {"p": 0.5},
+    "line_gain": {"p": 0.3},
+    "noise": {"p": 0.5},
+    "dead_line": {"p": 0.05},
+    "frame_drop": {"p": 0.1},
+    "mirror": {"p": 0.0, "flips": ["ends"]},
+    "shift": {"p": 0.5},
+    "time_jitter": {"p": 0.0}
+  },
+  "model": {"name": "cnn", "width": 32, "hidden": 512, "dropout": 0.2},
+  "train": {"epochs": 40, "batch_size": 64, "lr": 0.001, "weight_decay": 0.0001, "patience": 8,
+            "val_fraction": 0.1, "bone_weight": 1.0, "seed": 0, "device": "auto"}
+}

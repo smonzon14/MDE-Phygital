@@ -64,6 +64,18 @@ def pa_mpjpe(pred, y, w):
     return float(np.concatenate(errs).mean() * 1000) if errs else float('nan')
 
 
+def binary(guess, truth):
+    """Yes/no calls against the truth (bool arrays): hit rates on each class, their mean (balanced accuracy, 0.5 =
+    chance), precision and F1 of the yes calls."""
+    g, t = np.asarray(guess, dtype=bool), np.asarray(truth, dtype=bool)
+    tp, fp, fn, tn = (int((g & t).sum()), int((g & ~t).sum()), int((~g & t).sum()), int((~g & ~t).sum()))
+    r = lambda a, b: round(a / b, 3) if b else None
+    tpr, tnr, prec = r(tp, tp + fn), r(tn, tn + fp), r(tp, tp + fp)
+    return {'tp': tp, 'fp': fp, 'fn': fn, 'tn': tn, 'recall': tpr, 'specificity': tnr, 'precision': prec,
+            'balanced_accuracy': round((tpr + tnr) / 2, 3) if tpr is not None and tnr is not None else None,
+            'f1': r(2 * tp, 2 * tp + fp + fn)}
+
+
 def report(pred, y, w, names):
     return {'frames': int(len(pred)), 'mpjpe_mm': round(mpjpe(pred, y, w), 1),
             'pa_mpjpe_mm': round(pa_mpjpe(pred, y, w), 1), **pck(pred, y, w),

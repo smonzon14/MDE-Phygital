@@ -336,6 +336,70 @@ class Pairing(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown'):
             contact.settings({'data': {'contact': {'cells': 3}}})
 
+    def test_contact_starts_with_a_body_and_lasts_through_a_touch(self):
+        s = contact.settings({})
+        f = np.zeros((10, 18, 64), dtype=np.uint16)
+        touch = (slice(0, 5), slice(0, 8))                                   # 40 cells, 20,000 mV: a hand
+        for k in (0, 1, 3, 4, 7, 8):
+            f[(k,) + touch] = 500
+        f[2, 5:15, :20] = 500                                                # a body (200 more cells)
+        f[6, 5:15, :20] = 500
+        self.assertEqual(contact.frame_contact(f, dict(s, baseline_frames=0)).tolist(),
+                         [False, False, True, True, True, False, True, True, True, False])
+        self.assertEqual(contact.frame_touch(f, dict(s, baseline_frames=0)).tolist(),        # the model's gate
+                         [True, True, True, True, True, False, True, True, True, False])
+        gate = contact.Gate(dict(s, baseline_frames=0))                      # frame by frame, carried over
+        self.assertEqual([gate.step(x) for x in f[:5]], [False, False, True, True, True])
+        self.assertEqual(contact.frame_contact(f[3:5], s, gate).tolist(), [True, True])
+        one = dict(s, start_cells=0, start_total_mv=0, baseline_frames=0)    # a single threshold: every touch counts
+        self.assertEqual(contact.frame_contact(f, one).tolist(),
+                         [True, True, True, True, True, False, True, True, True, False])
+
+    def test_what_the_empty_bed_keeps_reading_is_not_contact(self):
+        s = contact.settings({})
+        rest = np.zeros((18, 64), dtype=np.uint16)
+        rest[1:3, :18] = 300                                                 # 36 cells, 10,800 mV: the mat after people
+        body = rest.copy()                                                   # have sat on its edge, nobody on it
+        body[3:13, 10:40] = 600                                              # someone sits down
+        left = rest.copy()
+        left[2, 18:30] = 300                                                 # and leaves a little more when they get up
+        f = np.stack([rest] * 40 + [body] * 30 + [left] * 40)
+        touch, on = contact.frame_gates(f, s)
+        self.assertEqual(on.tolist(), [False] * 40 + [True] * 30 + [False] * 40)
+        self.assertEqual(touch.tolist(), [True] + [False] * 39 + [True] * 30 + [False] * 40)  # the very first frame
+        stuck = contact.frame_contact(f, dict(s, baseline_frames=0, end_fraction=0))   # against zero, never ends
+        self.assertTrue(stuck[70:].all())
+        late = contact.frame_contact(f, dict(s, baseline_frames=0))          # or only once under 10% of the peak
+        self.assertEqual(late.tolist(), [False] * 40 + [True] * 30 + [False] * 40)
+        gate = contact.Gate(s)
+        contact.frame_contact(f[:40], s, gate)
+        self.assertEqual(gate.levels(rest), (0, 0.0))                        # the baseline is the empty bed's reading
+        self.assertEqual(gate.levels(body)[0], 300)
+        # someone lying still is never taken for the empty bed, even if contact never started (the stream began
+        # with them on the mat, below the start thresholds)
+        light = np.zeros((18, 64), dtype=np.uint16)
+        light[3:13, 10:30] = 130                                             # 200 cells, 26,000 mV
+        gate = contact.Gate(dict(s, start_cells=400))
+        for _ in range(100):
+            gate.step(light)
+        self.assertEqual(gate.levels(light), (200, 26000.0))
+
+    def test_what_a_person_leaves_is_the_empty_bed_and_a_still_touch_fades(self):
+        s = dict(contact.settings({}), baseline_frames=10)
+        empty = np.zeros((18, 64), dtype=np.uint16)
+        body = empty.copy()
+        body[5:15, 20:50] = 600                                              # 300 cells
+        left = empty.copy()
+        left[1:3, :20] = 300                                                 # 40 cells, 12,000 mV left when they get up
+        hand = left.copy()
+        hand[8:13, 40:48] = 300                                              # a hand beside it: 40 cells, 12,000 mV
+        f = np.stack([empty] * 10 + [body] * 20 + [left] * 20 + [hand] * 15 + [left] * 5)
+        touch, on = contact.frame_gates(f, s)
+        self.assertEqual(on.tolist(), [False] * 10 + [True] * 20 + [False] * 40)
+        self.assertEqual(touch.tolist(), [False] * 10 + [True] * 21 + [False] * 19       # what is left: gone at once
+                         + [True] * 10 + [False] * 10)                                   # a hand: until it has been
+                                                                                         # perfectly still 10 frames
+
 
 class Layouts(unittest.TestCase):
     def test_takes_are_grouped_by_tag_layout(self):
@@ -467,7 +531,7 @@ class Training(unittest.TestCase):
             make_take(root / 'sessions', seconds=60, registered=True, subject='A')
             make_take(root / 'sessions', seconds=30, registered=True, subject='B', phase=1.3, off_mat_s=(20.0, 26.0),
                       partial_s=(5.0, 9.0))
-            cfg = train.load_config(train.DEFAULT_CONFIG, [
+            cfg = train.load_config(train.ML / 'configs' / 'cnn.json', [   # written for the CNN
                 f'data.calibration="{calib}"', 'data.frame="mat"', 'train.epochs=6', 'train.device="cpu"', 'model.width=8',
                 'model.hidden=64', 'train.patience=6',
                 # the synthetic pressure is a round blob that says nothing about which end the head is at, so a
@@ -485,6 +549,10 @@ class Training(unittest.TestCase):
             test_id = te[0].take_id
             meta = json.loads((root / 'run' / 'predictions' / f'{test_id}.json').read_text())
             self.assertFalse(meta['in_training'])
+            # ... with the postures of the model's skeleton beside them (playback's model lane and labels)
+            pst = json.loads((root / 'run' / 'predictions' / f'{test_id}.posture.json').read_text())
+            self.assertEqual((pst['format'], pst['source']), ('mde-posture', 'model run'))
+            self.assertTrue(pst['segments'])
             self.assertEqual(len(meta['off_mat_s']), 1)                        # B leaves the mat once
             # the take's score counts the same frames as the test (>= min_joint_fraction of the joints) ...
             self.assertAlmostEqual(meta['metrics']['mpjpe_mm'], result['test']['mpjpe_mm'], delta=0.2)
@@ -538,7 +606,7 @@ class Training(unittest.TestCase):
             b = make_take(root / 'sessions', seconds=15, registered=True, subject='B', phase=1.3)
             write_fitted_mat(a, dx=0.03, dy=0.01)
             write_fitted_mat(b, dx=-0.02, dy=-0.01, yaw_deg=2.0)
-            cfg = train.load_config(train.DEFAULT_CONFIG, [
+            cfg = train.load_config(train.ML / 'configs' / 'cnn.json', [   # written for the CNN
                 f'data.calibration="{calib}"', 'data.frame="tag:1"', 'data.mat_align={}', 'train.epochs=2',
                 'train.device="cpu"', 'model.width=8', 'model.hidden=64', 'augment.mirror.flips=["sides"]'])
             tds = train.load_takes([root / 'sessions'], cfg)
@@ -559,6 +627,51 @@ class Training(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn('"mpjpe_mm"', out.getvalue())
 
+    def test_hand_contact_output_and_joint_weights(self):
+        from mat2pose import evaluate, posture, train
+        for name, extra in (('cnn', ['model.hidden=64']),
+                            ('voxel', ['model.vol_channels=8', 'model.global_channels=8', 'model.voxel_m=0.15'])):
+            with self.subTest(model=name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                calib = root / 'calibration'
+                write_registration(calib)
+                make_take(root / 'sessions', seconds=20, registered=True, subject='A')
+                make_take(root / 'sessions', seconds=12, registered=True, subject='B', phase=1.3)
+                cfg = train.load_config(train.DEFAULT_CONFIG, [
+                    f'data.calibration="{calib}"', 'data.frame="mat"', 'train.epochs=3', 'train.device="cpu"',
+                    f'model.name="{name}"', 'model.width=8', 'augment.mirror.flips=["sides"]',
+                    'train.support_weight=0.5', 'train.joint_weights={"left_wrist": 2, "right_wrist": 2}'] + extra)
+                tds = train.load_takes([root / 'sessions'], cfg)
+                tr, te = dataset.split_takes(tds, 'subject', ['B'])
+                logs = []
+                result = train.train_one(tr, te, cfg, root / 'run', log=logs.append)
+                self.assertIn('joint weights: left_wrist 2, right_wrist 2', logs)
+                self.assertTrue(any(m.startswith('hand contact output: hand_left') for m in logs), logs)
+                # the template's forearms lie flat on the mattress, hands never push: the output learns both
+                sup = result['test']['support']
+                self.assertEqual(list(sup), list(posture.SUPPORT))
+                self.assertEqual((sup['forearm_left']['on_share'], sup['hand_left']['on_share']), (1.0, 0.0))
+                self.assertGreater(sup['forearm_left']['frames'], 50)
+                self.assertGreaterEqual(sup['forearm_left']['output']['recall'], 0.9)
+                self.assertGreaterEqual(sup['hand_left']['output']['specificity'], 0.9)
+                self.assertEqual(sup['forearm_left']['gate_on_skeleton']['tp'] + sup['forearm_left']['gate_on_skeleton']['fn'],
+                                 sup['forearm_left']['frames'])
+                # saved, reloaded with the output, and its probabilities written beside the playback predictions
+                net, ck = evaluate.load_model(root / 'run' / 'model.pt', 'cpu')
+                self.assertEqual((ck['support'], net.n_support), (list(posture.SUPPORT), 4))
+                ds = dataset.WindowDataset(te, ck['config'])
+                pred, y, w, s = train.predict_all(net, ds, 'cpu')
+                self.assertEqual(s['p'].shape, (len(ds), 4))
+                self.assertAlmostEqual(metrics.mpjpe(pred, y, w), result['test']['mpjpe_mm'], delta=0.2)
+                test_id = te[0].take_id
+                meta = json.loads((root / 'run' / 'predictions' / f'{test_id}.json').read_text())
+                p = np.load(root / 'run' / 'predictions' / f'{test_id}.support.npy')
+                self.assertEqual(p.shape, (meta['frames'], 4))
+                self.assertTrue(((p >= 0) & (p <= 1)).all())
+                self.assertTrue((root / 'run' / 'predictions' / f'{test_id}.posture.json').exists())
+        with self.assertRaises(ValueError):
+            train.joint_weight_vector({'joint_weights': {'left_hand': 2}}, list(TEMPLATE))
+
     def test_model_with_height_and_weight(self):
         from mat2pose import evaluate, train
         with tempfile.TemporaryDirectory() as td:
@@ -569,7 +682,7 @@ class Training(unittest.TestCase):
             make_take(root / 'sessions', seconds=12, registered=True, subject='B', phase=1.3)
             (root / 'sessions' / 'subjects.json').write_text(json.dumps({'A': {'height_cm': 175, 'weight_kg': 70},
                                                                          'B': {'height_cm': 160, 'weight_kg': 55}}))
-            cfg = train.load_config(train.DEFAULT_CONFIG, [
+            cfg = train.load_config(train.ML / 'configs' / 'cnn.json', [   # written for the CNN
                 f'data.calibration="{calib}"', 'data.frame="mat"', 'train.epochs=2', 'train.device="cpu"', 'model.width=8',
                 'model.hidden=32', 'model.body=["height", "weight"]'])
             tds = train.load_takes([root / 'sessions'], cfg)

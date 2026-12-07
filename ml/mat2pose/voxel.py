@@ -22,6 +22,11 @@ the heatmap term gives every voxel near the answer a direct signal. Also: a lear
 fresh model starts at the mean-pose baseline like the CNN; dilated 3D convolutions so information under the mat
 reaches feet ~50 cm beyond its edge.
 
+Hand contact (n_support, train.support_weight): for each side, the decoder's features are averaged under where
+the model's own wrist and elbow heatmaps put that arm (the heatmaps detached, so this never moves the joints), and
+with the global summary go through a small layer shared by both sides -> (hand pushing, forearm pressed in). So the
+answer can come from the pressure under the hand, not only from the predicted wrist height.
+
 The volume is laid out in MAT axes (x along the columns, y along the rows, z the mat normal), placed by the average
 mat registration of the training takes in the training frame; outputs are brought back to the training frame. In
 the 'mat' training frame that placement is the identity.
@@ -61,9 +66,15 @@ class VoxelPose(nn.Module):
     def __init__(self, in_channels, n_joints, rows=18, cols=64, width=32, mean_pose=None, scale=1.0, n_body=0,
                  body_hidden=32, mat_R=None, mat_origin=None, mat_size=(1.6, 0.45), vol_lo=(-0.15, -0.65, -1.05),
                  vol_shape=(22, 16, 17), voxel_m=0.10, vol_channels=32, global_channels=32, prior_sigma_m=0.15,
-                 heatmap_weight=1.0, target_sigma_m=None, decoder='2d', **_unused):
+                 heatmap_weight=1.0, target_sigma_m=None, decoder='2d', n_support=0, support_joints=None,
+                 support_hidden=64, **_unused):
         super().__init__()
         self.n_joints, self.n_body = n_joints, n_body
+        self.n_support = int(n_support)
+        self.support_logits = None
+        if self.n_support and (self.n_support != 4 or not support_joints or len(support_joints) != 4):
+            raise ValueError('voxel hand contact: n_support 4 with support_joints [left wrist, right wrist, left '
+                             'elbow, right elbow] (joint indices)')
         self.enc1 = block(in_channels, width)                         # 18 x 64, 2.5 cm cells
         self.enc2 = nn.Sequential(nn.MaxPool2d(2), block(width, 2 * width))   # 9 x 32, 5 cm cells: lifted
         self.enc3 = nn.Sequential(nn.MaxPool2d(2), block(2 * width, 4 * width))  # 4 x 16: global summary
@@ -116,6 +127,12 @@ class VoxelPose(nn.Module):
             self.head = nn.Conv2d(vc2, n_joints * nz, 1)
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
+        if self.n_support:
+            fc = vc if decoder == '3d' else 4 * vc
+            self.register_buffer('support_joints', torch.as_tensor(support_joints, dtype=torch.long))
+            self.support = nn.Sequential(nn.Linear(2 * fc + global_channels, support_hidden), nn.LeakyReLU(0.1),
+                                         nn.Linear(support_hidden, 2))
+        self._feats = None
         # per-joint prior: a Gaussian around the training mean pose (log-density), learnable
         mp = torch.zeros(n_joints, 3) if mean_pose is None else torch.as_tensor(mean_pose, dtype=torch.float32)
         mq = (mp - o) @ R.T                                           # mean pose in mat axes
@@ -145,18 +162,38 @@ class VoxelPose(nn.Module):
             vol = torch.cat([under[:, :, None].expand(-1, -1, nz, -1, -1),
                              g[:, :, None, None, None].expand(-1, -1, nz, ny, nx),
                              self.where.expand(B, -1, -1, -1, -1)], 1)
-            return self.head(self.dec(vol)).flatten(2) + self.prior[None]
+            d = self.dec(vol)
+            self._feats = (d.flatten(2), g) if self.n_support else None     # (B, vc, N)
+            return self.head(d).flatten(2) + self.prior[None]
         plane = torch.cat([under, g[:, :, None, None].expand(-1, -1, ny, nx),
                            self.where[:, [0, 1, 3], 0].expand(B, -1, -1, -1)], 1)
-        out = self.head(self.dec(plane))                              # (B, J * nz, ny, nx)
+        d = self.dec(plane)
+        self._feats = (d.flatten(2), g) if self.n_support else None         # (B, 4 vc, ny * nx)
+        out = self.head(d)                                            # (B, J * nz, ny, nx)
         return out.view(B, self.n_joints, nz * ny * nx) + self.prior[None]
 
     def forward(self, x, body=None):
         logits = self.heatmaps(x, body)
         self._last = logits if self.training else None
         p = torch.softmax(logits, dim=-1)                             # (B, J, N)
+        if self.n_support:
+            self.support_logits = self._support(p)
         q = p @ self.centres                                          # (B, J, 3) in mat axes
         return q @ self.mat_R + self.mat_origin                       # back to the training frame
+
+    def _support(self, p):
+        """(B, 4) hand-contact logits in posture.SUPPORT order (hand left, hand right, forearm left, right)."""
+        feats, g = self._feats
+        self._feats = None
+        B = p.shape[0]
+        a = p.detach()[:, self.support_joints]                       # (B, 4, N): l wrist, r wrist, l elbow, r elbow
+        if self.decoder == '2d':
+            nx, ny, nz = self.vol_shape
+            a = a.view(B, 4, nz, ny * nx).sum(2)                      # where in the bed plane, any height
+        att = torch.einsum('bcn,bkn->bkc', feats, a)                  # (B, 4, C): features under each joint
+        sides = torch.stack([torch.cat([att[:, 0], att[:, 2], g], 1), torch.cat([att[:, 1], att[:, 3], g], 1)], 1)
+        out = self.support(sides)                                     # (B, 2 sides, 2: hand, forearm)
+        return torch.cat([out[:, :, 0], out[:, :, 1]], 1)
 
     def aux_loss(self, y, w):
         """Heatmap supervision for the last training forward pass: KL(Gaussian blob at the true joint || heatmap),

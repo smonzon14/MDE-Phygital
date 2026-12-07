@@ -19,7 +19,7 @@ import sys
 import numpy as np
 
 from . import dataset as ds_mod, metrics, predictions, takes as takes_mod
-from .train import device_for, load_takes, predict
+from .train import device_for, load_takes, predict, predict_all
 
 
 def load_model(path, device):
@@ -70,9 +70,9 @@ def main(argv=None):
         runs = args.model.resolve().parent
         name = runs.name if runs.parent.name == 'runs' else f'{runs.parent.name}/{runs.name}'
         ds_play = ds_mod.WindowDataset(tds, cfg, train=False, min_joint_fraction=0.0)    # partial skeletons too
-        pp, _, _ = predict(net, ds_play, device)
+        pp, _, _, psup = predict_all(net, ds_play, device)
         for path in predictions.write_dataset(runs / 'predictions', ds_play, pp, name, ck.get('train_takes') or [],
-                                              joints, cfg):
+                                              joints, cfg, support=None if psup is None else psup['p']):
             print(f'playback: {path}')
     if args.predictions:
         with open(args.predictions, 'w', newline='') as f:

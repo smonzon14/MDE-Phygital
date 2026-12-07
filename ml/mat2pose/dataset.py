@@ -28,6 +28,11 @@ def data_settings(cfg):
     return dict(DATA_DEFAULTS, **(cfg.get('data') or {}))
 
 
+def support_on(cfg):
+    """train.support_weight > 0: the model also learns hand contact (posture.SUPPORT), so samples carry it."""
+    return float((cfg.get('train') or {}).get('support_weight') or 0) > 0
+
+
 def body_features(cfg):
     """The model.body list (e.g. ["height", "weight"]); [] = the model sees pressure only."""
     feats = list((cfg.get('model') or {}).get('body') or [])
@@ -92,17 +97,20 @@ def sample_index(td, window, target, stride, min_fraction, in_contact=None):
 
 
 def take_contact(td, cfg):
-    """(n,) bool for one take: the window ending at (or centred on) each frame has contact; None = no gate."""
+    """(n,) bool for one take: the window ending at (or centred on) each frame has a touch (contact.py: someone
+    touching the mat, or on it); None = no gate."""
     s = contact.settings(cfg)
     if s is None:
         return None
     d = data_settings(cfg)
-    return contact.window_contact(contact.frame_contact(td.frames, s), *window_shape(d['window'], d['target']))
+    return contact.window_contact(contact.frame_touch(td.frames, s), *window_shape(d['window'], d['target']))
 
 
 class WindowDataset:
     """Indexable: item k -> dict(x (channels, R, C) float32, y (J, 3) float32, w (J,) float32, take, frame), plus
-    b (F,) float32, the subject's body features, when model.body asks for them.
+    b (F,) float32, the subject's body features, when model.body asks for them; s, sk (4,) float32, hand contact
+    (posture.SUPPORT, from the target skeleton after augmentation) and whether it is known, when
+    train.support_weight > 0 (takes without a mat registration: unknown).
     y is in metres in the take's frame; weights are 0 where the joint is missing (y then holds 0).
     Only windows with someone on the mat (data.contact, see contact.py); off_mat counts the labelled windows left
     out for that. The share of joints the camera skeleton must have at the target is data.min_joint_fraction, or
@@ -138,6 +146,13 @@ class WindowDataset:
         self.body_feats = body_features(cfg)
         check_body(takes, self.body_feats)
         self.body = [body_vector(td.body, self.body_feats) if self.body_feats else None for td in takes]
+        self.support_up = None
+        if support_on(cfg):
+            from . import posture
+            self.support_up = [None if td.mat is None else
+                               posture.up_sign(td.mat.to_mat(np.where((td.target_w > 0)[..., None], td.target_xyz,
+                                                                      np.nan)), {n: i for i, n in enumerate(td.joints)})
+                               for td in takes]
 
     def __len__(self):
         return len(self.items)
@@ -155,8 +170,16 @@ class WindowDataset:
         if self.aug is not None:
             x, y, w = self.aug(x, y, w, geometry=td.mat, circuit=td.circuit, saturation_mv=td.saturation_mv)
         xin = clean.encode(x, self.clean, td.saturation_mv, td.circuit)
+        item = {}
+        if self.support_up is not None:
+            if self.support_up[t] is None:
+                item['s'] = item['sk'] = np.zeros(4, dtype=np.float32)
+            else:
+                from . import posture
+                lab, kn = posture.support_targets(y, w, td.mat, td.joints, up=self.support_up[t])
+                item['s'], item['sk'] = lab[0], kn[0]
         y = np.nan_to_num(np.asarray(y, dtype=np.float32))
-        item = {'x': xin, 'y': y, 'w': np.asarray(w, dtype=np.float32), 'take': t, 'frame': i}
+        item.update({'x': xin, 'y': y, 'w': np.asarray(w, dtype=np.float32), 'take': t, 'frame': i})
         if self.body_feats:
             bj = self.body_jitter
             noisy = self.train and bj['p'] > 0 and self.rng.random() < bj['p']

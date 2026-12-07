@@ -8,6 +8,12 @@
 
 Every run writes runs/<time>_<name>/: config.json (as used), model.pt, metrics.json (test metrics next to the
 mean-pose baseline: a model that can't beat predicting the average pose has learned nothing), log.txt.
+
+train.joint_weights ({"left_wrist": 2, ...}): multiplies those joints' weight in the coordinate loss (and the voxel
+heatmap loss); the rest stay 1. train.support_weight (> 0): the model also learns hand contact per frame (which hand
+pushes on the mattress, which forearm is pressed into it: posture.SUPPORT), against the gate posture.py applies to
+the camera skeleton, with that weight on its cross-entropy; the test metrics then compare it with the same gate on
+the model's own skeleton, and playback's posture labels use it for the arms.
 """
 from __future__ import annotations
 
@@ -21,12 +27,13 @@ import time
 
 import numpy as np
 
-from . import dataset as ds_mod, metrics, predictions, skeleton, takes as takes_mod
+from . import dataset as ds_mod, metrics, posture, predictions, skeleton, takes as takes_mod
 
 ML = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ML / 'configs' / 'baseline.json'
 TRAIN_DEFAULTS = {'epochs': 40, 'batch_size': 64, 'lr': 1e-3, 'weight_decay': 1e-4, 'patience': 8,
-                  'val_fraction': 0.1, 'bone_weight': 1.0, 'seed': 0, 'device': 'auto'}
+                  'val_fraction': 0.1, 'bone_weight': 1.0, 'seed': 0, 'device': 'auto', 'joint_weights': None,
+                  'support_weight': 0.0}
 MODEL_DEFAULTS = {'name': 'cnn', 'width': 32, 'hidden': 512, 'dropout': 0.2}
 
 
@@ -74,9 +81,16 @@ def load_takes(roots, cfg, include=None, exclude=None, log=print):
 
 
 def predict(model, ds, device, batch=256):
+    """(pred, y, w) for every item of ds."""
+    return predict_all(model, ds, device, batch)[:3]
+
+
+def predict_all(model, ds, device, batch=256):
+    """(pred, y, w, support) for every item of ds; support = {'p': (n, K) probabilities, 's', 'sk': the dataset's
+    targets and whether known, or None} when the model has a hand-contact output, else None."""
     import torch
     model.eval()
-    preds, ys, ws = [], [], []
+    preds, ys, ws, sp, st, sk = [], [], [], [], [], []
     with torch.no_grad():
         for k in range(0, len(ds), batch):
             items = [ds[j] for j in range(k, min(len(ds), k + batch))]
@@ -85,9 +99,54 @@ def predict(model, ds, device, batch=256):
             preds.append(model(x, b).cpu().numpy())
             ys.append(np.stack([it['y'] for it in items]))
             ws.append(np.stack([it['w'] for it in items]))
+            if getattr(model, 'support_logits', None) is not None:
+                sp.append(torch.sigmoid(model.support_logits).cpu().numpy())
+                if 's' in items[0]:
+                    st.append(np.stack([it['s'] for it in items]))
+                    sk.append(np.stack([it['sk'] for it in items]))
     if not preds:
-        return np.zeros((0, 0, 3)), np.zeros((0, 0, 3)), np.zeros((0, 0))
-    return np.concatenate(preds), np.concatenate(ys), np.concatenate(ws)
+        return np.zeros((0, 0, 3)), np.zeros((0, 0, 3)), np.zeros((0, 0)), None
+    support = None
+    if sp:
+        support = {'p': np.concatenate(sp), 's': np.concatenate(st) if st else None,
+                   'sk': np.concatenate(sk) if sk else None}
+    return np.concatenate(preds), np.concatenate(ys), np.concatenate(ws), support
+
+
+def joint_weight_vector(tc, joints):
+    """(J,) float32 per-joint loss multipliers from train.joint_weights, or None."""
+    jw = tc.get('joint_weights') or {}
+    if not jw:
+        return None
+    unknown = [n for n in jw if n not in joints]
+    if unknown:
+        raise ValueError(f'train.joint_weights: unknown joint(s) {", ".join(map(repr, unknown))} (joints: '
+                         f'{", ".join(joints)})')
+    return np.array([float(jw.get(n, 1.0)) for n in joints], dtype=np.float32)
+
+
+def support_report(ds, pred, support, joints):
+    """Hand contact on a test set, per output (posture.SUPPORT), over the frames whose target says: the model's
+    own output, and the gate posture.py uses applied to the model's predicted skeleton (what you get without the
+    output). Balanced accuracy = mean of the hit rates on contact and no-contact frames."""
+    gate = np.zeros_like(support['p'])
+    take_of = np.array([t for t, _, _ in ds.items])
+    for t in np.unique(take_of):
+        td = ds.takes[t]
+        k = take_of == t
+        if td.mat is None or ds.support_up is None or ds.support_up[t] is None:
+            continue
+        gate[k] = posture.support_targets(pred[k], np.ones(pred[k].shape[:2]), td.mat, joints,
+                                          up=ds.support_up[t])[0]
+    out = {}
+    for i, name in enumerate(posture.SUPPORT):
+        known = support['sk'][:, i] > 0
+        truth = support['s'][known, i] > 0.5
+        row = {'frames': int(known.sum()), 'on_share': round(float(truth.mean()), 3) if known.any() else None}
+        for key, guess in (('output', support['p'][known, i] >= 0.5), ('gate_on_skeleton', gate[known, i] > 0.5)):
+            row[key] = metrics.binary(guess, truth)
+        out[name] = row
+    return out
 
 
 def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
@@ -122,6 +181,15 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     R, C = fit_takes[0].frames.shape[1:]
     feats = ds_train.body_feats
     extra = model_mod.extra_kwargs(mc, fit_takes, ys, ws)
+    jw = joint_weight_vector(tc, joints)
+    sw = float(tc.get('support_weight') or 0)
+    if sw > 0:
+        need = ['left_wrist', 'right_wrist', 'left_elbow', 'right_elbow']
+        if any(n not in joints for n in need):
+            raise ValueError(f'train.support_weight needs the joints {", ".join(need)}')
+        extra['n_support'] = len(posture.SUPPORT)
+        if mc['name'] == 'voxel':
+            extra['support_joints'] = [joints.index(n) for n in need]
     net = model_mod.build(mc['name'], in_channels=ds_train.channels, n_joints=len(joints), rows=R, cols=C,
                           width=mc['width'], hidden=mc['hidden'], dropout=mc['dropout'],
                           mean_pose=mean_pose, scale=scale, n_body=len(feats), **extra).to(device)
@@ -131,7 +199,12 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, tc['epochs']))
     loader = DataLoader(ds_train, batch_size=tc['batch_size'], shuffle=True, drop_last=False,
                         collate_fn=lambda items: {k: torch.from_numpy(np.stack([it[k] for it in items]))
-                                                  for k in ('x', 'y', 'w', 'b') if k in items[0]})
+                                                  for k in ('x', 'y', 'w', 'b', 's', 'sk') if k in items[0]})
+    if jw is not None:
+        log('joint weights: ' + ', '.join(f'{n} {v:g}' for n, v in zip(joints, jw) if v != 1))
+    if sw > 0:
+        log(f'hand contact output: {", ".join(posture.SUPPORT)}, weight {sw:g}')
+    jw_t = None if jw is None else torch.as_tensor(jw, device=device)
     if ds_mod.contact.settings(cfg) is not None:
         log(f'off the mat (no contact in the window), left out: train {ds_train.off_mat}, val {ds_val.off_mat}, '
             f'test {ds_test.off_mat} windows')
@@ -146,9 +219,12 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
         for b in loader:
             x, y, w = b['x'].to(device), b['y'].to(device), b['w'].to(device)
             pred = net(x, b['b'].to(device) if 'b' in b else None)
-            loss = model_mod.masked_loss(pred, y, w) + tc['bone_weight'] * model_mod.bone_loss(pred, bones, ranges)
+            wl = w if jw_t is None else w * jw_t
+            loss = model_mod.masked_loss(pred, y, wl) + tc['bone_weight'] * model_mod.bone_loss(pred, bones, ranges)
             if hasattr(net, 'aux_loss'):                 # voxel: heatmap supervision
-                loss = loss + net.aux_loss(y, w)
+                loss = loss + net.aux_loss(y, wl)
+            if sw > 0:
+                loss = loss + sw * model_mod.support_loss(net.support_logits, b['s'].to(device), b['sk'].to(device))
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -176,22 +252,28 @@ def train_one(train_takes, test_takes, cfg, out_dir, log=print, run_name=None):
               'contact': ds_mod.contact.settings(cfg),
               'off_mat_windows': {'train': ds_train.off_mat, 'val': ds_val.off_mat, 'test': ds_test.off_mat}}
     if len(ds_test):
-        tp, ty, tw = predict(net, ds_test, device)
+        tp, ty, tw, tsup = predict_all(net, ds_test, device)
         result['test'] = metrics.report(tp, ty, tw, joints)
+        if tsup is not None and tsup['s'] is not None:
+            result['test']['support'] = support_report(ds_test, tp, tsup, joints)
+            log('hand contact, balanced accuracy (output / gate on the predicted skeleton): ' + ', '.join(
+                f"{k} {v['output']['balanced_accuracy']} / {v['gate_on_skeleton']['balanced_accuracy']}"
+                for k, v in result['test']['support'].items()))
         base = np.broadcast_to(mean_pose, ty.shape)
         result['mean_pose_baseline'] = metrics.report(base, ty, tw, joints)
         log(f"test MPJPE {result['test']['mpjpe_mm']} mm (mean-pose baseline "
             f"{result['mean_pose_baseline']['mpjpe_mm']} mm), PA-MPJPE {result['test']['pa_mpjpe_mm']} mm")
         ds_play = ds_mod.WindowDataset(test_takes, cfg, train=False, min_joint_fraction=0.0)   # partial skeletons too
-        pp, _, _ = predict(net, ds_play, device)
+        pp, _, _, psup = predict_all(net, ds_play, device)
         predictions.write_dataset(out_dir / 'predictions', ds_play, pp, run_name or out_dir.name,
-                                  result['train_takes'], joints, cfg)
+                                  result['train_takes'], joints, cfg, support=None if psup is None else psup['p'])
         log(f"predictions for playback: {out_dir / 'predictions'}")
     out_dir.mkdir(parents=True, exist_ok=True)
     torch.save({'state_dict': net.state_dict(), 'config': cfg, 'joints': joints, 'channels': ds_train.channels,
                 'rows': R, 'cols': C, 'frame': fit_takes[0].frame, 'mean_pose': mean_pose, 'scale': scale,
                 'bones': bones, 'bone_ranges': ranges, 'train_takes': result['train_takes'],
-                'body_features': feats, 'model_kwargs': extra, 'mat_align': align},
+                'body_features': feats, 'model_kwargs': extra, 'mat_align': align,
+                'support': list(posture.SUPPORT) if sw > 0 else None},
                out_dir / 'model.pt')
     (out_dir / 'metrics.json').write_text(json.dumps(result, indent=2) + '\n')
     return result

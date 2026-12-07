@@ -7,6 +7,10 @@ cameras have, or is NaN). The take's metrics in the .json count only the frames 
 data.min_joint_fraction of the joints, like the run's test metrics, so they stay comparable. The dashboard's take playback (▶ in Recent takes)
 lists them under Model and draws the predicted skeleton over the camera one.
 
+A model with a hand-contact output (train.support_weight) also gets <take_id>.support.npy: float32 (n, 4), the
+probability per frame (same order as the .bin) of each of posture.SUPPORT (hand left / right pushing on the
+mattress, forearm left / right pressed into it), by the skeleton's own left / right labels.
+
 The joints are converted back to the take's own world frame (the one its pose3d.csv and cameras.json use),
 whatever frame the model trained in, so playback needs no calibration of its own.
 """
@@ -16,6 +20,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import struct
+import sys
 
 import numpy as np
 
@@ -34,15 +39,18 @@ def frame_errors_mm(pred, y, w):
     return out * 1000.0
 
 
-def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, off_mat_s=None, labels=None):
+def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, off_mat_s=None, labels=None,
+          support=None):
     """pred (n, J, 3) in the training frame for td's frames (indices). off_mat_s: [[start, end], ...] seconds
     where nobody touches the mat (no prediction there by design). labels: how many of the frames the metrics
-    count (see write_dataset). Returns the .bin path."""
+    count (see write_dataset). support (n, 4): the model's hand-contact probabilities, if it has them. Returns the
+    .bin path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = np.asarray(frames)
     order = np.argsort(frames, kind='stable')
     frames, pred = frames[order], np.asarray(pred)[order]
+    support = None if support is None else np.asarray(support, dtype=np.float32)[order]
     err = frame_errors_mm(pred, td.target_xyz[frames], td.target_w[frames])
     world = td.to_world(pred)
     n, j = pred.shape[:2]
@@ -60,20 +68,34 @@ def write(out_dir, td, frames, pred, run, in_training, metrics=None, cfg=None, o
             'labels': labels or {},
             'created_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'layout': LAYOUT}
     (out_dir / f'{td.take_id}.json').write_text(json.dumps(meta, indent=2) + '\n')
+    sup_path = out_dir / f'{td.take_id}.support.npy'
+    if support is not None:
+        np.save(sup_path, support)
+    elif sup_path.exists():                                 # an older model's, not this one's
+        sup_path.unlink()
+    # the postures and movement events of the model's skeleton (posture.py), for playback's model lane and labels;
+    # a convenience, so it never fails the run
+    try:
+        from . import posture
+        posture.write_for_prediction(out_dir / f'{td.take_id}.posture.json', td, frames, pred, run, cfg, support)
+    except Exception as e:                                  # noqa: BLE001
+        print(f'posture labels for {td.take_id} not written: {e}', file=sys.stderr)
     return path
 
 
-def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg, score_fraction=None):
+def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg, score_fraction=None, support=None):
     """Split a WindowDataset's predictions by take and write each. The metrics count the frames whose camera
-    skeleton has at least score_fraction of the joints (default data.min_joint_fraction). Returns the paths."""
+    skeleton has at least score_fraction of the joints (default data.min_joint_fraction). support (n, 4): the
+    model's hand-contact probabilities per item, if any. Returns the paths."""
     from . import contact, dataset, metrics
     by_take = {}
-    for (t, i, _), p in zip(ds.items, pred):
-        by_take.setdefault(t, ([], []))
+    for k, ((t, i, _), p) in enumerate(zip(ds.items, pred)):
+        by_take.setdefault(t, ([], [], []))
         by_take[t][0].append(i)
         by_take[t][1].append(p)
+        by_take[t][2].append(k)
     paths = []
-    for t, (frames, ps) in by_take.items():
+    for t, (frames, ps, ks) in by_take.items():
         td = ds.takes[t]
         ps = np.stack(ps)
         frames = np.asarray(frames)
@@ -90,5 +112,6 @@ def write_dataset(out_dir, ds, pred, run, train_take_ids, joints, cfg, score_fra
         paths.append(write(out_dir, td, frames, ps, run, td.take_id in set(train_take_ids),
                            {k: rep[k] for k in ('frames', 'mpjpe_mm', 'pa_mpjpe_mm', 'pck@100mm', 'pck@150mm',
                                                 'per_axis_mm', 'per_joint_mm') if k in rep}, cfg,
-                           contact.off_intervals(td.t_mid_ns / 1e9, on) if on is not None else [], labels))
+                           contact.off_intervals(td.t_mid_ns / 1e9, on) if on is not None else [], labels,
+                           None if support is None else np.asarray(support)[ks]))
     return paths

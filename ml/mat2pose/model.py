@@ -9,6 +9,11 @@ maps): model.name "voxel" (voxel.py) does that.
 With model.body (e.g. the subject's height and weight, see dataset.BODY_FEATURES), those few numbers go through a
 small layer and join the pressure features at the head: the model can then size the skeleton to the person
 instead of averaging over everyone. Without it the network (and its saved weights) is exactly as before.
+
+With n_support (train.support_weight, see train.py), a model also says per frame whether each hand pushes on the
+mattress and each forearm is pressed into it (posture.SUPPORT), as logits in `support_logits` after every forward
+pass. The CNN reads them off its hidden layer; trained against the same geometric gate posture.py applies to the
+camera skeleton. Without it, again, nothing changes.
 """
 from __future__ import annotations
 
@@ -23,10 +28,12 @@ def block(cin, cout):
 
 class PressureCNN(nn.Module):
     def __init__(self, in_channels, n_joints, rows=18, cols=64, width=32, hidden=512, dropout=0.2,
-                 mean_pose=None, scale=1.0, n_body=0, body_hidden=32):
+                 mean_pose=None, scale=1.0, n_body=0, body_hidden=32, n_support=0, **_unused):
         super().__init__()
         self.n_joints = n_joints
         self.n_body = n_body
+        self.n_support = int(n_support)
+        self.support_logits = None
         self.features = nn.Sequential(block(in_channels, width), nn.MaxPool2d(2),
                                       block(width, 2 * width), nn.MaxPool2d(2),
                                       block(2 * width, 4 * width), nn.MaxPool2d(2))
@@ -39,6 +46,8 @@ class PressureCNN(nn.Module):
                                   nn.Linear(hidden, n_joints * 3))
         nn.init.zeros_(self.head[-1].weight)
         nn.init.zeros_(self.head[-1].bias)
+        if self.n_support:
+            self.support = nn.Linear(hidden, self.n_support)
         mp = torch.zeros(n_joints, 3) if mean_pose is None else torch.as_tensor(mean_pose, dtype=torch.float32)
         self.register_buffer('mean_pose', mp)
         self.register_buffer('scale', torch.tensor(float(scale)))
@@ -49,7 +58,10 @@ class PressureCNN(nn.Module):
             if body is None:
                 raise ValueError('this model needs the body features (model.body) with every input')
             z = torch.cat([z, self.body(body)], dim=1)
-        out = self.head(z).view(-1, self.n_joints, 3)
+        h = self.head[:-1](z)
+        out = self.head[-1](h).view(-1, self.n_joints, 3)
+        if self.n_support:
+            self.support_logits = self.support(h)
         return self.mean_pose + self.scale * out
 
 
@@ -81,6 +93,12 @@ def masked_loss(pred, y, w, beta=0.02):
     """Smooth L1 per coordinate (metres; quadratic under 2 cm), weighted per joint, missing joints ignored."""
     err = nn.functional.smooth_l1_loss(pred, y, beta=beta, reduction='none').sum(-1)
     return (err * w).sum() / w.sum().clamp_min(1e-6)
+
+
+def support_loss(logits, s, known):
+    """Binary cross-entropy of the hand-contact logits (B, K) against s (B, K) in 0/1, where known (B, K) > 0."""
+    bce = nn.functional.binary_cross_entropy_with_logits(logits, s, reduction='none')
+    return (bce * known).sum() / known.sum().clamp_min(1.0)
 
 
 def bone_loss(pred, bones, ranges):
