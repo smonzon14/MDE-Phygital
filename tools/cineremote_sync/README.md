@@ -223,6 +223,21 @@ The **Live 3D** card under the mat shows the person in 3D while you watch, with 
 - It runs only while a dashboard tab shows it: hide the tab, collapse the card or switch it off, and it stops. It lowers its frame rate when the Mac is busy, and while a take records.
 - Drag to turn the view, scroll to zoom, shift-drag to pan, double-click to reset.
 
+## The Live page
+
+The **Live** tab at the top (next to **Capture**, or `http://127.0.0.1:8765/live`) shows what the mat model makes of the mat right now:
+- **Now:** the posture (lying on back / side / stomach, reclined, sitting in bed or at the edge, standing, off the mat), how long it has lasted, the trunk angle and hip height.
+- **3D view:** the mat with its pressure and the model's skeleton (violet). Tick **camera skeleton** to also draw what the two cameras see (live 3D, which then keeps running) and the posture their skeleton gives, to compare.
+- **Movements:** turns, sitting up, lying down, standing up, leaving the bed and coming back, and attempts to rise. ⚠ marks getting out of bed (standing up, leaving the bed, trying to stand): the alerts a carer would want.
+- **Replays:** click a movement (or its mark on the timeline) to replay it: the mat and the model's skeleton from a few seconds before to a few after, at ¼×, ½× or 1×, with its measurements grouped as times, angles and effort (a stand-up: the forward lean and the rise, the peak lean, hands on the mattress, hip speed; a sit-up: trunk up, to the edge, peak trunk speed, rolled first; a sit-down: the descent, how fast the mat took the weight, the forward lean, hands), and a chart of the trunk angle, hip height, mat load and hands on the mattress with the movement's phases. Hover a measurement's name for what it means. When a take was recording at the time, a link opens its playback (videos) there. `/live#replay=<event time>` opens one directly.
+- **Timeline:** the posture over the last 5 min, 15 min or hour, with the movements marked.
+
+How it works:
+- The model is a trained mat2pose run (`ml/runs/<run>/model.pt`; the newest `all_takes` run unless another is picked at the bottom of the page or given with `--live-model`). It runs in `ml/.venv` as a separate process (`ml/mat2pose/stream.py`) and gets every mat frame.
+- It makes the same predictions playback shows for a recorded take: each frame once the 4 frames after it have arrived, so the skeleton runs about 0.3 s behind the mat. With nobody on the mat it shows "Off the mat" rather than a guess. Postures and movements are `ml/mat2pose/posture.py` over the last two minutes.
+- Positions come from the newest take's `mat.json` (fitted by `python -m mat2pose.matfit --write`), else `calibration/mat.json`. If the mat has moved since, process a new take.
+- It runs while a Live page is open and for 10 minutes after, keeping the last hour of postures and the last 40 movements with their replays (until the recorder restarts). A replay is cut from the last 150 s of mat frames once the seconds after the movement have arrived (the list says "recording…" until then). The model has no skeleton while nobody is on the mat, so a stand-up's rise and a sit-down's descent show only in a take's playback, from the cameras. It uses about 2 ms of one core per frame.
+
 ## Playing back a take
 
 **▶** next to a take in Recent takes plays it back:
@@ -247,6 +262,8 @@ Controls: **space** plays and pauses; **←/→** step a frame, **shift+←/→*
 | Room | Temperature and humidity from the board's BME280 |
 | Recent takes | Every take folder, newest take id first: duration, frames, HR rows, each camera, warnings, and a progress bar per stage (copies, 2D pose, calibration, 3D). **+ subject** (or the name) under a take sets who was on the mat; **▶** plays a take back (with **Model**, a trained model's skeleton next to the cameras'); click a take id to show its folder in Finder; **Open folder** shows `sessions/`, **Get clips** fetches clips still on the phones |
 | Phones | Connect, password, Identify, Add camera by IP, camA / camB assignment |
+
+**Light and dark.** The ☀ / ☾ button at the right of the top bar (also on the Live page and the full viewer) switches between the dark theme and a light one in the Leva palette (salmon, cream, blue, warm background, navy text). The choice is kept in this browser and follows across open tabs; with none saved, the pages follow the Mac's appearance. In the light theme the 3D views turn light and the mat colour scales run the other way (no load pale, more pressure darker: **Leva: cream → navy**); the camera previews and playback's videos stay dark.
 
 The full mat viewer is still at http://127.0.0.1:8765/viewer?bridge=1. The dashboard's previews close while its browser tab is hidden. Keep at most two dashboard tabs open: each live preview holds one of the browser's six connections to the recorder.
 
@@ -290,6 +307,7 @@ Other options:
 The recorder connects to the strap itself. If the `tools/hr_monitor` page is connected to the same strap in Chrome, close it before recording: the strap may not show up for a second connection from the same Mac.
 
 API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON), `POST /api/record_all`, `/api/stop_all`, `/api/mark` `{"label": "..."}`. `POST /api/start` and `/api/stop` start and stop a take without touching the phones. `POST /api/takes/<take id>/reveal` and `/api/sessions/reveal` show a take folder, or `sessions/`, in Finder (only folders directly inside `sessions/`). `GET /api/transfers` lists the clip copies and `GET /api/pipeline` every take's stages; `POST /api/transfers/retry` `{"take_id": "...", "slot": "camA"}`, `/api/transfers/scan`, `/api/transfers/find_pairing` `{"key": "..."}` and `/api/pose/reprocess` `{"take_id": "..."}` do what the dashboard's buttons do.
+- **Live page:** `GET /api/live_infer` (posture, timeline, movements), `GET /api/live_infer/event?id=N` (one movement's replay: mat frames as base64 uint16, the model's skeleton and signals per frame), `POST /api/live_infer/settings` `{"model": "<run>"}`.
 - **Live 3D:** `GET /api/live_pose` (also the settings in effect, and `pose3d.src`: 2 = both cameras, 1 = one camera, 0 = held), and `POST /api/live_pose/settings` `{"enabled": false}`.
 - **Pose settings:** `GET /api/pose_settings` (values, defaults, schema), `POST /api/pose_settings` `{"settings": {...}}`, `POST /api/pose_settings/reset`, `POST /api/pose/reprocess_all`.
 - **Playback**, all under `/api/playback/<take id>/`:
@@ -298,6 +316,7 @@ API, for scripts: `GET /api/status` and `/api/latest` (everything live, as JSON)
   - `pressure_index.bin`: the time of each mat frame;
   - `file/<name>`: `pressure.bin` and the clips, with HTTP Range;
   - `prediction?id=<run>/[fold_<x>/]predictions/<take id>.bin`: a trained model's skeleton for the take, from `../../ml/runs`. The summary lists them; playback's **Model** picker shows one in violet, beside the camera skeleton (**Side by side**, the default) or over it (**Overlay**), with its error at the playhead and an error lane on the timeline (see `ml/README.md`).
+  - `prediction_posture?id=<same>`: that model's postures and movement events (`<take id>.posture.json` beside the predictions, from `python -m mat2pose.posture --run`). The take's own `posture.json` (from the camera skeleton) comes with the summary. Playback draws both as timeline lanes: `posture` and `model pos`.
 
 ## Using CineRemote's window instead (alternative)
 
@@ -371,7 +390,10 @@ cd ../../ml && .venv/bin/hf upload <hf-user>/mde-phygital-takes ../exports/takes
 | `calibrate_camera.py` | Lens calibration of a phone from a board clip, into `calibration/` |
 | `live.py`, `live_pose_worker.py`, `static/live.js` | Live 3D: the queue of preview frames, the MediaPipe worker (`.venv-pose`), the dashboard card |
 | `playback.py`, `static/playback.js` | Playing back a take: its data and clips (with HTTP Range), the modal |
-| `static/view3d.js` | The 3D view both use (canvas, no libraries) |
+| `live_infer.py`, `live.html` | The Live page: mat frames to the mat model (`ml/mat2pose/stream.py`, `ml/.venv`), its posture and movements |
+| `static/view3d.js` | The 3D view they all use (canvas, no libraries) |
+| `static/theme.css`, `static/theme.js` | The light theme and the light / dark switch, shared by every page |
+| `static/heatscale.js` | The mat colour scales, shared by every mat view (each has a light-theme version) |
 | `matreg.py` | The optional mat registration (`calibration/mat.json`, or a take's own `mat.json`) |
 | `export_takes.py` | The processed data of every take, pseudonymized, for sharing (no video, heart rate or body measurements) |
 | `dashboard.html` | The dashboard page |
@@ -381,7 +403,7 @@ cd ../../ml && .venv/bin/hf upload <hf-user>/mde-phygital-takes ../exports/takes
 | `patch_cineremote_onebutton.py` | The alternative CineRemote-window setup |
 | `requirements.txt`, `requirements-ios.txt`, `requirements-pose.txt` | The recorder's packages (`.venv`), Wi-Fi transfer's (`.venv-ios`), and 3D pose's (`.venv-pose`) |
 | `models/`, `calibration/` | The pose models (downloaded by setup.sh) and lens calibrations (gitignored) |
-| `capture.local.sh`, `cameras.local.json`, `mat_link.local.json` | This Mac's settings, including each phone's UDID and the mat link (gitignored) |
+| `capture.local.sh`, `cameras.local.json`, `mat_link.local.json`, `live_model.local.json` | This Mac's settings, including each phone's UDID and the mat link (gitignored) |
 
 ## Tests
 

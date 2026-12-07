@@ -181,7 +181,7 @@
         if (p && p.age_ms < 1500 && j.scene) v.setSkeleton(p.points, p.conf, p.src || null); else v.setSkeleton(null);
         const lf = typeof app !== 'undefined' && app.latest ? app.latest.latest_frame : null;   // a global const, not on window
         if (j.scene && j.scene.mat && lf && Array.isArray(lf.values)) {
-          const fs = (typeof mat !== 'undefined' && mat && isNum(mat.fullScaleMv)) ? mat.fullScaleMv : (lf.saturation_mv || 3000);
+          const fs = (typeof mat !== 'undefined' && mat && isNum(mat.fullScaleMv)) ? mat.fullScaleMv : 1000;
           v.setMat(lf.values, fs);
         }
         v.setLabel(j.calibration && j.calibration.warning ? `⚠ ${j.calibration.warning}` : '');

@@ -36,6 +36,17 @@
   .pbk-seg button:disabled { opacity: 0.45; }
   .pbk-pred { position: absolute; right: 8px; bottom: 6px; font: 11px var(--mono); color: #e3d0ff; background: rgba(13, 15, 19, 0.75);
               border-radius: 6px; padding: 1px 6px; z-index: 2; }
+  .pbk-labels { position: absolute; right: 8px; top: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+             width: min(70%, 420px); pointer-events: none; z-index: 2; }
+  .pbk-label { font: 11px var(--mono); color: #e8ecf2; background: rgba(13, 15, 19, 0.82); border-radius: 6px; padding: 2px 7px;
+            border-left: 3px solid var(--ev, #e8ecf2); text-align: left; line-height: 1.35; white-space: normal;
+            max-width: 100%; overflow-wrap: anywhere; }
+  .pbk-grid:not(.split) .pbk-labels { top: 40px; }          /* overlaid: under the two-line legend */
+  .pbk-labelset { display: contents; }
+  .pbk-label b { font-weight: 600; }
+  .pbk-label.state { background: rgba(13, 15, 19, 0.9); border-left-width: 6px; font-size: 12px; }
+  .pbk-label.note { color: #9aa3b2; border-left-color: #4b5263; }
+  .pbk-label.model { color: #e3d0ff; }
   .pbk-head select { max-width: 360px; font-size: 12px; }
   .pbk-mat { grid-area: mat; display: flex; flex-direction: column; padding: 6px 8px; }
   .pbk-mat canvas { flex: 1; min-height: 0; width: 100%; display: block; }
@@ -56,6 +67,8 @@
   @media (max-width: 1000px) { .pbk-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 30vh 30vh 22vh 18vh;
     grid-template-areas: "va vb" "v3 v3" "mat mat" "side side"; overflow: auto; }
     .pbk-grid.split { grid-template-columns: 1fr 1fr; grid-template-areas: "va vb" "v3 v3b" "mat mat" "side side"; } }`;
+  // Heart rate is hidden while the dashboard hides it (SHOW_HR in dashboard.html): no bpm chart, no heart-rate events.
+  const SHOW_HR = window.MDE_SHOW_HR !== false;
   const SPEEDS = [0.25, 0.5, 1, 2, 4];
   const POSE_GAP_S = 0.25;            // no skeleton when the nearest 3D frame is further than this
   const PRED_GAP_S = 0.15;            // no predicted skeleton when the nearest predicted frame is further than this
@@ -129,7 +142,6 @@
   }
   const fmtMm = (v) => (isNum(v) ? `${Math.round(v)} mm` : '—');
   const errColor = (e) => (!Number.isFinite(e) ? '#4b5263' : e < 100 ? '#3ccf91' : e < 200 ? '#f2b84b' : '#f25f5c');
-  const OFF_MAT_COL = '#2c3140';      // model lane where nobody touches the mat: no prediction, by design
   // Is t (s) in a stretch with nobody on the mat (the model's contact gate, ml/mat2pose/contact.py)?
   const offMat = (t) => ((S.predMeta && S.predMeta.off_mat_s) || []).some(([a, b]) => t >= a - PRED_GAP_S && t <= b + PRED_GAP_S);
   function predLabel(p) {
@@ -138,6 +150,8 @@
   async function selectPrediction(p) {
     const sess = S;
     S.pred = null;
+    S.predPosture = null;
+    S.evKey = null;
     S.predMeta = p;
     S.skel = null;                    // the skeleton row counts the model's joints
     S.dirty = true;
@@ -152,6 +166,10 @@
       if (S !== sess || S.predMeta !== p) return;
       S.pred = parsePred(buf, p.joints || [], (S.sum.pose3d && S.sum.pose3d.landmarks) || []);
       S.dirty = true;
+      if (p.posture_url) {
+        getJson(p.posture_url).then((d) => { if (S === sess && S.predMeta === p) { S.predPosture = d; S.dirty = true; } })
+          .catch(() => {});
+      }
     } catch (e) {
       if (S === sess) S.predInfo.textContent = `model: ${e.message}`;
     }
@@ -199,7 +217,8 @@
   }
 
   // ---- open / close -----------------------------------------------------------------------------
-  async function open(takeId) {
+  // opt.t: start there (seconds into the take), paused
+  async function open(takeId, opt = {}) {
     if (S) close();
     css();
     const root = $('playbackRoot');
@@ -228,6 +247,7 @@
     if (S !== sess) return;
     S.sum = sum;
     build(sum);
+    if (isNum(opt && opt.t)) seek(opt.t);
     const loads = [];
     if (sum.pose3d) loads.push(getBuf(sum.pose3d.url).then((b) => { if (S === sess) { sess.pose = parsePose3d(b); sess.dirty = true; } })
       .catch((e) => { if (S === sess) sess.view && sess.view.setLabel(`3D: ${e.message}`); }));
@@ -316,8 +336,18 @@
       S.view2.setScene(sum.scene || { cameras: [], tags: [], mat: null });
     }
     S.worldLabel = sum.pose3d && sum.scene ? `world: tag ${sum.scene.world_tag ?? '?'}` : '';
+    // movement events (ml/mat2pose/posture.py) as labels while they happen: the camera's in its view, the model's
+    // in the model's view (or both in the one view when overlaid)
+    S.lblA = el('div', { class: 'pbk-labels', 'aria-live': 'polite' });
+    S.lblB = el('div', { class: 'pbk-labels', 'aria-live': 'polite' });
+    S.evCam = el('div', { class: 'pbk-labelset' });
+    S.evModel = el('div', { class: 'pbk-labelset' });
+    S.lblA.append(S.evCam);
+    S.lblB.append(S.evModel);
+    v3.append(S.lblA);
+    S.v3b.append(S.lblB);
     S.predInfo = el('div', { class: 'pbk-pred', hidden: true,
-      title: 'Mean joint error of the model against the camera skeleton at the playhead (over the joints the cameras have), and over the whole take (frames with someone on the mat and at least 80% of the joints, as in training). Timeline rows: skeleton = the camera skeleton (full height: complete enough for training; half: partial); model = where it predicts (dark: off the mat, by design); error = its error per moment, green < 10 cm, amber < 20 cm, red above.' });
+      title: 'Mean joint error of the model against the camera skeleton at the playhead (over the joints the cameras have), and over the whole take (frames with someone on the mat and at least 80% of the joints, as in training). Timeline rows: posture = what the camera skeleton shows the person doing (blue back, green left side, ochre right side, violet stomach, grey reclined, orange sitting in bed, pink sitting at the edge, cream standing; white ticks: sit-ups and stand-ups, grey: sitting back down, red: failed rise attempts, amber: possible attempts); model pos = the same from the model\'s skeleton; error = the model\'s error per moment, green < 10 cm, amber < 20 cm, red above. Hover for details.' });
     v3.append(S.predInfo);
     if (predSel && S.view) {
       const first = preds.findIndex((p) => !p.in_training);
@@ -330,12 +360,15 @@
     mb.append(S.matCanvas, S.matInfo);
     if (!sum.pressure || !sum.pressure.count) S.matInfo.textContent = 'No mat frames in this take.';
     grid.append(mb);
-    // heart rate + room
+    // heart rate + room (the bpm and its chart only while heart rate is shown, SHOW_HR)
     const side = el('div', { class: 'pbk-box pbk-side' });
-    S.bpm = el('div', { class: 'pbk-bpm' }, '--', el('small', { text: 'bpm' }));
-    S.hrCanvas = el('canvas', { 'aria-label': 'Heart rate around the playhead' });
     S.envRow = el('div', { class: 'pbk-envrow' });
-    side.append(S.bpm, S.hrCanvas, S.envRow);
+    if (SHOW_HR) {
+      S.bpm = el('div', { class: 'pbk-bpm' }, '--', el('small', { text: 'bpm' }));
+      S.hrCanvas = el('canvas', { 'aria-label': 'Heart rate around the playhead' });
+      side.append(S.bpm, S.hrCanvas);
+    }
+    side.append(S.envRow);
     grid.append(side);
     box.append(grid);
     applyCompare();
@@ -346,7 +379,7 @@
     // timeline + controls
     const tl = el('div', { class: 'pbk-tl' });
     S.tlBox = tl;
-    S.tl = el('canvas', { 'aria-label': 'Timeline: click or drag to move the playhead. Rows: videos, mat frames, the camera skeleton, where the model predicts, and its error' });
+    S.tl = el('canvas', { 'aria-label': 'Timeline: click or drag to move the playhead. Rows: postures from the camera skeleton and from the model, and the model\'s error' });
     tl.append(S.tl);
     box.append(tl);
     S.t0 = Math.min(0, ...(sum.videos || []).map((v) => (isNum(v.start_t_s) ? v.start_t_s : 0)));
@@ -444,6 +477,7 @@
     if (S.view) S.view.setLabel(split ? `actual: cameras${S.worldLabel ? ` · ${S.worldLabel}` : ''}` : S.worldLabel || (S.sum.pose3d ? '' : 'no 3D skeleton for this take'));
     if (S.view2) S.view2.setLabel(split ? 'predicted: model' : '');
     if (S.predInfo) (split ? S.v3b : S.v3).append(S.predInfo);
+    if (S.evModel) { (split ? S.lblB : S.lblA).append(S.evModel); S.evKey = null; }   // overlaid: under the camera's
     if (S.view) S.view.setGhost(null);
     if (S.view2) S.view2.setGhost(null);
     sizeVideoColumns();
@@ -605,12 +639,18 @@
         S.predInfo.textContent = `model: ${noPredictionWhy(t)}`;
       }
     }
+    renderEventLabels(t);
     renderMat(t);
     renderHr(t);
     renderTimeline(t);
     // the latest event / marker near the playhead
-    const ev = (S.sum.events || []).filter((e) => Math.abs(e.t_s - t) < 0.6 && e.event !== 'camera_recording');
+    const ev = shownEvents().filter((e) => Math.abs(e.t_s - t) < 0.6 && e.event !== 'camera_recording');
     S.evEl.textContent = ev.length ? `${ev[ev.length - 1].event}${ev[ev.length - 1].label ? `: ${ev[ev.length - 1].label}` : ''}` : '';
+  }
+
+  // The take's events, minus the heart-rate ones (hr_connected, hr_battery, ...) while heart rate is hidden.
+  function shownEvents() {
+    return (S.sum.events || []).filter((e) => SHOW_HR || !(String(e.event || '').startsWith('hr') || e.source === 'hr'));
   }
 
   function renderMat(t) {
@@ -633,7 +673,7 @@
     ctx.clearRect(0, 0, w, h);
     const ox = Math.floor((w - W) / 2), oy = Math.floor((h - H) / 2);
     const scale = p.units === 'raw_adc' ? 3100 / 4095 : 1;
-    const fs = (typeof mat !== 'undefined' && isNum(mat.fullScaleMv)) ? mat.fullScaleMv : 3100;
+    const fs = (typeof mat !== 'undefined' && isNum(mat.fullScaleMv)) ? mat.fullScaleMv : 1000;   // the dashboard's Full scale
     const floor = (typeof mat !== 'undefined' && isNum(mat.floorMv)) ? mat.floorMv : 40;
     const sat = isNum(p.saturation_mv) ? p.saturation_mv : Infinity;
     const shown = new Float32Array(rows * cols);
@@ -646,7 +686,7 @@
       shown[i] = v;
       if (v > 0) { contact++; total += v; if (v > peak) { peak = v; peakAt = i; } }
       const [r, g, b] = MDE3D_ramp(vals ? Math.min(1, v / fs) : 0);
-      ctx.fillStyle = vals ? `rgb(${r},${g},${b})` : 'rgb(27,31,40)';
+      ctx.fillStyle = `rgb(${r},${g},${b})`;      // without a frame: the scale's 'no load'
       ctx.fillRect(ox + (i % cols) * cell, oy + Math.floor(i / cols) * cell, cell - gap, cell - gap);
     }
     if (S.view && S.sum.scene && S.sum.scene.mat) S.view.setMat(vals ? shown : null, fs);
@@ -663,7 +703,9 @@
 
   function renderHr(t) {
     const hr = S.sum.hr;
-    if (!hr || !hr.length) {
+    if (!S.bpm) {
+      // heart rate hidden (SHOW_HR): only the room line below
+    } else if (!hr || !hr.length) {
       S.bpm.firstChild.textContent = '--';
       S.bpm.title = 'No heart rate in this take';
     } else {
@@ -700,21 +742,18 @@
 
   // ---- timeline ---------------------------------------------------------------------------------
   // Rows, top to bottom, each named in the left gutter:
-  //   video A / B   when each clip runs
-  //   mat           mat frames; a gap is a frame the board skipped (lost over Bluetooth)
-  //   skeleton      the camera skeleton: full height = at least 80% of the model's joints (what training needs,
-  //                 ml data.min_joint_fraction), half height = partial, nothing = none
-  //   model         where the model predicts (its skeleton's colour); dark = nobody on the mat, no prediction by
-  //                 design; a gap elsewhere = the mat skipped a frame inside the model's window
+  //   posture       what the camera skeleton shows the person doing, with ticks for movement events
+  //   model pos     the same from the model's skeleton (when the model has a posture.json)
   //   error         the model against the camera skeleton: mean over the joints the cameras have, one bar per
   //                 pixel column (height and colour), lines at 10 and 20 cm
   // The rows are drawn once into an offscreen canvas (per size and data), the playhead on top every frame.
-  const TL_L = 58, TL_R = 38, LANE_H = 7, LANE_GAP = 4, ERR_H = 36, ERR_CAP_MM = 300;
+  // Hovering still says how complete the camera skeleton is, where the mat skipped frames and why the model has no
+  // prediction.
+  const TL_L = 58, TL_R = 38, LANE_GAP = 4, ERR_H = 36, ERR_CAP_MM = 300;
   const FULL_FRAC = 0.8;
   const BODY17 = ['nose', 'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist', 'right_wrist',
     'left_hip', 'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle', 'left_heel', 'right_heel',
     'left_foot_index', 'right_foot_index'];
-  const GHOST_COL = '#c77dff';         // the model's skeleton in the 3D view
   function tlX(t, w) { return TL_L + ((t - S.t0) / (S.t1 - S.t0)) * (w - TL_L - TL_R); }
   function tlT(x, w) { return S.t0 + ((x - TL_L) / (w - TL_L - TL_R)) * (S.t1 - S.t0); }
 
@@ -751,52 +790,127 @@
     S.matGapList = { n: p ? p.length : 0, gaps: out };
     return out;
   }
-  // Runs of consecutive samples with the same class: [[from, to, class], ...]; a gap over maxGap s ends a run.
-  function runsOf(t, n, cls, maxGap) {
-    const out = [];
-    let a = -1;
-    for (let i = 0; i < n; i++) {
-      const c = cls(i);
-      if (a >= 0 && (c !== out[out.length - 1][2] || t[i] - t[i - 1] > maxGap)) a = -1;
-      if (c === null) continue;
-      if (a < 0) { out.push([t[i], t[i], c]); a = i; } else out[out.length - 1][1] = t[i];
-    }
-    return out;
-  }
   function timelineRows() {
     const rows = [];
-    for (const v of S.videos) {
-      if (v.ok && isNum(v.start)) {
-        const end = v.start + (Number.isFinite(v.el.duration) ? v.el.duration : (v.info.duration_s || 0));
-        rows.push({ name: `video ${v.slot === 'camA' ? 'A' : 'B'}`, h: LANE_H, draw: (c, w, y) => bar(c, w, y, v.start, end, v.slot === 'camA' ? '#fca50a' : '#4cc9f0') });
-      }
-    }
-    if (S.pIndex && S.pIndex.length) rows.push({ name: 'mat', h: LANE_H, draw: drawMatRow });
-    if (S.pose && S.pose.n) rows.push({ name: 'skeleton', h: LANE_H, draw: drawSkelRow });
+    if (S.sum.posture) rows.push({ name: 'posture', h: POSTURE_H, posture: S.sum.posture, draw: (c, w, y) => drawPostureRow(c, w, y, S.sum.posture) });
     if (S.pred && S.pred.n) {
-      rows.push({ name: 'model', h: LANE_H, draw: drawModelRow });
+      if (S.predPosture) rows.push({ name: 'model pos', h: POSTURE_H, posture: S.predPosture, draw: (c, w, y) => drawPostureRow(c, w, y, S.predPosture) });
       rows.push({ name: 'error', h: ERR_H, draw: drawErrorRow });
     }
     return rows;
   }
-  function bar(c, w, y, a, b, col, h = LANE_H, alpha = 0.55) {
+  function bar(c, w, y, a, b, col, h, alpha) {
     c.globalAlpha = alpha; c.fillStyle = col;
     c.fillRect(tlX(a, w), y, Math.max(1, tlX(b, w) - tlX(a, w)), h);
     c.globalAlpha = 1;
   }
-  function drawMatRow(c, w, y) {
-    const p = S.pIndex;
-    bar(c, w, y, p[0], p[p.length - 1], '#8b5cf6');
-    for (const [a, b] of matGaps()) c.clearRect(Math.floor(tlX(a, w)), y, Math.max(1, tlX(b, w) - tlX(a, w)), LANE_H);   // skipped frames: a gap
+  // Postures (ml/mat2pose/posture.py): one colour per posture; ticks for the movement events that matter most
+  const POSTURE_H = 11;
+  const EVENT_TICK = { stand_up: '#ffffff', sit_up: '#ffffff', sit_down: '#9aa3b2', rise_attempt: '#f25f5c',
+    rise_attempt_possible: '#f2b84b', sit_up_attempt: '#f2b84b', turn: '#111418' };
+  const EVENT_NAME = { stand_up: 'stand-up', sit_up: 'sit-up', rise_attempt: 'failed rise attempt',
+    rise_attempt_possible: 'possible rise attempt', sit_up_attempt: 'sit-up attempt', turn: 'turn', lie_down: 'lie-down',
+    exit: 'left the mat', return: 'back on the mat', edge_sit: 'sitting at the edge', sit_down: 'sat back down' };
+  // A posture's colour (posture.json); in the light theme, standing's cream would vanish on the page, so it is slate.
+  const POSTURE_LIGHT = { standing: '#3b4a6b' };
+  const postureCol = (d, name) => (document.documentElement.dataset.theme === 'light' && POSTURE_LIGHT[name])
+    || ((d && d.colors) || {})[name] || '#888';
+  function drawPostureRow(c, w, y, d) {
+    for (const [a, b, name] of d.segments || []) bar(c, w, y, a, b, postureCol(d, name), POSTURE_H, 0.9);
+    for (const e of d.events || []) {
+      const col = EVENT_TICK[e.type];
+      if (!col || !isNum(e.t)) continue;
+      c.fillStyle = col; c.globalAlpha = 0.95;
+      c.fillRect(Math.round(tlX(e.t, w)), y - 1, e.type.startsWith('rise_attempt') ? 2 : 1, POSTURE_H + 2);
+      c.globalAlpha = 1;
+    }
   }
-  function drawSkelRow(c, w, y) {
-    const sk = skelCounts(), P = S.pose;
-    const runs = runsOf(P.t, P.n, (i) => (sk.have[i] >= FULL_FRAC * sk.of ? 2 : sk.have[i] > 0 ? 1 : null), POSE_GAP_S);
-    for (const [a, b, k] of runs) bar(c, w, k === 2 ? y : y + LANE_H / 2, a, b, COL.live, k === 2 ? LANE_H : LANE_H / 2, 0.75);
+  // An event's label shows from its start (a stand-up: the forward lean's onset) to its end, then EVENT_HOLD_S more.
+  const EVENT_HOLD_S = 2.5;
+  const EVENT_CHIP = { stand_up: '#e9e4d8', sit_up: '#e9e4d8', lie_down: '#7d8a99', turn: '#33b38a', edge_sit: '#e0457b',
+    rise_attempt: '#f25f5c', rise_attempt_possible: '#f2b84b', sit_up_attempt: '#f2b84b', exit: '#8b5cf6', return: '#8b5cf6',
+    sit_down: '#9aa3b2' };
+  function activeEvents(d, t) {
+    const out = [];
+    for (const e of (d && d.events) || []) {
+      if (!EVENT_CHIP[e.type] || !isNum(e.t)) continue;
+      const a = isNum(e.onset) ? Math.min(e.onset, e.t) : e.t;
+      const b = (e.type === 'edge_sit' || !isNum(e.end) ? e.t : Math.max(e.end, e.t)) + EVENT_HOLD_S;
+      if (t >= a && t <= b) out.push([a, e]);
+    }
+    return out.sort((x, y) => x[0] - y[0]).map((x) => x[1]).slice(-3);
   }
-  function drawModelRow(c, w, y) {
-    for (const [a, b] of (S.predMeta && S.predMeta.off_mat_s) || []) bar(c, w, y, a, b, OFF_MAT_COL, LANE_H, 0.9);
-    for (const [a, b] of runsOf(S.pred.t, S.pred.n, () => 1, PRED_GAP_S)) bar(c, w, y, a, b, GHOST_COL, LANE_H, 0.7);
+  // The posture at t and how long it has lasted: [name, seconds so far] or null.
+  function stateAt(d, t) {
+    for (const [a, b, name] of (d && d.segments) || []) if (t >= a && t <= b) return [name, t - a];
+    return null;
+  }
+  function renderEventLabels(t) {
+    if (!S.evCam) return;
+    const split = S.grid && S.grid.classList.contains('split');
+    const showModel = !!(S.pred && S.pred.n);
+    const cam = activeEvents(S.sum.posture, t), camSt = stateAt(S.sum.posture, t);
+    const mod = showModel ? activeEvents(S.predPosture, t) : [];
+    const modSt = showModel ? stateAt(S.predPosture, t) : null;
+    const noLabels = showModel && S.predMeta && !S.predMeta.posture_url;
+    const st = (x) => (x ? `${x[0]}${Math.floor(x[1] * 10)}` : '-');
+    const key = `${document.documentElement.dataset.theme}|${split}|${st(camSt)}|${st(modSt)}|${noLabels}|${cam.map((e) => e.type + e.t).join(',')}|${mod.map((e) => e.type + e.t).join(',')}`;
+    if (key === S.evKey) return;
+    S.evKey = key;
+    const stateChip = (x, d, who) => {
+      const c = el('div', { class: `pbk-label state${who === 'model' ? ' model' : ''}` });
+      c.style.setProperty('--ev', postureCol(d, x[0]));
+      c.append(el('b', { text: `${who && !split ? `${who} · ` : ''}${x[0]}` }), document.createTextNode(` for ${x[1].toFixed(1)} s`));
+      return c;
+    };
+    const chip = (e, who) => {
+      const d = el('div', { class: `pbk-label${who ? ' model' : ''}` });
+      d.style.setProperty('--ev', EVENT_CHIP[e.type]);
+      const txt = postureEventText(e), cut = txt.indexOf(' (');
+      d.append(el('b', { text: `${who ? `${who} · ` : ''}${cut > 0 ? txt.slice(0, cut) : txt}` }));
+      if (cut > 0) d.append(document.createTextNode(` ${txt.slice(cut + 2, -1)}`));
+      return d;
+    };
+    const camWho = split || !showModel ? '' : 'cameras';
+    S.evCam.replaceChildren(...(camSt ? [stateChip(camSt, S.sum.posture, camWho)] : []), ...cam.map((e) => chip(e, camWho)));
+    const modelChips = mod.map((e) => chip(e, split ? '' : 'model'));
+    if (modSt) modelChips.unshift(stateChip(modSt, S.predPosture, 'model'));
+    if (noLabels) modelChips.unshift(el('div', { class: 'pbk-label note', text: 'no posture labels for this model yet (python -m mat2pose.posture --run)' }));
+    S.evModel.replaceChildren(...modelChips);
+  }
+  function postureAt(d, t) {
+    for (const [a, b, name] of d.segments || []) if (t >= a && t <= b) return name;
+    return null;
+  }
+  function postureEventText(e) {
+    const f = (v, u) => (isNum(v) ? `${Math.round(v * 10) / 10}${u}` : null);
+    const bits = [];
+    // hands pushing on the mattress and forearms pressed into it, each 'both' / 'left' / 'right' / 'none'
+    // (older files: arms, or arms_used true / false)
+    const armsTxt = (x) => {
+      const one = (v, what) => (v === 'both' ? `both ${what}s` : v === 'left' || v === 'right' ? `${v} ${what}` : null);
+      const h = x.hands || x.arms || (x.arms_used === true ? 'used' : x.arms_used === false ? 'none' : null);
+      if (h === 'used') return 'arms used';
+      const parts = [one(h, 'hand'), one(x.forearms, 'forearm')].filter(Boolean);
+      return parts.length ? parts.join(' + ') : h === 'none' ? 'no hands' : null;
+    };
+    if (e.type === 'stand_up') bits.push(`from ${e.before}`, f(e.lean_phase_s, ' s lean'), f(e.rise_phase_s, ' s rise'), f(e.peak_lean_deg, '° forward'), armsTxt(e));
+    else if (e.type === 'sit_up') bits.push(`${e.from} → ${e.to}`, f(e.duration_s, ' s trunk up'), f(e.to_edge_s, ' s to the edge'), e.rolled_first ? 'rolled first' : null, armsTxt(e) === 'no hands' ? null : armsTxt(e));
+    else if (e.type.startsWith('rise_attempt')) bits.push(f(e.hip_lift_cm, ' cm hip lift'), isNum(e.unload) ? `mat unloaded ${Math.round(e.unload * 100)}%` : null, f(e.lean_deg, '° lean'), `by ${e.by}`);
+    else if (e.type === 'turn') bits.push(`${e.from} → ${e.to}`);
+    else if (e.type === 'edge_sit') bits.push(f(e.duration_s, ' s'), f(e.sway_cm, ' cm sway'));
+    else if (e.type === 'lie_down') bits.push(`to ${e.to}`, f(e.duration_s, ' s'));
+    else if (e.type === 'exit') bits.push(f(e.away_s, ' s away'));
+    else if (e.type === 'sit_down') bits.push(`after standing ${f(e.stood_s, ' s')}`, e.to ? `to ${e.to}` : null, f(e.descent_s, ' s descent'),
+      f(e.load_rise_s, ' s to take the weight'), f(e.lean_deg, '° forward'), armsTxt(e));
+    else if (e.type === 'return' && e.to && e.to !== 'unknown') bits.push(e.to);
+    else if (e.type === 'sit_up_attempt') bits.push(f(e.peak_trunk_deg, '° trunk at most'));
+    return `${EVENT_NAME[e.type] || e.type}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join(', ')})` : ''}`;
+  }
+  function postureHover(d, t, w, label) {
+    const name = postureAt(d, t);
+    const ev = (d.events || []).find((e) => EVENT_TICK[e.type] && isNum(e.t) && Math.abs(tlX(e.t, w) - tlX(t, w)) < 4);
+    return `${label}: ${name || 'unknown'}${ev ? ` · ${postureEventText(ev)}` : ''}`;
   }
   function drawErrorRow(c, w, y) {
     const P = S.pred, cols = new Map();
@@ -844,7 +958,9 @@
     if (!w) return;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const key = [w, h, dpr, rows.map((r) => r.name).join('|'), S.pred ? S.pred.n : 0, S.predMeta && S.predMeta.url,
-      S.pose ? S.pose.n : 0, S.pIndex ? S.pIndex.length : 0, S.videos.map((v) => v.el.duration).join(',')].join(';');
+      S.predPosture ? (S.predPosture.segments || []).length : 0, S.sum.posture ? (S.sum.posture.segments || []).length : 0,
+      S.pose ? S.pose.n : 0, S.pIndex ? S.pIndex.length : 0, S.videos.map((v) => v.el.duration).join(','),
+      document.documentElement.dataset.theme].join(';');   // light / dark: the rows are drawn in its colours
     if (!S.tlCache || S.tlCache.key !== key) {
       const off = document.createElement('canvas');
       off.width = cv.width; off.height = cv.height;
@@ -859,7 +975,7 @@
       const base = lay.base;
       c.strokeStyle = COL.line; c.beginPath(); c.moveTo(TL_L, base + 0.5); c.lineTo(w - TL_R, base + 0.5); c.stroke();
       // events: markers tall, take start/stop medium, the rest short
-      for (const e of S.sum.events || []) {
+      for (const e of shownEvents()) {
         const x = Math.round(tlX(e.t_s, w)) + 0.5;
         const marker = e.event === 'marker', edge = e.event === 'start' || e.event === 'stop';
         c.strokeStyle = marker ? COL.mark : edge ? COL.text : e.event.startsWith('hr') ? COL.hr : COL.muted;
@@ -905,11 +1021,13 @@
     cv.addEventListener('pointermove', (e) => {
       if (drag) { seek(at(e)); return; }
       const t = at(e), w = cv.clientWidth;
-      const ev = (S.sum.events || []).find((x) => Math.abs(tlX(x.t_s, w) - tlX(t, w)) < 4);
+      const ev = shownEvents().find((x) => Math.abs(tlX(x.t_s, w) - tlX(t, w)) < 4);
       const parts = [ev ? `${fmtT(ev.t_s)} ${ev.event}${ev.label ? `: ${ev.label}` : ''} (${ev.source})` : fmtT(t)];
       const sk = skelAt(t);
       if (sk) parts.push(sk.have ? `skeleton ${sk.have}/${sk.of} joints${sk.have < FULL_FRAC * sk.of ? ' (partial)' : ''}` : 'no skeleton');
       if (S.pIndex && S.pIndex.length && matGaps().some(([a, b]) => t >= a && t <= b)) parts.push('mat skipped a frame');
+      if (S.sum.posture) parts.push(postureHover(S.sum.posture, t, w, 'posture'));
+      if (S.predPosture) parts.push(postureHover(S.predPosture, t, w, 'model posture'));
       if (S.pred && S.pred.n) {
         const i = nearest(S.pred.t, t);
         if (i >= 0 && Math.abs(S.pred.t[i] - t) <= PRED_GAP_S) parts.push(`model error ${fmtMm(S.pred.err[i])}`);
@@ -922,5 +1040,19 @@
     cv.addEventListener('pointercancel', end);
   }
 
+  // a new colour scale: repaint the mat at the playhead (renderMat also recolours the 3D views' mat)
+  if (window.MDEHeat) MDEHeat.onChange(() => { if (S) { S.matRec = -2; S.dirty = true; } });
+  // light / dark switched (static/theme.js): the timeline and the side chart repaint (the dashboard re-reads COL first)
+  window.addEventListener('leva-theme', () => { if (S) { S.matRec = -2; S.dirty = true; } });
+
   window.MDEPlayback = { open, close, isOpen: () => !!S };
+  // /#play=<take>&t=<seconds>: open that take there (the Live page's replays link here when a take was recording)
+  function openFromHash() {
+    const m = /^#play=([^&]+)(?:&t=([\d.]+))?$/.exec(location.hash);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    open(decodeURIComponent(m[1]), { t: m[2] ? Number(m[2]) : null });
+  }
+  window.addEventListener('hashchange', openFromHash);
+  openFromHash();
 })();

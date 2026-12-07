@@ -38,6 +38,7 @@ tools/cineremote_sync/cameras.local.json.tmp
 tools/cineremote_sync/mat_link.local.json
 tools/cineremote_sync/mat_link.local.tmp
 tools/cineremote_sync/hr.local.json
+tools/cineremote_sync/live_model.local.json
 tools/cineremote_sync/hr.local.tmp
 **/__pycache__/
 *.pyc

@@ -18,6 +18,10 @@
 //   view.setLabel(text); view.resize(); view.destroy();
 //   MDE3D.create(other, {linkTo: view}): a second view sharing the first one's camera (dragging, zooming or
 //                    resetting either moves both), e.g. the camera skeleton and a model's side by side.
+//   MDE3D.create(el, {fit: 'mat', matLabel: false, axes: false}): frame the mat alone, close up, without the mat's
+//                    corner label or the world axes (the Live page); scene.viewFrom
+//                    ([x, y, z], optional) is where to look from, e.g. between the cameras, without drawing them.
+//   MDE3D.create(el, {skeletonScale: 2}): both skeletons' bones and joints drawn that many times thicker (default 1).
 'use strict';
 (function () {
   // MediaPipe pose landmark connections.
@@ -25,10 +29,12 @@
     [13, 15], [15, 17], [15, 19], [15, 21], [17, 19], [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
     [11, 23], [12, 24], [23, 24], [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30], [29, 31], [30, 32],
     [27, 31], [28, 32]];
-  // The mat colour scale of the dashboard and the original viewer (dark -> violet -> red -> orange -> pale yellow).
-  const RAMP = [[0.00, 27, 31, 40], [0.08, 40, 16, 72], [0.25, 87, 16, 110], [0.42, 140, 35, 105],
-    [0.58, 199, 63, 75], [0.72, 239, 108, 35], [0.86, 252, 165, 10], [1.00, 252, 246, 176]];
+  // Fallback mat colour scale, used only when static/heatscale.js (the scales picked on the dashboard) isn't loaded:
+  // the Leva scale (no load -> full weight: the dark grey of the empty mat, then navy -> slate -> salmon -> pale yellow).
+  const RAMP = [[0.00, 27, 31, 40], [0.06, 21, 45, 79], [0.15, 22, 55, 100], [0.22, 35, 64, 111], [0.30, 82, 82, 123],
+    [0.37, 114, 98, 113], [0.44, 178, 124, 116], [0.52, 225, 154, 121], [0.64, 235, 191, 127], [1.00, 246, 226, 186]];
   function ramp(t) {
+    if (window.MDEHeat) return MDEHeat.ramp(t);      // the scale picked on the dashboard (static/heatscale.js)
     t = Math.max(0, Math.min(1, t || 0));
     for (let i = 1; i < RAMP.length; i++) {
       const [t1, r1, g1, b1] = RAMP[i];
@@ -52,7 +58,17 @@
   const matT = (R) => [[R[0][0], R[1][0], R[2][0]], [R[0][1], R[1][1], R[2][1]], [R[0][2], R[1][2], R[2][2]]];
   const mv = (R, v) => [dot(R[0], v), dot(R[1], v), dot(R[2], v)];
   const finite = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
-  const COLORS = { camA: '#fca50a', camB: '#4cc9f0' };
+  // Scene colours for the dark and light themes (static/theme.js sets <html data-theme>); every view repaints when
+  // the theme changes. The mat's empty surface is the mat colour scale's 'no load' (static/heatscale.js).
+  const SCHEME = {
+    dark: { bg: '#0f1218', grid: '#262b36', tagFill: '#e6e8ee', tagEdge: '#8b93a7', tagInk: '#151820', tagText: '#c7ccd8',
+      side: '#2c3240', bottom: '#20242e', edge: '#4b5468', text: '#8b93a7', keyText: '#c9cfdc', ink: '#e6e8ee',
+      good: '#3ccf91', mid: '#f2b84b', low: '#f25f5c', ghost: '#c77dff', z: '#4cc9f0', camA: '#fca50a', camB: '#4cc9f0' },
+    light: { bg: '#f5f0ec', grid: '#ddd3c9', tagFill: '#ffffff', tagEdge: '#8a93a6', tagInk: '#14203e', tagText: '#586278',
+      side: '#d8cec4', bottom: '#e6ded6', edge: '#b3a89c', text: '#586278', keyText: '#14203e', ink: '#14203e',
+      good: '#169a64', mid: '#c98508', low: '#d0423a', ghost: '#8a3fd1', z: '#2e7fc4', camA: '#e08a00', camB: '#1f8fc0' },
+  };
+  const scheme = () => SCHEME[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'];
 
   function create(container, opts = {}) {
     const canvas = document.createElement('canvas');
@@ -63,6 +79,7 @@
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
     container.append(canvas);
     const ctx = canvas.getContext('2d');
+    let pc = scheme();                         // this frame's colours
     const st = {
       scene: { cameras: [], tags: [], mat: null }, skel: null, conf: null, src: null, ghost: null, ghostLabel: '',
       mat: null, fullScale: 1, label: '',
@@ -104,25 +121,35 @@
       const r = Math.max(1, ...pts.map((p) => norm(sub(p, c))));
       return { c, r };
     }
+    // The room a person on the mat takes up: the mat, 25 cm past each end (feet), and 0.9 m above it (sitting up).
+    function matRoom(C) {
+      if (!C.every(finite)) return C;
+      const along = unit(sub(C[1], C[0]));
+      const ends = [[C[0], -1], [C[3], -1], [C[1], 1], [C[2], 1]].map(([p, s]) => add(p, mul(along, 0.25 * s)));
+      return [...ends, ...ends.map((p) => add(p, mul(st.up, 0.9)))];
+    }
     function fit() {
       if (linked) { redraw(); return; }       // the owning view fits the shared camera
       // Aim at the middle of the tags / mat (where the person is), from between the cameras, looking down a bit.
-      const focus = [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
+      const matOnly = opts.fit === 'mat' && !!st.scene.mat;
+      const focus = matOnly ? st.scene.mat.corners.filter(finite)
+        : [...st.scene.tags.map((t) => t.centre), ...(st.scene.mat ? st.scene.mat.corners : [])].filter(finite);
       const b = sceneBounds();
       cam.target = focus.length ? mul(focus.reduce(add, [0, 0, 0]), 1 / focus.length) : b.c;
-      cam.target = add(cam.target, mul(st.up, 0.5));
-      const cams = st.scene.cameras.filter((c) => finite(c.position));
-      if (cams.length) {
-        const mid = mul(cams.reduce((a, c) => add(a, c.position), [0, 0, 0]), 1 / cams.length);
+      cam.target = add(cam.target, mul(st.up, matOnly ? 0.3 : 0.5));
+      const from = finite(st.scene.viewFrom) ? [st.scene.viewFrom] : st.scene.cameras.filter((c) => finite(c.position)).map((c) => c.position);
+      if (from.length) {
+        const mid = mul(from.reduce((a, c) => add(a, c), [0, 0, 0]), 1 / from.length);
         const d = sub(mid, cam.target);
         const [e1, e2] = basis();
         cam.yaw = Math.atan2(dot(d, e2), dot(d, e1));
       }
-      cam.pitch = 0.5;
+      cam.pitch = matOnly ? 0.6 : 0.5;
       // Back off until everything (cameras, tags, mat, skeleton) is inside the view, with a margin.
-      const pts = [...st.scene.cameras.map((c) => c.position), ...st.scene.tags.map((t) => t.centre),
-        ...(st.scene.mat ? st.scene.mat.corners : []), ...(st.skel || [])].filter(finite);
-      cam.dist = Math.max(1.5, b.r * 0.8);
+      const pts = (matOnly ? matRoom(st.scene.mat.corners)
+        : [...st.scene.cameras.map((c) => c.position), ...st.scene.tags.map((t) => t.centre),
+          ...(st.scene.mat ? st.scene.mat.corners : []), ...(st.skel || [])]).filter(finite);
+      cam.dist = matOnly ? 0.6 : Math.max(1.5, b.r * 0.8);
       if (st.w > 1 && st.h > 1 && pts.length) {
         for (let k = 0; k < 40; k++) {
           setupProjection();
@@ -131,7 +158,7 @@
             return s2 && s2[0] > st.w * 0.08 && s2[0] < st.w * 0.92 && s2[1] > st.h * 0.1 && s2[1] < st.h * 0.92;
           });
           if (inside) break;
-          cam.dist *= 1.12;
+          cam.dist *= matOnly ? 1.06 : 1.12;
         }
       } else {
         cam.dist = Math.max(2.5, b.r * 2.2);
@@ -236,13 +263,14 @@
       const n = 8, s = 0.5;
       for (let i = -n; i <= n; i++) {
         const major = i % 2 === 0;
-        line(add(c0, add(mul(e1, i * s), mul(e2, -n * s))), add(c0, add(mul(e1, i * s), mul(e2, n * s))), '#262b36', 1, major ? 0.9 : 0.5);
-        line(add(c0, add(mul(e2, i * s), mul(e1, -n * s))), add(c0, add(mul(e2, i * s), mul(e1, n * s))), '#262b36', 1, major ? 0.9 : 0.5);
+        line(add(c0, add(mul(e1, i * s), mul(e2, -n * s))), add(c0, add(mul(e1, i * s), mul(e2, n * s))), pc.grid, 1, major ? 0.9 : 0.5);
+        line(add(c0, add(mul(e2, i * s), mul(e1, -n * s))), add(c0, add(mul(e2, i * s), mul(e1, n * s))), pc.grid, 1, major ? 0.9 : 0.5);
       }
     }
     function drawAxes() {
+      if (opts.axes === false) return;                 // the world origin's x / y / z (off on the Live page)
       const o = [0, 0, 0];
-      line(o, [0.3, 0, 0], '#f25f5c', 2); line(o, [0, 0.3, 0], '#3ccf91', 2); line(o, [0, 0, 0.3], '#4cc9f0', 2);
+      line(o, [0.3, 0, 0], pc.low, 2); line(o, [0, 0.3, 0], pc.good, 2); line(o, [0, 0, 0.3], pc.z, 2);
     }
     function tagCorners(t) {
       const s = (t.size_m || 0.1) / 2;
@@ -252,10 +280,10 @@
       for (const t of st.scene.tags) {
         if (!t.R || !finite(t.centre)) continue;
         const c = tagCorners(t);
-        poly(c, '#e6e8ee', '#8b93a7', 0.85);
+        poly(c, pc.tagFill, pc.tagEdge, 0.85);
         const s = (t.size_m || 0.1) * 0.3;     // an inner black square, like a printed tag
-        poly([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]].map((q) => add(mv(t.R, q), t.centre)), '#151820', null, 0.9);
-        text(c[1], `tag ${t.id}`, '#c7ccd8');
+        poly([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]].map((q) => add(mv(t.R, q), t.centre)), pc.tagInk, null, 0.9);
+        text(c[1], `tag ${t.id}`, pc.tagText);
       }
     }
     function matPoint(c, u, v) {
@@ -271,11 +299,12 @@
       const centre = mul(c.reduce(add), 0.25);
       for (const f of sides) {
         const fc = mul(f.reduce(add), 0.25), out = sub(fc, add(centre, mul(n, -MAT_T / 2)));
-        if (dot(out, sub(P.E, fc)) > 0) poly(f, '#2c3240', '#4b5468', 1);
+        if (dot(out, sub(P.E, fc)) > 0) poly(f, pc.side, pc.edge, 1);
       }
       const above = dot(sub(P.E, c[0]), n) > 0;
-      if (!above) { poly(bottom, '#20242e', '#4b5468', 1); return; }
-      poly(c, '#1b1f28', '#4b5468', 1);
+      if (!above) { poly(bottom, pc.bottom, pc.edge, 1); return; }
+      const z0 = ramp(0);                      // the empty mat: the colour scale's 'no load'
+      poly(c, `rgb(${z0[0]},${z0[1]},${z0[2]})`, pc.edge, 1);
       const vals = st.mat, R = m.rows || 18, C = m.cols || 64;
       if (vals && vals.length === R * C) {
         const fs = st.fullScale || 1;
@@ -290,12 +319,12 @@
           }
         }
       }
-      text(m.corners[0], m.source === 'fit' ? 'mat r1c1 (fitted)' : 'mat r1c1', '#8b93a7');
+      if (opts.matLabel !== false) text(m.corners[0], m.source === 'fit' ? 'mat r1c1 (fitted)' : 'mat r1c1', pc.text);
     }
     function drawCameras() {
       for (const cam of st.scene.cameras) {
         if (!cam.R || !finite(cam.position)) continue;
-        const color = cam.color || COLORS[cam.name] || '#e6e8ee';
+        const color = cam.color || ({ camA: pc.camA, camB: pc.camB })[cam.name] || pc.ink;
         const Rt = matT(cam.R), C = cam.position, K = cam.K || {};
         const [w, h] = cam.size || [1, 1];
         const d = 0.35;
@@ -313,11 +342,12 @@
       }
     }
     function confColor(c) {
-      if (c == null) return '#e6e8ee';
-      return c >= 0.7 ? '#3ccf91' : c >= 0.4 ? '#f2b84b' : '#f25f5c';
+      if (c == null) return pc.ink;
+      return c >= 0.7 ? pc.good : c >= 0.4 ? pc.mid : pc.low;
     }
     // How a joint was placed: 2 = both cameras (solid), 1 = one camera (dimmer, dashed), 0 = interpolated (faint, dotted).
     const SRC_STYLE = { 2: { alpha: 0.95, dash: null, r: 3 }, 1: { alpha: 0.6, dash: [6, 4], r: 2.5 }, 0: { alpha: 0.35, dash: [2, 4], r: 2 } };
+    const SK = opts.skeletonScale > 0 ? opts.skeletonScale : 1;   // bone width and joint size, x this
     function srcOf(i) {
       const v = st.src ? st.src[i] : 2;
       return v === 0 || v === 1 ? v : 2;
@@ -332,7 +362,7 @@
         if (!finite(a) || !finite(b)) continue;
         const c = conf ? Math.min(conf[i] ?? 1, conf[j] ?? 1) : null;
         const sty = SRC_STYLE[Math.min(srcOf(i), srcOf(j))];
-        line(a, b, confColor(c), 3, sty.alpha, sty.dash, true);
+        line(a, b, confColor(c), 3 * SK, sty.alpha, sty.dash && sty.dash.map((d) => d * SK), true);
       }
       const order = pts.map((p, i) => [p, i]).filter(([p]) => finite(p) && !hidden(p))
         .map(([p, i]) => [project(p), i]).filter(([q]) => q).sort((x, y) => y[0][2] - x[0][2]);
@@ -340,30 +370,34 @@
         const sty = SRC_STYLE[srcOf(i)];
         ctx.globalAlpha = sty.alpha;
         ctx.fillStyle = confColor(conf ? conf[i] : null);
-        ctx.beginPath(); ctx.arc(q[0], q[1], i === 0 ? sty.r + 1 : sty.r, 0, 2 * Math.PI); ctx.fill();
+        ctx.beginPath(); ctx.arc(q[0], q[1], (i === 0 ? sty.r + 1 : sty.r) * SK, 0, 2 * Math.PI); ctx.fill();
         ctx.globalAlpha = 1;
       }
     }
-    const GHOST = '#c77dff';
     function drawGhost() {
       const pts = st.ghost;
       if (!pts) return;
+      const GHOST = pc.ghost;
       ctx.lineCap = 'round';
-      for (const [i, j] of BONES) if (finite(pts[i]) && finite(pts[j])) line(pts[i], pts[j], GHOST, 3, 0.9, null, true);
+      for (const [i, j] of BONES) if (finite(pts[i]) && finite(pts[j])) line(pts[i], pts[j], GHOST, 3 * SK, 0.9, null, true);
+      // a model's 17 joints have no eyes or ears: join the nose to the middle of the shoulders, so the head reads
+      if (finite(pts[0]) && finite(pts[11]) && finite(pts[12]) && ![1, 2, 3, 4, 5, 6, 7, 8].some((k) => finite(pts[k]))) {
+        line(pts[0], mul(add(pts[11], pts[12]), 0.5), GHOST, 3 * SK, 0.9, null, true);
+      }
       ctx.fillStyle = GHOST;
       for (const p of pts) {
         const q = finite(p) && !hidden(p) ? project(p) : null;
-        if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 2 * Math.PI); ctx.fill(); }
+        if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 3 * SK, 0, 2 * Math.PI); ctx.fill(); }
       }
       // key, top right: which skeleton is which
       ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
-      const items = [...(st.skel ? [['#3ccf91', 'cameras']] : []), [GHOST, st.ghostLabel || 'model']];
+      const items = [...(st.skel ? [[pc.good, 'cameras']] : []), [GHOST, st.ghostLabel || 'model']];
       let y = 15;
       for (const [col, text] of items) {
         const w = ctx.measureText(text).width;
         const x = st.w - 8 - w;
         ctx.fillStyle = col; ctx.fillRect(x - 16, y - 7, 11, 3);
-        ctx.fillStyle = '#c9cfdc'; ctx.fillText(text, x, y);
+        ctx.fillStyle = pc.keyText; ctx.fillText(text, x, y);
         y += 15;
       }
     }
@@ -380,11 +414,11 @@
       const y = st.h - 9;
       for (const [k, text] of items) {
         const sty = SRC_STYLE[k];
-        ctx.globalAlpha = sty.alpha; ctx.strokeStyle = '#e6e8ee'; ctx.lineWidth = 2;
+        ctx.globalAlpha = sty.alpha; ctx.strokeStyle = pc.ink; ctx.lineWidth = 2;
         if (sty.dash) ctx.setLineDash(sty.dash);
         ctx.beginPath(); ctx.moveTo(x, y - 3); ctx.lineTo(x + 18, y - 3); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 1;
-        ctx.fillStyle = '#8b93a7'; ctx.fillText(text, x + 22, y);
+        ctx.fillStyle = pc.text; ctx.fillText(text, x + 22, y);
         x += 22 + ctx.measureText(text).width + 12;
       }
     }
@@ -392,8 +426,9 @@
       st.raf = 0;
       if (!st.dirty) return;
       st.dirty = false;
+      pc = scheme();
       ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
-      ctx.fillStyle = opts.background || '#0f1218';
+      ctx.fillStyle = opts.background || pc.bg;
       ctx.fillRect(0, 0, st.w, st.h);
       if (!st.w || !st.h) return;
       setupProjection();
@@ -406,7 +441,7 @@
       drawSkeleton();
       drawGhost();
       drawSourceKey();
-      ctx.fillStyle = '#8b93a7'; ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillStyle = pc.text; ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
       if (st.label) ctx.fillText(st.label, 8, 15);
       if (!st.scene.cameras.length && !st.scene.tags.length && !st.skel && st.empty) {
         ctx.textAlign = 'center'; ctx.fillText(st.empty, st.w / 2, st.h / 2); ctx.textAlign = 'left';
@@ -460,6 +495,7 @@
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
     if (ro) ro.observe(container); else window.addEventListener('resize', resize);
     cam.views.add(redraw);
+    window.addEventListener('leva-theme', redraw);   // light / dark switched (static/theme.js): repaint
     resize();
 
     const view = {
@@ -467,7 +503,8 @@
       _cam: cam,
       setScene(scene) {
         const had = st.scene.cameras.length || st.scene.tags.length;
-        st.scene = { cameras: (scene && scene.cameras) || [], tags: (scene && scene.tags) || [], mat: (scene && scene.mat) || null };
+        st.scene = { cameras: (scene && scene.cameras) || [], tags: (scene && scene.tags) || [], mat: (scene && scene.mat) || null,
+          viewFrom: (scene && scene.viewFrom) || null };
         st.up = scene && Array.isArray(scene.up) ? unit(scene.up) : estimateUp(st.scene.cameras, st.scene.tags, st.scene.mat);
         if (!had || (scene && scene.refit)) fit();
         redraw();
@@ -488,7 +525,7 @@
       setLabel(t) { st.label = t || ''; redraw(); },
       resetView() { if (linked && opts.linkTo.resetView) opts.linkTo.resetView(); else fit(); },
       resize,
-      destroy() { cam.views.delete(redraw); if (ro) ro.disconnect(); else window.removeEventListener('resize', resize); if (st.raf) cancelAnimationFrame(st.raf); canvas.remove(); },
+      destroy() { cam.views.delete(redraw); window.removeEventListener('leva-theme', redraw); if (ro) ro.disconnect(); else window.removeEventListener('resize', resize); if (st.raf) cancelAnimationFrame(st.raf); canvas.remove(); },
     };
     return view;
   }

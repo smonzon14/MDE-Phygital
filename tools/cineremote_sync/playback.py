@@ -101,8 +101,8 @@ class Playback:
         return None
 
     def handle(self, h, method, path, query, body):
-        m = re.fullmatch(r'/api/playback/([^/]+)/(summary|pose3d\.bin|pressure_index\.bin|prediction|file/([^/]+))',
-                         path)
+        m = re.fullmatch(r'/api/playback/([^/]+)/(summary|pose3d\.bin|pressure_index\.bin|prediction|'
+                         r'prediction_posture|file/([^/]+))', path)
         if not m or method != 'GET':
             return False
         try:
@@ -116,6 +116,12 @@ class Playback:
                 self._send_bytes(h, self.pressure_index(folder))
             elif what == 'prediction':
                 self._send_bytes(h, self.prediction_path(folder.name, (query.get('id') or [''])[0]).read_bytes())
+            elif what == 'prediction_posture':
+                path = self.prediction_path(folder.name, (query.get('id') or [''])[0])
+                doc = self._read_posture(path.with_name(f'{folder.name}.posture.json'))
+                if doc is None:
+                    raise HttpError(404, 'no posture labels for this prediction (python -m mat2pose.posture --run)')
+                h._reply(200, doc)
             else:
                 self._send_file(h, folder, unquote(m.group(3)))
         except HttpError as e:
@@ -165,6 +171,7 @@ class Playback:
                         'pa_mpjpe_mm': m.get('pa_mpjpe_mm'), 'pck_150': m.get('pck@150mm'),
                         'per_joint_mm': m.get('per_joint_mm'), 'trained_in_frame': meta.get('trained_in_frame'),
                         'off_mat_s': meta.get('off_mat_s') or [],
+                        'has_posture': meta_path.with_name(f'{take_id}.posture.json').is_file(),
                         'created_at': meta.get('created_at') or ''})
         out.sort(key=lambda d: d['created_at'], reverse=True)
         return out
@@ -184,6 +191,17 @@ class Playback:
         if root not in real.parents or not real.is_file():
             raise HttpError(404, 'no such prediction')
         return real
+
+    @staticmethod
+    def _read_posture(path):
+        """A posture.json (ml/mat2pose/posture.py) cut to what the timeline draws, or None."""
+        try:
+            doc = json.loads(Path(path).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(doc, dict) or doc.get('format') != 'mde-posture':
+            return None
+        return {k: doc.get(k) for k in ('source', 'colors', 'segments', 'events', 'summary')}
 
     def _file(self, folder, name):
         if not file_re(folder.name).fullmatch(name or ''):
@@ -383,11 +401,15 @@ class Playback:
                 head = next(csv.reader(f), [])
             names = [c[:-2] for c in head if c.endswith('_x') and f'{c[:-2]}_err_px' in head]
             out['pose3d'] = {'url': f'{base}/pose3d.bin', 'layout': POSE3D_LAYOUT, 'landmarks': names}
-            out['predictions'] = [dict(p, url=f'{base}/prediction?id={quote(p["id"])}')
+            out['predictions'] = [dict(p, url=f'{base}/prediction?id={quote(p["id"])}',
+                                       posture_url=f'{base}/prediction_posture?id={quote(p["id"])}'
+                                       if p.get('has_posture') else None)
                                   for p in self.predictions(take_id)]
         else:
             out['pose3d'] = None
             out['predictions'] = []
+        # postures and movement events from the camera skeleton (ml: python -m mat2pose.posture)
+        out['posture'] = self._read_posture(folder / 'posture.json')
         out['pose'] = {k: (m.get('pose') or {}).get(k) for k in ('status', 'model', 'finished_at')} \
             if m.get('pose') else None
         # videos

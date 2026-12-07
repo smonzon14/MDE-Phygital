@@ -471,6 +471,9 @@ class Capture:
         # mat, live
         self.latest = None           # last valid frame dict
         self.latest_mono = None      # its host receipt time (monotonic ns)
+        # Called with (frame, mono_ns) for every accepted frame, after it is recorded and outside the lock (the
+        # Live page's inference, live_infer.py). Must return quickly: it runs on the mat's reader thread.
+        self.frame_listeners = []
         self.last_serial_line_ns = None   # same, unix ns (kept for /api/latest compatibility)
         self.serial_error = None
         self.connected_port = None
@@ -870,6 +873,11 @@ class Capture:
             self._rx_mono.append(mono_ns)
             if self._take is not None:
                 self._record_frame(self._take, frame, mono_ns)
+        for listener in self.frame_listeners:
+            try:
+                listener(frame, mono_ns)
+            except Exception:
+                log('mat: a frame listener failed:\n' + traceback.format_exc(limit=3))
 
     def _accept_frame_safe(self, frame, mono_ns):
         try:
@@ -2474,7 +2482,7 @@ def main(argv=None):
     pose.add_argument('--pose-python', type=Path, default=HERE / '.venv-pose' / 'bin' / 'python',
                       help='Python of the pose environment (default: .venv-pose, made by setup.sh)')
     extension_modules = []
-    for name in ('live', 'playback'):        # optional dashboard features, each in its own module
+    for name in ('live', 'playback', 'live_infer'):   # optional dashboard features, each in its own module
         try:
             mod = __import__(name)
         except ImportError as e:

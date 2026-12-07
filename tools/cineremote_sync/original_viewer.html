@@ -178,6 +178,9 @@
   body.bridge #connect, body.bridge #connect-ble {display:none;}
   body:not(.bridge) .session-strip {display:none;}
 </style>
+<link rel="stylesheet" href="/static/theme.css">   <!-- the light theme (Leva palette); dark is the :root above -->
+<script src="/static/theme.js"></script>   <!-- light/dark switch (LevaTheme): before anything draws -->
+<script src="/static/heatscale.js"></script>   <!-- mat colour scales (MDEHeat), shared with the dashboard -->
 </head>
 <body>
 <header>
@@ -185,6 +188,7 @@
   <span class="status" id="status" data-state="idle"><span class="dot"></span><span id="status-text">Not connected</span><span class="fps" id="fps"></span></span>
   <span class="env" id="env" title="Room temperature and humidity from the board's BME280" hidden></span>
   <span class="spacer"></span>
+  <button type="button" class="themebtn" data-theme-toggle></button>
   <button class="primary" id="connect" title="Web Serial: the board's native USB port">Connect USB</button>
   <button id="connect-ble" title="Web Bluetooth: firmware that advertises as BedMat-XXXX (mat18x64)">Connect Bluetooth</button>
   <p class="hint" id="hint"></p>
@@ -197,13 +201,13 @@
   <button id="session-stop" disabled>Stop pressure session</button>
   <span id="session-hr" class="session-hr" hidden>HR</span>
   <span id="session-status" role="status">Connecting to ESP32…</span>
-  <span class="note"><strong>Recording a take:</strong> use <strong>Record all</strong> / <strong>Stop all</strong> on the <a href="/" style="color:inherit">MDE Capture dashboard</a>: they start and stop both iPhones <em>and</em> the pressure session (with heart rate, if a strap is configured). The Start/Stop buttons here record the mat and heart rate only, as a fallback. Live pressure grid: <strong>18 rows × 64 columns (1,152 cells)</strong>. Videos remain on the iPhones. Mark visible physical contact at start and end for alignment. Original <strong>Decouple</strong>, <strong>Tare</strong> and noise-floor controls remain available.</span>
+  <span class="note"><strong>Recording a take:</strong> use <strong>Record all</strong> / <strong>Stop all</strong> on the <a href="/" style="color:inherit">MDE Capture dashboard</a>: they start and stop both iPhones <em>and</em> the pressure session. The Start/Stop buttons here record the mat only, as a fallback. Live pressure grid: <strong>18 rows × 64 columns (1,152 cells)</strong>. Videos remain on the iPhones. Mark visible physical contact at start and end for alignment. Original <strong>Decouple</strong>, <strong>Tare</strong> and noise-floor controls remain available.</span>
 </section>
 
 
 <main>
   <div class="matrix" id="matrix" aria-label="Pressure matrix"></div>
-  <div class="legend"><span id="legend-min">0 mV</span><span class="bar" id="legend-bar"></span><span id="legend-max">3100 mV</span></div>
+  <div class="legend"><span id="legend-min">0 mV</span><span class="bar" id="legend-bar"></span><span id="legend-max">1000 mV</span></div>
   <div class="readout" id="readout"></div>
 </main>
 
@@ -217,6 +221,7 @@
   <button id="tare" title="Subtract the current readings from every future frame">Tare</button>
   <button id="clear-tare" disabled>Clear tare</button>
   <label class="control"><input type="checkbox" id="show-values" checked> Show values</label>
+  <label class="control" title="Colour scale of the mat views (saved in this browser, shared with the dashboard)">Colours <select id="heat-scale"></select></label>
   <div class="params" id="params" hidden>
     <label class="control">Row drive <input type="number" id="p-vdd" min="1" max="5.5" step="0.01"> V</label>
     <label class="control">Pulldown <input type="number" id="p-rpd" min="0.1" max="1000" step="0.1"> kΩ</label>
@@ -253,18 +258,8 @@ const LEGACY_FULL_MV = 3100;        // approx. 11 dB full scale, for F frames
 const G_SLIDER_MIN = 1e-5, G_SLIDER_MAX = 1e-2, G_SLIDER_STEPS = 1000;
 const G_OPEN = 5e-7;                // below this (above 2 MΩ) a cell shows as open
 
-// Dark surface -> violet -> red -> orange -> pale yellow (inferno-like).
-const RAMP = [
-  [0.00, 27, 31, 40],
-  [0.08, 40, 16, 72],
-  [0.25, 87, 16, 110],
-  [0.42, 140, 35, 105],
-  [0.58, 199, 63, 75],
-  [0.72, 239, 108, 35],
-  [0.86, 252, 165, 10],
-  [1.00, 252, 246, 176],
-];
-
+// The colour scale (no load -> full weight) is static/heatscale.js, picked here or on the dashboard (saved in this
+// browser, the same for every mat view).
 const $ = (id) => document.getElementById(id);
 const els = {
   matrix: $('matrix'), dims: $('dims'), status: $('status'), statusText: $('status-text'),
@@ -279,7 +274,7 @@ const els = {
 const view = {
   rows: 0, cols: 0, cells: [], latest: null, dirty: false,
   decouple: false,
-  fullScaleMv: 3100,          // raw mode: column voltage at the brightest color
+  fullScaleMv: 1000,          // raw mode: column voltage at the brightest color (1 V: body pressure is mostly under it)
   fullScaleG: 1 / 2000,       // decoupled mode: conductance at the brightest color (2 kΩ)
   floorMv: 50,                // below this a cell counts as not pressed (see floorG). The 18x64
                               // breadboard's mat read up to 25 mV at rest (lead pickup spikes).
@@ -309,7 +304,8 @@ const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    if (Number.isFinite(s.fullScaleMv)) view.fullScaleMv = clamp(s.fullScaleMv, 50, 3300);
+    // 3100 was the default until 2026-12-01 (saved along with any other setting): take the new default instead
+    if (Number.isFinite(s.fullScaleMv) && s.fullScaleMv !== 3100) view.fullScaleMv = clamp(s.fullScaleMv, 50, 3300);
     if (Number.isFinite(s.fullScaleG)) view.fullScaleG = clamp(s.fullScaleG, G_SLIDER_MIN, G_SLIDER_MAX);
     if (typeof s.showValues === 'boolean') view.showValues = s.showValues;
     if (Number.isFinite(s.floorMv)) view.floorMv = clamp(s.floorMv, 0, 1000);
@@ -329,20 +325,9 @@ function saveSettings() {
 }
 
 // ---- Color ----------------------------------------------------------------
-function ramp(t) {
-  for (let i = 1; i < RAMP.length; i++) {
-    const [t1, r1, g1, b1] = RAMP[i];
-    if (t <= t1) {
-      const [t0, r0, g0, b0] = RAMP[i - 1];
-      const k = (t - t0) / (t1 - t0);
-      return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k].map(Math.round);
-    }
-  }
-  return RAMP[RAMP.length - 1].slice(1);
-}
+function ramp(t) { return MDEHeat.ramp(t); }
 function paintLegend() {
-  const stops = RAMP.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${t * 100}%`).join(',');
-  els.legendBar.style.background = `linear-gradient(to right, ${stops})`;
+  els.legendBar.style.background = MDEHeat.css();
 }
 
 // Resistance for display: "680", "4.7k", "47k", "1.2M"; units optional.
@@ -1080,12 +1065,14 @@ function initBridge() {
     const label = prompt('Event label', 'visible_mat_press');
     if (label !== null) command('mark', {source:'original_viewer', label:label || 'visible_mat_press'});
   });
-  // Heart-rate badge: bpm while live, otherwise what the strap link is doing.
+  // Heart-rate badge: bpm while live, otherwise what the strap link is doing. Hidden for now, as on the dashboard
+  // (SHOW_HR there); set SHOW_HR = true to show it again.
+  const SHOW_HR = false;
   const HR_STATE_TEXT = {starting:'starting…', scanning:'searching…', not_found:'not found', connecting:'connecting…',
                          connected:'no data', disconnected:'link lost', error:'error'};
   function showHr(j) {
-    hrBadge.hidden = !j.hr_enabled;
-    if (!j.hr_enabled) return;
+    hrBadge.hidden = !SHOW_HR || !j.hr_enabled;
+    if (hrBadge.hidden) return;
     const battery = Number.isFinite(j.hr_battery_pct) ? ` · ${j.hr_battery_pct}%` : '';
     let text;
     if (j.hr_live) text = `HR ${j.hr_bpm} bpm${battery}`;
@@ -1147,6 +1134,8 @@ function initBridge() {
 loadSettings();
 if (query.has('decouple')) view.decouple = query.get('decouple') !== '0';
 els.showValues.checked = view.showValues;
+MDEHeat.fillSelect($('heat-scale'));
+MDEHeat.onChange(() => { paintLegend(); view.dirty = true; });
 paintLegend();
 // The Mac bridge is dedicated to the current 18 × 64 ESP32-S3 mat.
 // Initialize the 1,152-cell layout immediately instead of briefly showing
