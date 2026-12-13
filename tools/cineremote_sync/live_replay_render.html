@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Live replay render</title>
+<!-- Driven by export_live_replays.py in headless Chromium: draws each replay with the Live page's 3D view
+     (static/view3d.js, same options as live.html's replay) one video frame at a time and posts the raw RGBA pixels
+     back to the script, which encodes them. Not a page to open by hand. -->
+<style>
+  html, body { margin: 0; background: #000; }
+  .stage { position: absolute; left: 0; top: 0; overflow: hidden; }
+</style>
+<script src="/static/heatscale.js"></script>
+<script src="/static/view3d.js"></script>
+</head>
+<body>
+<script>
+'use strict';
+(async function () {
+  const post = (path, body) => fetch(path, { method: 'POST', body });
+  const log = (m) => post('/log', String(m));
+  window.addEventListener('error', (ev) => log(`ERROR ${ev.message} ${ev.lineno}:${ev.colno} ${ev.error && ev.error.stack}`));
+  window.addEventListener('unhandledrejection', (ev) => log(`ERROR ${ev.reason && (ev.reason.stack || ev.reason)}`));
+  const cfg = await (await fetch('/config')).json();
+  const DPR = window.devicePixelRatio || 1;
+  // title bar colours: live.html :root and static/theme.css (light)
+  const colors = (theme) => (theme === 'light'
+    ? { panel: '#ffffff', line: '#e2d8cf', text: '#14203e', muted: '#586278', warn: '#93580a' }
+    : { panel: '#151820', line: '#262b36', text: '#e6e8ee', muted: '#8b93a7', warn: '#f2b84b' });
+  const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const clock = (t) => {        // the page's clock (local time) with tenths of a second
+    const d = new Date(t * 1000);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${Math.floor(((t % 1) + 1) % 1 * 10)}`;
+  };
+  // ?jobs=3,4: only those (the script starts a fresh browser for each video, so a long run can't wear one out)
+  const want = new URLSearchParams(location.search).get('jobs');
+  const list = want ? want.split(',').map(Number) : [...Array(cfg.jobs).keys()];
+  if (DPR !== 2) await log(`dpr ${DPR}, theme ${cfg.theme}`);
+
+  for (const ji of list) {
+    const job = await (await fetch(`/job/${ji}`)).json();
+    // a video's own theme (the light clean copies), else the run's: view3d.js and heatscale.js read it as they draw
+    const theme = job.theme || cfg.theme;
+    document.documentElement.dataset.theme = theme;
+    const C = colors(theme);
+    const W = job.W, H = job.H, HB = job.clean ? 0 : job.header;
+    const host = document.createElement('div');
+    host.className = 'stage';
+    host.style.width = `${W}px`; host.style.height = `${H - HB}px`;
+    document.body.append(host);
+    const view = MDE3D.create(host, { fit: 'mat', matLabel: false, axes: false, skeletonScale: 2 });   // live.html SKELETON_SCALE
+    if (job.clean) {      // no text and no key: only the mat and the skeleton
+      const g = view.canvas.getContext('2d');
+      g.fillText = () => {};
+      const fr = g.fillRect.bind(g);
+      g.fillRect = (x, y, w, h) => { if (w === 11 && h === 3) return; fr(x, y, w, h); };
+    }
+    await raf();
+    view.resize();
+    view.setScene(Object.assign({ refit: true }, job.scene));
+    await raf();
+
+    const bin = atob(job.mat_b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const mat = new Uint16Array(u8.buffer), L = job.rows * job.cols, T = job.t, n = T.length;
+    const frameAt = (t) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (T[m] <= t) lo = m; else hi = m - 1; } return lo; };
+    const headAt = (t) => { let h = job.heads[0]; for (const x of job.heads) if (x.t <= t) h = x; return h; };
+    const phaseAt = (t, k) => {      // live.html phaseNow
+      if (!job.points[k]) return 'Off the mat: no skeleton';
+      const p = job.phases.find(([a, b]) => t >= a && t <= b);
+      return p ? p[2] : '';
+    };
+
+    const comp = document.createElement('canvas');
+    comp.width = Math.round(W * DPR); comp.height = Math.round(H * DPR);
+    const g = comp.getContext('2d');
+    function drawHeader(head, tNow) {
+      g.setTransform(DPR, 0, 0, DPR, 0, 0);
+      g.fillStyle = C.panel; g.fillRect(0, 0, W, HB);
+      g.fillStyle = C.line; g.fillRect(0, HB - 1, W, 1);
+      g.textBaseline = 'middle';
+      const y = HB / 2;
+      // right: time of day, and the time from the movement (or the segment)
+      g.textAlign = 'right';
+      g.font = `500 17px ${MONO}`; g.fillStyle = C.text;
+      const ck = clock(tNow);
+      g.fillText(ck, W - 18, y);
+      let rx = W - 18 - g.measureText(ck).width - 14;
+      const rel = job.ref_t == null ? job.right_note : `${tNow - job.ref_t < 0 ? '−' : '+'}${Math.abs(tNow - job.ref_t).toFixed(1)} s`;
+      if (rel) {
+        g.font = `14px ${MONO}`; g.fillStyle = C.muted;
+        g.fillText(rel, rx, y + 1);
+        rx -= g.measureText(rel).width + 18;
+      }
+      // left: the movement and its details
+      g.textAlign = 'left';
+      let x = 18;
+      if (head.alert) { g.font = `18px ${SANS}`; g.fillStyle = C.warn; g.fillText('⚠', x, y); x += g.measureText('⚠').width + 8; }
+      g.font = `650 20px ${SANS}`; g.fillStyle = C.text;
+      g.fillText(head.title, x, y);
+      x += g.measureText(head.title).width + 14;
+      if (head.detail) {
+        g.font = `14px ${SANS}`; g.fillStyle = C.muted;
+        let d = head.detail;
+        while (d.length > 1 && x + g.measureText(d).width > rx) d = `${d.slice(0, -2)}…`;
+        if (x + g.measureText(d).width <= rx) g.fillText(d, x, y + 1);
+      }
+    }
+
+    let prevKey = null, prevK = -1;
+    for (let i = 0; i < job.n_out; i++) {
+      const tNow = job.t_start + i / job.fps;
+      const k = frameAt(tNow);
+      const head = headAt(tNow);
+      const lab = job.clean ? '' : phaseAt(tNow, k);
+      const rel = job.ref_t == null ? '' : (tNow - job.ref_t).toFixed(1);
+      const key = job.clean ? `${k}` : `${k}|${lab}|${head.title}|${clock(tNow)}|${rel}`;
+      if (key === prevKey) continue;              // the script repeats the last frame
+      prevKey = key;
+      if (k !== prevK) {
+        prevK = k;
+        view.setMat(mat.subarray(k * L, (k + 1) * L), job.full_scale);
+        view.setGhost(job.points[k] || null, 'model (mat)');
+        view.setSkeleton(job.camera ? job.camera[k] : null);
+      }
+      view.setLabel(lab);
+      await raf();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, comp.width, comp.height);
+      if (HB) drawHeader(head, tNow);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(view.canvas, 0, Math.round(HB * DPR));
+      // a lossless PNG, not raw pixels: posting 8 MB of RGBA per frame ran the page out of memory on long clips
+      const png = await new Promise((res) => comp.toBlob(res, 'image/png'));
+      const r = await post(`/frame?job=${ji}&i=${i}&w=${comp.width}&h=${comp.height}`, png);
+      if (!r.ok) { await log(`ERROR frame ${ji}/${i}: HTTP ${r.status}`); return; }
+    }
+    await post(`/done?job=${ji}&n=${job.n_out}`, '');
+    view.destroy(); host.remove();
+  }
+  await post('/finished', '');
+})();
+</script>
+</body>
+</html>
