@@ -1,7 +1,7 @@
 # Handoff: STU 1231 Project 3 submission folder (Team Leva)
 
 Status as of 2026-12-12. A working note for agents and the team. **Not a deliverable:** don't upload it, and don't
-put it in the zip (it sits outside `07_Archive/`, so zipping that folder leaves it out).
+put it in the zip (it sits outside `STU1231_F26_P3_Sec1_Leva_07_Archive/`, so zipping that folder leaves it out).
 
 ## What this folder is
 
@@ -23,7 +23,7 @@ were added with `git add -f`, and changes to them need `git add -f` again. After
 STU1231_F26_P3_Leva_Submission/
 ├── HANDOFF.md                                          this note
 ├── STU1231_F26_P3_Sec1_Leva_05_EmpiricalSummary.pdf    4 pages: deliverable 05, done
-└── 07_Archive/                                         202 MB: becomes 07_Archive.zip
+└── STU1231_F26_P3_Sec1_Leva_07_Archive/   223 MB: becomes STU1231_F26_P3_Sec1_Leva_07_Archive.zip
     ├── README.md            system overview, setup, GitHub URL, technical appendix
     ├── 03_Electronics_Power schematic PDF, PCB layout and fab files, power spec PDF + power_budget.xlsx, KiCad source
     ├── 04_Code_Calibration  code snapshot (commit a5c203f + model, calibration), sample payload, archive_tools/ (builders)
@@ -41,7 +41,7 @@ STU1231_F26_P3_Leva_Submission/
 | 07 `01_Media_HiRes/` | **Added 2026-12-13** | 8 images. Only 3 are tagged 300 dpi. GPS location was removed from the two phone photos' EXIF, and the training photo's file name no longer carries people's names. |
 | 07 `02_CAD_Enclosure/` | **Added 2026-12-13** | Rhino assembly (`.3dm`) and an exploded-view PDF. The brief asks for a STEP (.step) assembly, so a STEP export from Rhino is still needed. The board's model is `pcb_18x64_jst/bed.step` in the repo (8.8 MB). |
 | 07 `03`–`06` | **Done** | |
-| Zip | Not made | Zip `07_Archive` as `STU1231_F26_P3_Sec1_Leva_07_Archive.zip` once 01 and 02 are in. Leave out `.DS_Store`. |
+| Zip | Not made | Zip `STU1231_F26_P3_Sec1_Leva_07_Archive/` (renamed from `07_Archive` on 2026-12-13) to `STU1231_F26_P3_Sec1_Leva_07_Archive.zip` once 01 and 02 are in. Leave out `.DS_Store`. |
 | GitHub repo | Private now; the user will make it public | See "Before the repo goes public". |
 
 ## Decisions already made (don't reopen them)
@@ -96,7 +96,7 @@ uses the re-scored numbers above, and `05/README.md` explains why they differ.
 
 ## How each piece is rebuilt
 
-Every builder is in `07_Archive/04_Code_Calibration/archive_tools/`, and each script's docstring has its usage.
+Every builder is in `STU1231_F26_P3_Sec1_Leva_07_Archive/04_Code_Calibration/archive_tools/`, and each script's docstring has its usage.
 They need numpy, matplotlib, opencv-python, openpyxl, pypdf, pypdfium2 and formulas.
 
 | Output | Command (run from `archive_tools/`) |
@@ -113,11 +113,11 @@ After any change, check:
 - No participant names, order numbers or local paths in the folder. The pseudonym key is the reference list.
 - The PDFs' fonts are embedded (pypdf).
 - The workbooks have no formula errors (`formulas`). One known false positive: the literal `#` header in `Purchases!A4`.
-- `du -sh 07_Archive` stays well under 500 MB.
+- `du -sh STU1231_F26_P3_Sec1_Leva_07_Archive` stays well under 500 MB.
 
 ## Still open (none of it blocks the zip except 01 and 02)
 
-1. 01 and 02 into `07_Archive`, then the zip.
+1. 01 and 02 into `STU1231_F26_P3_Sec1_Leva_07_Archive`, then the zip.
 2. Measure the board's supply current with an inline USB power meter. Type the readings into the yellow "Measured"
    column of `power_budget.xlsx`; the thermal check then uses them.
 3. Repeat the radio-noise A/B test on the PCB; it was only done on the breadboard. Test that the RTC keeps time on
@@ -156,7 +156,7 @@ public:
 - **The two replay tools were committed on 2026-12-12** as `a5c203f` on `main`: `export_live_replays.py` and
   `live_replay_render.html` in `tools/cineremote_sync/`. Pushed 2026-12-13. The archive's code snapshot is that commit, file for file, plus the trained model and
   the two calibration files (git doesn't track them). After any new commit, update the hash in
-  `07_Archive/README.md` and `04_Code_Calibration/README.md`.
+  `STU1231_F26_P3_Sec1_Leva_07_Archive/README.md` and `04_Code_Calibration/README.md`.
 
 ## Things not to do without asking
 
@@ -164,5 +164,5 @@ public:
   memory: the Live page's replays exist only in memory until `export_live_replays.py` saves them.
 - Touch the board over USB or its SD card while it is recording.
 - Delete raw session data, or anything in `tools/cineremote_sync/sessions/`.
-- Zip or rename `07_Archive`, or make the repo public: the owner does these. Commit and push changes here only when
+- Zip or rename `STU1231_F26_P3_Sec1_Leva_07_Archive`, or make the repo public: the owner does these. Commit and push changes here only when
   asked.
