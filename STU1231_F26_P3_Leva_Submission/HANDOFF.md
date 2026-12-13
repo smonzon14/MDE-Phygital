@@ -35,11 +35,11 @@ STU1231_F26_P3_Leva_Submission/
 
 | Item | State | Notes |
 |---|---|---|
-| 01 ProjectBrief, 02 Presentation, 03 Video, 04 VisualSheet | Not in this folder | Teammates' deliverables. |
+| 01 ProjectBrief, 02 Presentation, 03 Video, 04 VisualSheet | **Added 2026-12-13** | Teammates' deliverables, renamed to the upload scheme. 03 is five clips in `STU1231_F26_P3_Sec1_Leva_03_Video/`. The 02 PDF here was compressed from 550 MB to 48 MB (images resampled to at most 2,600 px) to fit GitHub's 100 MB limit; the full-size original is kept outside the repo. |
 | 05 EmpiricalSummary | **Done** | Replaced another agent's draft; the original draft is kept outside the repo. |
 | 07 `README.md` | **Done** | Its rows for 01 and 02 describe what those folders should hold; check them once they exist. |
-| 07 `01_Media_HiRes/` | **Missing** | 300 dpi hero renders and 8–12 photos (.jpg/.png). Teammates have them. |
-| 07 `02_CAD_Enclosure/` | **Missing** | A top-level STEP assembly and an exploded PDF. The board's model is `pcb_18x64_jst/bed.step` in the repo (8.8 MB). |
+| 07 `01_Media_HiRes/` | **Added 2026-12-13** | 8 images. Only 3 are tagged 300 dpi. GPS location was removed from the two phone photos' EXIF, and the training photo's file name no longer carries people's names. |
+| 07 `02_CAD_Enclosure/` | **Added 2026-12-13** | Rhino assembly (`.3dm`) and an exploded-view PDF. The brief asks for a STEP (.step) assembly, so a STEP export from Rhino is still needed. The board's model is `pcb_18x64_jst/bed.step` in the repo (8.8 MB). |
 | 07 `03`–`06` | **Done** | |
 | Zip | Not made | Zip `07_Archive` as `STU1231_F26_P3_Sec1_Leva_07_Archive.zip` once 01 and 02 are in. Leave out `.DS_Store`. |
 | GitHub repo | Private now; the user will make it public | See "Before the repo goes public". |

@@ -59,7 +59,7 @@ The signal runs in a straight line from the bed to the screen.
 | Folder | Contents |
 |---|---|
 | `01_Media_HiRes/` | Hero renders at 300 dpi and 8–12 photos of the prototype and the process. |
-| `02_CAD_Enclosure/` | The controller case as a top-level STEP assembly, and an annotated exploded drawing (PDF). The board's own 3D model is `pcb_18x64_jst/bed.step` in the repository. |
+| `02_CAD_Enclosure/` | The controller case as a top-level Rhino assembly (`.3dm`), and an exploded drawing (PDF). The board's own 3D model is `pcb_18x64_jst/bed.step` in the repository. |
 | `03_Electronics_Power/` | Contents:<br>• the annotated schematic (PDF)<br>• PCB layout renders and copper plots<br>• fabrication files (Gerbers, JLCPCB assembly BOM and placement)<br>• design-rule and electrical-rule check reports<br>• the pin-by-pin mat harness map<br>• the power specification (PDF) and power budget (XLSX)<br>• the KiCad source |
 | `04_Code_Calibration/` | Contents:<br>• the repository snapshot: firmware, recorder and Live page, model code with the trained model the Live page uses, and the heartbeat feasibility study<br>• a sample payload<br>• the calibration table<br>• `.env.example`<br>• the scripts that built this archive |
 | `05_Empirical_Data/` | Contents:<br>• an inventory of all 25 takes<br>• three representative takes as CSV (mat pressure plus camera skeleton on the same frames)<br>• the 23 movements of the 2026-12-11 live session<br>• the model's scores on held-out people<br>• the summary's figures<br>• six interface clips (MP4) |
