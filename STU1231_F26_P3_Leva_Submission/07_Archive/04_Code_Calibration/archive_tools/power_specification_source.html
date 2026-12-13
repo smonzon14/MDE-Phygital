@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Leva mat controller: power specification</title>
+<style>
+  @page { size: Letter; margin: 15mm 15mm 16mm 15mm; }
+  :root { --navy:#153968; --salmon:#DF8E78; --ink:#1d2430; --muted:#5b6475; --line:#d9dde5; --tint:#f4f1ee; }
+  * { box-sizing: border-box; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink); font-size: 9.6pt; line-height: 1.38; margin: 0; }
+  h1 { font-size: 18pt; color: var(--navy); margin: 0 0 2pt; letter-spacing: -0.2pt; }
+  .sub { color: var(--muted); font-size: 9pt; margin-bottom: 10pt; }
+  h2 { font-size: 11.5pt; color: var(--navy); margin: 14pt 0 5pt; padding-bottom: 2pt; border-bottom: 1.5pt solid var(--salmon); break-after: avoid; }
+  p { margin: 0 0 6pt; }
+  table { width: 100%; border-collapse: collapse; margin: 4pt 0 8pt; font-size: 8.6pt; break-inside: avoid; }
+  th { background: #e8ecf3; color: var(--navy); text-align: left; font-weight: 600; padding: 3pt 5pt; border: 0.6pt solid var(--line); }
+  td { padding: 3pt 5pt; border: 0.6pt solid var(--line); vertical-align: top; }
+  td.n { text-align: right; white-space: nowrap; } th.n { text-align: right; }
+  .key { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6pt; margin: 6pt 0 4pt; }
+  .key div { background: var(--tint); border-left: 3pt solid var(--salmon); padding: 5pt 7pt; }
+  .key b { display: block; font-size: 13pt; color: var(--navy); }
+  .key span { font-size: 8pt; color: var(--muted); }
+  .note { font-size: 8.2pt; color: var(--muted); }
+  .est { color: #8a5a00; font-weight: 600; }
+  .bad { color: #b3261e; font-weight: 600; }
+  ul { margin: 2pt 0 6pt 14pt; padding: 0; } li { margin-bottom: 2.5pt; }
+  .fig { border: 0.6pt solid var(--line); padding: 6pt; margin: 4pt 0 6pt; break-inside: avoid; }
+  .fig svg { width: 100%; height: auto; display: block; }
+  .cap { font-size: 8pt; color: var(--muted); margin-top: 3pt; }
+  .pb { break-before: page; }
+</style></head>
+<body>
+<h1>Leva mat controller: power specification</h1>
+<div class="sub">Board <b>pcb_18x64_jst, rev A-JST</b> (126 × 92 mm, 2 layers; JLCPCB-assembled 2026-11) · firmware <b>firmware/mat18x64</b>, env <code>pcb</code> ·
+system class: <b>tethered, USB-powered, indoor, human-contact</b> · compiled 2026-12-12 from the KiCad netlist, board README, firmware README and component datasheets.
+Values marked <span class="est">estimate</span> were not measured on the board.</div>
+
+<div class="key">
+  <div><b>5 V USB-C</b><span>single input; 5.1 kΩ CC pull-downs (sink)</span></div>
+  <div><b>3.3 V · 1 A LDO</b><span>Torex XC6220B331MR-G, one rail, star-split</span></div>
+  <div><b>≈ 80 mA</b><span>typical draw, ≤ 120 mA (<span class="est">estimate</span>)</span></div>
+  <div><b>0.5 A PTC</b><span>Bourns MF-NSMF050-2 resettable fuse on VBUS</span></div>
+</div>
+
+<h2>1. Power architecture</h2>
+<div class="fig">
+<svg viewBox="0 0 820 330" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#153968"/></marker></defs>
+  <g stroke="#153968" stroke-width="1.3" fill="none" marker-end="url(#a)">
+    <path d="M138,72 H166"/><path d="M298,72 H326"/><path d="M468,72 H494"/>
+    <path d="M536,54 V40 H604"/><path d="M536,90 V188 H604"/>
+    <path d="M40,100 V256 H158"/>
+    <path d="M709,226 V250"/>
+  </g>
+  <g stroke="#5b6475" stroke-width="1" stroke-dasharray="3 3" fill="none" marker-end="url(#a)"><path d="M530,256 H572 V106 H604"/></g>
+  <g stroke="#153968" stroke-width="1.2">
+    <rect x="8" y="44" width="130" height="56" rx="6" fill="#eef2f8"/>
+    <rect x="168" y="44" width="130" height="56" rx="6" fill="#eef2f8"/>
+    <rect x="328" y="44" width="140" height="56" rx="6" fill="#eef2f8"/>
+    <rect x="496" y="54" width="80" height="36" rx="18" fill="#fbe9e3" stroke="#DF8E78"/>
+    <rect x="606" y="6" width="206" height="134" rx="6" fill="#ffffff"/>
+    <rect x="606" y="152" width="206" height="74" rx="6" fill="#ffffff"/>
+    <rect x="606" y="252" width="206" height="72" rx="6" fill="#f4f1ee"/>
+    <rect x="160" y="232" width="170" height="50" rx="6" fill="#ffffff"/>
+    <rect x="350" y="232" width="180" height="50" rx="6" fill="#ffffff"/>
+  </g>
+  <g fill="#1d2430">
+    <text x="16" y="62" font-weight="700" fill="#153968" font-size="11">USB-C  J1</text>
+    <text x="16" y="77">VBUS 5 V (4.75–5.25 V)</text>
+    <text x="16" y="91" fill="#5b6475" font-size="9">CC1 / CC2 5.1 kΩ to GND</text>
+    <text x="176" y="62" font-weight="700" fill="#153968" font-size="11">F1  PTC fuse</text>
+    <text x="176" y="77">0.50 A hold at 23 °C</text>
+    <text x="176" y="91" fill="#5b6475" font-size="9">C1 10 µF on +5V</text>
+    <text x="336" y="62" font-weight="700" fill="#153968" font-size="11">U3  LDO 3.3 V, 1 A</text>
+    <text x="336" y="77">Torex XC6220B331MR-G</text>
+    <text x="336" y="91" fill="#5b6475" font-size="9">SOT-25 · C2 10 µF out</text>
+    <text x="514" y="70" font-weight="700" fill="#b0563f">NT1</text>
+    <text x="514" y="83" fill="#b0563f" font-size="9">star point</text>
+    <text x="614" y="22" font-weight="700" fill="#153968" font-size="11">+3V3: radio, storage, clock</text>
+    <text x="614" y="40">U1 ESP32-S3-WROOM-1-N16R2</text>
+    <text x="622" y="53" fill="#5b6475" font-size="9">C3 47 µF bulk · C4 10 µF · C5 100 nF</text>
+    <text x="614" y="70">J2 microSD, 4-bit SDMMC</text>
+    <text x="622" y="83" fill="#5b6475" font-size="9">C7 10 µF · C8 100 nF</text>
+    <text x="614" y="102">U11 RV-3032 RTC (C9 100 nF)</text>
+    <text x="614" y="117">I²C pull-ups · status LED D1</text>
+    <text x="614" y="132" fill="#5b6475" font-size="9">J5 socket: BME280 breakout</text>
+    <text x="614" y="168" font-weight="700" fill="#153968" font-size="11">+3.3VA: mat circuit only</text>
+    <text x="614" y="184">3× 74HC595 row drivers</text>
+    <text x="614" y="198">4× CD74HC4067 column muxes</text>
+    <text x="622" y="214" fill="#5b6475" font-size="9">100 nF per IC · 1 µF per block · 2× 47 µF</text>
+    <text x="614" y="268" font-weight="700" fill="#153968" font-size="11">Mat 18 × 64, piezoresistive</text>
+    <text x="614" y="284">rows: 220 Ω arrays, one row high</text>
+    <text x="614" y="298">cols: 4.7 kΩ to GND → ADC IO4–7</text>
+    <text x="622" y="313" fill="#5b6475" font-size="9">100 pF C0G at each ADC pin</text>
+    <text x="168" y="250" font-weight="700" fill="#153968" font-size="11">U2  USBLC6-2SC6Y</text>
+    <text x="168" y="267">ESD on D+ / D− → U1 IO19/20</text>
+    <text x="358" y="250" font-weight="700" fill="#153968" font-size="11">BT1  CR1220 → VBAT</text>
+    <text x="358" y="267">RTC backup, switch-over at 2.0 V</text>
+  </g>
+  <text x="8" y="312" fill="#5b6475" font-size="9.5">Ground: one net, poured on both layers, 230 stitching vias.</text>
+</svg>
+<div class="cap">Power tree, from the KiCad netlist (pcb_18x64_jst/netlist.json). NT1 is a net tie at the LDO output: the module's and microSD's currents never flow in the copper that feeds the mat's drivers and multiplexers. C20/C21 are 47 µF electrolytics fitted by hand at the two ends of the mat circuit (footprints on the board, not in the assembly BOM).</div>
+</div>
+
+<h2>2. Rails, protection and copper</h2>
+<table>
+<tr><th>Net</th><th>Source</th><th>Feeds</th><th>Filtering / protection</th><th class="n">Trace</th></tr>
+<tr><td>VBUS</td><td>USB-C J1</td><td>F1</td><td>U2 ESD on the data lines; locked bottom-layer bridge joins the two VBUS pad pairs</td><td class="n">0.6 mm</td></tr>
+<tr><td>+5V</td><td>F1 (0.5 A hold)</td><td>U3 input</td><td>C1 10 µF</td><td class="n">0.6 mm</td></tr>
+<tr><td>+3V3</td><td>U3 → NT1</td><td>module, microSD, RTC, LED, I²C</td><td>C2 10 µF, C3 47 µF, C4 10 µF, C5 100 nF, C7 10 µF, C8/C9 100 nF</td><td class="n">0.4 mm</td></tr>
+<tr><td>+3.3VA</td><td>NT1</td><td>row drivers, column muxes</td><td>100 nF per IC (C11–C17), 1 µF per block (C18/C19), 47 µF each end (C20/C21)</td><td class="n">0.4 mm</td></tr>
+<tr><td>VBAT</td><td>CR1220 (BT1)</td><td>RV-3032 backup pin</td><td>C10 100 nF; level switch-over, trickle charging off (primary cell)</td><td class="n">0.2 mm</td></tr>
+<tr><td>ADC_A–D</td><td>mux commons</td><td>IO4–IO7 (ADC1)</td><td>C22–C25 100 pF C0G at the pins: τ ≈ 0.5 µs with the 4.7 kΩ source, settled within the 20 µs mux settle</td><td class="n">0.2 mm</td></tr>
+</table>
+<p class="note">Trace widths per net class, 1 oz outer copper, IPC-2221 at 10 °C rise: 0.2 mm ≈ 0.7 A, 0.4 mm ≈ 1.2 A, 0.6 mm ≈ 1.6 A, each well above its net's load. DRC: 0 errors, 0 unconnected, 0 schematic-parity issues (pcb_layout/checks/drc_final.json); ERC: 0 errors, 0 warnings.</p>
+
+<h2 class="pb">3. Supply current and thermal check</h2>
+<p>The current has not been measured on the board. It is <span class="est">estimated</span> part by part from the schematic, the firmware's settings, the 25 recorded takes and the datasheets; the workbook <b>power/power_budget.xlsx</b> (sheet <i>Current estimate</i>) holds every figure, source and assumption as live formulas. <i>Typical</i> uses typical datasheet figures and middle assumptions; <i>high</i> uses the larger figure and the high end of every assumption. The linear regulator passes the same current through, so these are also the currents drawn from USB.</p>
+<table>
+<colgroup><col style="width:27%"><col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%"><col></colgroup>
+<tr><th>Load (mA at 3.3 V, typical)</th><th class="n">Live, Bluetooth</th><th class="n">Live, USB</th><th class="n">Offline, SD logging</th><th class="n">Wi-Fi + SD*</th><th>Basis</th></tr>
+<tr><td>ESP32-S3: one core scanning the mat at 240 MHz</td><td class="n">65.9</td><td class="n">65.9</td><td class="n">65.9</td><td class="n">65.9</td><td>WROOM-1 datasheet v1.8, Table 6-6 (81.3 mA with both cores busy)</td></tr>
+<tr><td>Flash and PSRAM access</td><td class="n">5</td><td class="n">5</td><td class="n">5</td><td class="n">5</td><td>Assumption; 10 mA for continuous flash access (Table 6-6, note 3)</td></tr>
+<tr><td>Radio</td><td class="n">5.3</td><td class="n">0</td><td class="n">3.3</td><td class="n">71.7</td><td>Bluetooth at −12 dBm: ≈ 133 mA transmit, 93 mA receive (Table 6-5), radio on ~1.5 ms per 15–30 ms connection event. USB: advertising paused. Offline: advertising every 30–60 ms. Wi-Fi: receiver always on (95 mA, Table 6-4) plus 5% transmit airtime</td></tr>
+<tr><td>Native USB</td><td class="n">0</td><td class="n">5</td><td class="n">0</td><td class="n">0</td><td>Assumption: streaming frames in USB mode, idle otherwise</td></tr>
+<tr><td>microSD card</td><td class="n">0.5</td><td class="n">0.5</td><td class="n">4.0</td><td class="n">4.0</td><td>Idle while anything is live; logging 35 kB/s at ~1 MB/s, ~50 mA while the card is busy</td></tr>
+<tr><td>Mat drive: one row high, 64 column pulldowns</td><td class="n">1.5</td><td class="n">1.5</td><td class="n">1.5</td><td class="n">1.5</td><td>From the recorded column voltages: median frame with someone on the bed (largest of 183,323 frames: 2.5 mA)</td></tr>
+<tr><td>Status LED, ~OE pull-up, logic, clock, sensor</td><td class="n">1.8</td><td class="n">1.8</td><td class="n">1.8</td><td class="n">1.8</td><td>(3.3 − 1.9 V) / 1 kΩ; 3.3 V / 10 kΩ (R7); 595s and 4067s ≤ 8 µA each; RV-3032 160 nA; BME280 3.6 µA</td></tr>
+<tr><td><b>Total, typical</b></td><td class="n"><b>80</b></td><td class="n"><b>80</b></td><td class="n"><b>82</b></td><td class="n"><b>150</b></td><td>≈ 0.4 W from USB in every mode the firmware has</td></tr>
+<tr><td><b>Total, high</b></td><td class="n"><b>114</b></td><td class="n"><b>107</b></td><td class="n"><b>120</b></td><td class="n"><b>193</b></td><td>Both cores busy and the high end of every assumption</td></tr>
+</table>
+<p class="note">* Wi-Fi is not in the firmware: shown to size the regulator for it.</p>
+
+<p>Linear regulator loss is (V<sub>in</sub> − 3.3 V) × I. With θ<sub>JA</sub> = 166.7 °C/W (SOT-25, Torex test board), 25 °C room, worst-case VBUS 5.25 V, at the <b>high</b> estimate:</p>
+<table>
+<tr><th>Operating mode</th><th class="n">Current</th><th class="n">LDO loss</th><th class="n">Junction</th><th class="n">Margin to 125 °C</th><th class="n">Fuse margin @ 40 °C</th></tr>
+<tr><td>Live stream over Bluetooth LE: how every take was recorded</td><td class="n"><span class="est">114 mA</span></td><td class="n">0.22 W</td><td class="n">62 °C</td><td class="n">63 °C</td><td class="n">0.33 A</td></tr>
+<tr><td>Live stream over USB (advertising paused)</td><td class="n"><span class="est">107 mA</span></td><td class="n">0.21 W</td><td class="n">60 °C</td><td class="n">65 °C</td><td class="n">0.33 A</td></tr>
+<tr><td>Offline recording to microSD (nothing connected)</td><td class="n"><span class="est">120 mA</span></td><td class="n">0.23 W</td><td class="n">64 °C</td><td class="n">61 °C</td><td class="n">0.32 A</td></tr>
+<tr><td>Wi-Fi streaming + SD logging (not in the firmware)</td><td class="n"><span class="est">193 mA</span></td><td class="n">0.38 W</td><td class="n">88 °C</td><td class="n">37 °C</td><td class="n">0.25 A</td></tr>
+<tr><td>All bursts at once (ms-long)</td><td class="n">617 mA</td><td class="n">1.20 W</td><td class="n bad">(226 °C)</td><td class="n bad">(−101 °C)</td><td class="n bad">−0.18 A</td></tr>
+</table>
+
+<table>
+<tr><th>Peak loads (bursts of a few ms)</th><th>Rail</th><th class="n">Peak</th><th>Basis</th></tr>
+<tr><td>ESP32-S3 module, Wi-Fi transmit burst</td><td>+3V3</td><td class="n">355 mA</td><td>Table 6-4, 802.11b at 20.5 dBm, rated with the CPU idle. Wi-Fi is off in the firmware; Bluetooth at −12 dBm peaks near 133 mA.</td></tr>
+<tr><td>CPU busy on top of that</td><td>+3V3</td><td class="n">48 mA</td><td>Both cores busy minus the idle baseline (Table 6-6)</td></tr>
+<tr><td>microSD card, write burst</td><td>+3V3</td><td class="n">200 mA</td><td>Design allowance</td></tr>
+<tr><td>Mat drive (one row high)</td><td>+3.3VA</td><td class="n">12 mA</td><td>Allowance; the busiest row in the recordings drew 5.9 mA</td></tr>
+<tr><td>Status LED</td><td>+3V3</td><td class="n">1.4 mA</td><td>R4 1 kΩ</td></tr>
+<tr><td><b>Worst coincident peak</b></td><td></td><td class="n"><b>617 mA</b></td><td>Every burst at once: a design check, not an operating point</td></tr>
+</table>
+<p class="note">The last thermal row is a steady-state figure for bursts lasting milliseconds; the package heats over seconds, and the PTC trips only on a sustained overload. It bounds the design (copper, the regulator's 1 A rating), not an expected state.</p>
+
+<p><b>Reading.</b> In every mode the firmware has, the board draws about 80 mA (0.4 W from USB), at most about 120 mA. The ESP32-S3 is four-fifths of that; the mat itself costs about 1.5 mA. The regulator then stays near 65 °C, about 60 °C under its limit, and the fuse keeps over 0.3 A of margin at 40 °C. A Wi-Fi mode would add the receiver's ~60 mA and reach 150–190 mA, still under 90 °C: the SOT-25 regulator reaches its limit only at about 0.31 A sustained. The earlier design-review guesses (0.13 A for Bluetooth, 0.3 A for Wi-Fi with SD logging) were on the high side, so the SOT-89-5 regulator (XC6220B331PR-G, about 1.3 W on the same board; different pinout) is needed only if a measurement comes close to 0.3 A.</p>
+
+<h2>4. Power and signal integrity: measures and evidence</h2>
+<table>
+<tr><th>Measure</th><th>Why</th><th>Evidence</th></tr>
+<tr><td>Bluetooth transmit at −12 dBm (default +9 dBm); advertising paused while a USB host reads frames</td><td>On the breadboard each 2.4 GHz burst corrupted ~1 ms of the scan (the radio's current bursts share the 3.3 V supply, and the analog wires passed the antenna)</td><td>With a person on the mat, cells more than 40 mV off per frame: radio off <b>0</b>; advertising <b>~31</b>; connected at +9 dBm <b>~120</b>. Measured 2026-11-19.</td></tr>
+<tr><td>100 pF C0G at each ADC pin; antenna flush with the board edge, keep-out without copper</td><td>Shunt radio pickup where it enters the ADC</td><td>PCB change made from the result above. A radio-on/off noise A/B on the PCB (firmware/mat18x64/tools/fps_probe.py) is not on record yet.</td></tr>
+<tr><td>Star point NT1 and separate +3.3VA copper; GND pours on both layers, 230 stitching vias</td><td>Module and SD current must not modulate the mat's drive voltage</td><td>Layout rule, checked by DRC and schematic parity</td></tr>
+<tr><td>SD card written only while no computer receives live frames</td><td>No card-write bursts during live capture</td><td>Live over USB with a card fitted: 15.40 fps, 0 missed frames (2026-11-29)</td></tr>
+<tr><td>ADC hang recovery at boot; conversions time out after 200 µs</td><td>An intermittent SAR-ADC hang survived soft resets and needed a USB power cycle</td><td>8 hard resets in a row booted clean after the fix (2026-11-25); <code>adc_stalls</code> on the status line counts any recurrence</td></tr>
+<tr><td>Board-stamped frames + 1 Hz clock pings</td><td>Bluetooth delivery jitter is 100 ms and more</td><td>Frame times to ±3–5 ms in the best takes; median ±11 ms over 18 precisely timed takes (05_Empirical_Data/dataset_inventory.csv)</td></tr>
+</table>
+
+<h2>5. Real-time clock backup</h2>
+<p>U11 (RV-3032-C7, I²C 0x51) keeps UTC for the SD card's file names across power cuts. From the factory it never switches to its backup cell, so the firmware checks the clock's EEPROM at every boot and, only if needed, stores level switch-over to the CR1220 at 2.0 V with trickle charging off (PMU byte 0xC0 = 0x60). Verified on the board 2026-11-25: first boot <code>rtc_backup=written</code>, every boot after <code>rtc_backup=on</code>.</p>
+
+<h2>6. Open items</h2>
+<ul>
+<li>Measure the supply current in each mode with an inline USB power meter and type it into the yellow <i>Measured</i> column of power_budget.xlsx, which then uses it in place of the estimate. Expect about 80 mA; well over 120 mA would mean an assumption is off.</li>
+<li>Run the radio-noise A/B on the PCB (fps_probe.py: noise columns) to confirm what C22–C25 and the board layout gained over the breadboard.</li>
+<li>Unplug test of the RTC on the CR1220 (time kept across a power cut): not on record in the repository.</li>
+<li>Before enabling Wi-Fi: measure the current; fit the SOT-89-5 regulator only if it approaches 0.3 A.</li>
+</ul>
+</body></html>

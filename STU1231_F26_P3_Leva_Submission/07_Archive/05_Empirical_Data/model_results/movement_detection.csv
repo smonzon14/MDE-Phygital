@@ -1,0 +1,9 @@
+movement,camera_events,found_by_mat,found_pct,extra_mat_only,timing_and_agreement
+sit_up,456,425,93.2,22,"duration_s +0.00 (|0.52|), peak_trunk_deg_s +25.99 (|28.02|), hands same 59%, forearms same 69%"
+lie_down,239,209,87.4,35,duration_s +0.00 (|0.00|)
+stand_up,430,381,88.6,56,"lean_phase_s +0.00 (|0.13|), peak_lean_deg +0.75 (|8.85|), before same 67%, hands same 69%"
+edge_sit,494,401,81.2,127,"duration_s +0.00 (|0.26|), sway_cm -1.09 (|2.31|)"
+turn,132,70,53.0,40,to same 93%
+rise_attempt,4,2,50.0,23,hip_lift_cm -7.80 (|10.01|)
+sit_up_attempt,17,6,35.3,6,
+sit_down,414,379,91.5,42,"stood_s +0.00 (|0.00|), to same 87%"

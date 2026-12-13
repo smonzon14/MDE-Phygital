@@ -1,0 +1,31 @@
+https://www.digikey.com/classic/ordering/fastadd.aspx?part1=5407-ESP32-S3-WROOM-1-N16R2CT-ND&qty1=1&cref1=U1&part2=2073-USB4105-GF-ACT-ND&qty2=1&cref2=J1&part3=497-11882-1-ND&qty3=1&cref3=U2&part4=893-1133-1-ND&qty4=1&cref4=U3&part5=MF-NSMF050-2CT-ND&qty5=1&cref5=F1&part6=EG2531CT-ND&qty6=2&cref6=SW1-2&part7=160-1446-1-ND&qty7=1&cref7=D1&part8=296-14857-1-ND&qty8=3&cref8=U4-6&part9=296-9226-1-ND&qty9=4&cref9=U7-10&part10=CAT16-4701F4LFCT-ND&qty10=16&cref10=RN%20pulldown&part11=YC164J-220CT-ND&qty11=5&cref11=RN%20row&part12=P10.0KHCT-ND&qty12=10&cref12=R%2010k&part13=P5.10KHCT-ND&qty13=2&cref13=R%20CC&part14=P1.00KHCT-ND&qty14=1&cref14=R%20LED&part15=P4.70KHCT-ND&qty15=2&cref15=R%20I2C&part16=399-C0603C104K5RACTUCT-ND&qty16=11&cref16=C%20100n&part17=399-C0603C101J5GACTUCT-ND&qty17=4&cref17=C%20100p&part18=311-3502-1-ND&qty18=4&cref18=C%2010u&part19=445-5146-1-ND&qty19=3&cref19=C%201u&part20=490-3907-1-ND&qty20=1&cref20=C%20bulk&part21=HR1964CT-ND&qty21=1&cref21=J2&part22=S7037-ND&qty22=1&cref22=J5&part23=2195-RV-3032-C7-32.768KHZ-2.5PPM-TA-QCCT-ND&qty23=1&cref23=U11&part24=36-3000-ND&qty24=1&cref24=BT1&part25=P033-ND&qty25=1&cref25=BT1%20cell
+
+# DigiKey cart for the JST board: 25 lines, $31.49 at the 2026-11-18/19 prices in bom_digikey.csv.
+# Above: FastAdd link (open it to fill a cart). Below: paste into the cart page's Bulk Add box
+# (one product per line: quantity, DigiKey part number, customer reference).
+
+1, 5407-ESP32-S3-WROOM-1-N16R2CT-ND, U1
+1, 2073-USB4105-GF-ACT-ND, J1
+1, 497-11882-1-ND, U2
+1, 893-1133-1-ND, U3
+1, MF-NSMF050-2CT-ND, F1
+2, EG2531CT-ND, SW1-2
+1, 160-1446-1-ND, D1
+3, 296-14857-1-ND, U4-6
+4, 296-9226-1-ND, U7-10
+16, CAT16-4701F4LFCT-ND, RN pulldown
+5, YC164J-220CT-ND, RN row
+10, P10.0KHCT-ND, R 10k
+2, P5.10KHCT-ND, R CC
+1, P1.00KHCT-ND, R LED
+2, P4.70KHCT-ND, R I2C
+11, 399-C0603C104K5RACTUCT-ND, C 100n
+4, 399-C0603C101J5GACTUCT-ND, C 100p
+4, 311-3502-1-ND, C 10u
+3, 445-5146-1-ND, C 1u
+1, 490-3907-1-ND, C bulk
+1, HR1964CT-ND, J2
+1, S7037-ND, J5
+1, 2195-RV-3032-C7-32.768KHZ-2.5PPM-TA-QCCT-ND, U11
+1, 36-3000-ND, BT1
+1, P033-ND, BT1 cell

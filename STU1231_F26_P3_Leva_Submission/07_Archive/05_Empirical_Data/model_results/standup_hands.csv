@@ -1,0 +1,5 @@
+camera_hands,model_none,model_left,model_right,model_both
+none,19,20,2,13
+left,3,8,1,38
+right,2,5,2,22
+both,1,11,2,233

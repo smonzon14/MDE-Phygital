@@ -1,0 +1,529 @@
+{
+ "format": "mde-cameras",
+ "version": 1,
+ "take_id": "T0024_20261130_173910",
+ "created_at": "2026-11-30T18:55:11-05:00",
+ "worker_version": "1.1",
+ "tag": {
+  "family": "tag25h9",
+  "size_m": 0.181,
+  "ids": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "size_source": "take.json"
+ },
+ "world": {
+  "tag_id": 0,
+  "units": "m",
+  "definition": "origin at the centre of tag 0; x towards the tag's right edge, y towards its top edge (as printed), z out of the printed face (up, for a tag lying face-up)"
+ },
+ "cameras": {
+  "camA": {
+   "device_name": "iPhone 15 Pro Max",
+   "file": "T0024_20261130_173910_camA.mov",
+   "width": 1214,
+   "height": 2160,
+   "rotation_applied_deg": 0,
+   "display_rotation_deg": -90,
+   "lens": "iPhone 15 Pro Max 13mm",
+   "fps": 23.996389052262998,
+   "frames": 3655,
+   "intrinsics": {
+    "fx": 1732.6337730797723,
+    "fy": 1732.6337730797723,
+    "cx": 606.5,
+    "cy": 1079.5,
+    "dist": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "source": "estimated from the tags and the person (start: nominal for a 13 mm-equivalent lens (clip metadata: iPhone 15 Pro Max 13mm))",
+    "focal_scale": 2.1359,
+    "nominal_fx": 811.1855789230412
+   },
+   "time": {
+    "clip_start_unix_s": 1796078350.6667,
+    "source": "phone_start (the phone's recording start, take.json)",
+    "timecode": "17:39:10:00",
+    "timecode_minus_phone_start_s": -0.667,
+    "frames": 3655,
+    "fps": 23.996389052262998
+   },
+   "tags": {
+    "0": {
+     "detections": 610,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 127.1,
+     "jitter_px": 0.15,
+     "used_detections": 610,
+     "corners_px": [
+      [
+       599.87,
+       1806.92
+      ],
+      [
+       659.91,
+       1709.82
+      ],
+      [
+       786.65,
+       1761.04
+      ],
+      [
+       733.68,
+       1865.97
+      ]
+     ]
+    },
+    "1": {
+     "detections": 513,
+     "positions_seen": 4,
+     "frames_sampled": 610,
+     "side_px": 108.9,
+     "jitter_px": 0.54,
+     "used_detections": 125,
+     "corners_px": [
+      [
+       893.79,
+       1340.72
+      ],
+      [
+       785.37,
+       1326.67
+      ],
+      [
+       796.55,
+       1221.63
+      ],
+      [
+       904.76,
+       1233.16
+      ]
+     ]
+    },
+    "2": {
+     "detections": 436,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 86.7,
+     "jitter_px": 0.16,
+     "used_detections": 436,
+     "corners_px": [
+      [
+       265.11,
+       1431.03
+      ],
+      [
+       188.41,
+       1392.86
+      ],
+      [
+       261.23,
+       1344.73
+      ],
+      [
+       337.53,
+       1379.33
+      ]
+     ]
+    },
+    "3": {
+     "detections": 608,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 94.2,
+     "jitter_px": 0.33,
+     "used_detections": 608,
+     "corners_px": [
+      [
+       1068.48,
+       313.53
+      ],
+      [
+       1052.63,
+       410.52
+      ],
+      [
+       963.8,
+       404.26
+      ],
+      [
+       977.23,
+       308.18
+      ]
+     ]
+    }
+   },
+   "moved": {
+    "moved": false,
+    "shift_px": null
+   },
+   "extrinsics": {
+    "R_world_to_cam": [
+     [
+      0.454442,
+      -0.890568,
+      0.019249
+     ],
+     [
+      -0.370061,
+      -0.208404,
+      -0.90533
+     ],
+     [
+      0.81027,
+      0.404297,
+      -0.424272
+     ]
+    ],
+    "t_world_to_cam_m": [
+     0.11431,
+     0.90816,
+     2.23513
+    ],
+    "position_m": [
+     -1.5269,
+     -0.6126,
+     1.7683
+    ]
+   }
+  },
+  "camB": {
+   "device_name": "iPhone 17 Pro",
+   "file": "T0024_20261130_173910_camB.mov",
+   "width": 1214,
+   "height": 2160,
+   "rotation_applied_deg": 0,
+   "display_rotation_deg": -90,
+   "lens": "iPhone 17 Pro 13mm",
+   "fps": 24.001313341359307,
+   "frames": 3655,
+   "intrinsics": {
+    "fx": 1642.66818351324,
+    "fy": 1642.66818351324,
+    "cx": 606.5,
+    "cy": 1079.5,
+    "dist": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "source": "estimated from the tags and the person (start: nominal for a 13 mm-equivalent lens (clip metadata: iPhone 17 Pro 13mm))",
+    "focal_scale": 2.025,
+    "nominal_fx": 811.1855789230412
+   },
+   "time": {
+    "clip_start_unix_s": 1796078350.6667,
+    "source": "phone_start (the phone's recording start, take.json)",
+    "timecode": "17:39:10:00",
+    "timecode_minus_phone_start_s": -0.667,
+    "frames": 3655,
+    "fps": 24.001313341359307
+   },
+   "tags": {
+    "0": {
+     "detections": 599,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 67.1,
+     "jitter_px": 0.37,
+     "used_detections": 599,
+     "corners_px": [
+      [
+       1057.59,
+       1738.75
+      ],
+      [
+       982.93,
+       1704.26
+      ],
+      [
+       1012.92,
+       1659.9
+      ],
+      [
+       1085.85,
+       1692.16
+      ]
+     ]
+    },
+    "1": {
+     "detections": 91,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 57.6,
+     "jitter_px": 0.28,
+     "used_detections": 91,
+     "corners_px": [
+      [
+       723.71,
+       1505.33
+      ],
+      [
+       699.17,
+       1548.91
+      ],
+      [
+       669.03,
+       1488.49
+      ],
+      [
+       696.58,
+       1447.59
+      ]
+     ]
+    },
+    "2": {
+     "detections": 457,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 84.0,
+     "jitter_px": 0.38,
+     "used_detections": 457,
+     "corners_px": [
+      [
+       708.13,
+       1900.16
+      ],
+      [
+       649.39,
+       1958.66
+      ],
+      [
+       581.05,
+       1904.07
+      ],
+      [
+       640.06,
+       1849.64
+      ]
+     ]
+    },
+    "3": {
+     "detections": 610,
+     "positions_seen": 1,
+     "frames_sampled": 610,
+     "side_px": 59.4,
+     "jitter_px": 0.56,
+     "used_detections": 610,
+     "corners_px": [
+      [
+       236.64,
+       830.36
+      ],
+      [
+       240.25,
+       900.46
+      ],
+      [
+       198.43,
+       917.92
+      ],
+      [
+       192.18,
+       844.8
+      ]
+     ]
+    }
+   },
+   "moved": {
+    "moved": false,
+    "shift_px": null
+   },
+   "extrinsics": {
+    "R_world_to_cam": [
+     [
+      -0.83084,
+      -0.552876,
+      0.063509
+     ],
+     [
+      -0.272037,
+      0.303927,
+      -0.91303
+     ],
+     [
+      0.485491,
+      -0.775858,
+      -0.402918
+     ]
+    ],
+    "t_world_to_cam_m": [
+     1.01487,
+     1.46643,
+     3.89239
+    ],
+    "position_m": [
+     -0.6476,
+     3.1354,
+     2.8428
+    ]
+   }
+  }
+ },
+ "relative": {
+  "camA_to_camB": {
+   "R": [
+    [
+     0.116028,
+     0.365187,
+     -0.923675
+    ],
+    [
+     -0.411868,
+     0.863924,
+     0.289826
+    ],
+    [
+     0.903826,
+     0.346805,
+     0.250648
+    ]
+   ],
+   "t_m": [
+    2.7345,
+    0.08112,
+    2.91388
+   ],
+   "baseline_m": 3.9968,
+   "angle_deg": 83.38
+  },
+  "shared_tags": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "tags_triangulated": {
+   "0": {
+    "side_m": 0.1837,
+    "reproj_px": 0.73
+   },
+   "1": {
+    "side_m": 0.1795,
+    "reproj_px": 0.73
+   },
+   "2": {
+    "side_m": 0.1814,
+    "reproj_px": 0.3
+   },
+   "3": {
+    "side_m": 0.1807,
+    "reproj_px": 0.53
+   }
+  },
+  "body_correspondences": 2500,
+  "body_median_reproj_px": 2.1,
+  "method": "tags at rest + body landmarks, two-view bundle adjustment (points triangulated on the fly), focal lengths refined; metric scale and world frame from the triangulated tags"
+ },
+ "tags_world": {
+  "0": {
+   "R": [
+    [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "centre_m": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "1": {
+   "R": [
+    [
+     -0.174554,
+     -0.476473,
+     -0.861687
+    ],
+    [
+     0.983349,
+     -0.129277,
+     -0.127715
+    ],
+    [
+     -0.050544,
+     -0.869633,
+     0.491105
+    ]
+   ],
+   "centre_m": [
+    0.8767,
+    0.134,
+    0.2429
+   ]
+  },
+  "2": {
+   "R": [
+    [
+     0.125796,
+     -0.992036,
+     -0.006391
+    ],
+    [
+     0.992051,
+     0.125772,
+     0.003933
+    ],
+    [
+     -0.003098,
+     -0.006835,
+     0.999972
+    ]
+   ],
+   "centre_m": [
+    0.4458,
+    1.0256,
+    -0.0038
+   ]
+  },
+  "3": {
+   "R": [
+    [
+     -0.071608,
+     0.190625,
+     -0.979048
+    ],
+    [
+     0.019737,
+     -0.981105,
+     -0.192469
+    ],
+    [
+     -0.997238,
+     -0.033106,
+     0.066492
+    ]
+   ],
+   "centre_m": [
+    2.2468,
+    0.3764,
+    1.6157
+   ]
+  }
+ },
+ "warnings": [
+  "tag 1 moved during the take (camA saw it in 4 places): tags on the mattress move when someone sits or lies on it"
+ ]
+}

@@ -1,0 +1,29 @@
+type,t_s,end_s,duration_s,from,to,hands,details
+sit_up,19.48,21.38,1.89,back,standing,none,"{""to_edge_s"":null,""peak_trunk_deg_s"":128.82,""rolled_first"":false,""forearms"":""none""}"
+stand_up,20.53,21.11,0.59,,,none,"{""onset"":20.53,""before"":""reclined"",""lean_phase_s"":0.0,""rise_phase_s"":0.59,""seat_off_skeleton_minus_mat_s"":0.06,""peak_lean_deg"":25.02,""peak_hip_speed_m_s"":0.99,""forearms"":""none""}"
+exit,20.53,,,,,,"{""away_s"":4.17}"
+sit_down,24.69,,,,left side,,"{""stood_s"":4.17}"
+turn,25.22,,,back,left side,,
+turn,32.66,,,left side,back,,
+turn,38.13,,,back,left side,,
+sit_up,40.15,42.31,2.15,left side,standing,none,"{""to_edge_s"":null,""peak_trunk_deg_s"":117.53,""rolled_first"":true,""forearms"":""none""}"
+stand_up,42.96,43.28,0.32,,,both,"{""onset"":42.96,""before"":""standing"",""lean_phase_s"":0.0,""rise_phase_s"":0.32,""seat_off_skeleton_minus_mat_s"":-0.06,""peak_lean_deg"":11.37,""peak_hip_speed_m_s"":1.08,""forearms"":""none""}"
+exit,42.96,,,,,,"{""away_s"":4.69}"
+sit_down,47.65,,,,reclined,,"{""stood_s"":4.69}"
+stand_up,55.61,55.8,0.2,,,right,"{""onset"":55.61,""before"":""reclined"",""lean_phase_s"":0.0,""rise_phase_s"":0.2,""seat_off_skeleton_minus_mat_s"":0.0,""peak_lean_deg"":-15.96,""peak_hip_speed_m_s"":1.09,""forearms"":""none""}"
+exit,55.67,,,,,,"{""away_s"":3.45}"
+sit_down,59.12,,,,stomach,,"{""stood_s"":3.45}"
+exit,70.61,,,,,,"{""away_s"":8.27}"
+sit_up,70.87,71.27,0.39,stomach,standing,none,"{""to_edge_s"":8.6,""peak_trunk_deg_s"":147.33,""rolled_first"":true,""forearms"":""none""}"
+return,78.88,,,,sitting at edge,,"{""away_s"":8.27}"
+edge_sit,79.47,86.06,6.59,,,,"{""sway_cm"":5.07}"
+lie_down,86.06,87.49,1.43,,back,,
+turn,87.49,,,stomach,back,,
+sit_up,107.21,109.82,2.61,back,sitting at edge,none,"{""to_edge_s"":2.61,""peak_trunk_deg_s"":71.15,""rolled_first"":false,""forearms"":""none""}"
+edge_sit,109.82,116.47,6.65,,,,"{""sway_cm"":14.34}"
+stand_up,116.73,117.19,0.78,,,both,"{""onset"":116.41,""before"":""sitting at edge"",""lean_phase_s"":0.32,""rise_phase_s"":0.46,""seat_off_skeleton_minus_mat_s"":-0.06,""peak_lean_deg"":38.69,""peak_hip_speed_m_s"":1.11,""forearms"":""none""}"
+exit,116.73,,,,,,"{""away_s"":13.87}"
+sit_down,130.6,,,,sitting at edge,,"{""stood_s"":13.87}"
+edge_sit,130.6,144.88,14.28,,,,"{""sway_cm"":7.45}"
+stand_up,145.01,145.6,1.17,,,none,"{""onset"":144.43,""before"":""sitting at edge"",""lean_phase_s"":0.59,""rise_phase_s"":0.59,""seat_off_skeleton_minus_mat_s"":-0.19,""peak_lean_deg"":53.57,""peak_hip_speed_m_s"":0.92,""forearms"":""none""}"
+exit,145.01,,,,,,"{""away_s"":8.47}"

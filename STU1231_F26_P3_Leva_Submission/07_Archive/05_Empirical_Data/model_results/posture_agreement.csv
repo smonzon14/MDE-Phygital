@@ -1,0 +1,10 @@
+camera_posture,frames,same_label_pct,most_often_mistaken_for,mistaken_pct
+back,65292,90,sitting at edge,3
+left side,8016,69,back,22
+right side,2484,55,back,31
+stomach,2621,19,back,36
+reclined,10279,57,sitting at edge,18
+sitting in bed,3728,70,sitting at edge,13
+sitting at edge,28424,84,reclined,6
+standing,14098,82,sitting at edge,9
+ALL,134942,81.7,,

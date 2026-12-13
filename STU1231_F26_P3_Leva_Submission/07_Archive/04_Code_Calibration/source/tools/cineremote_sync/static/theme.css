@@ -1,0 +1,193 @@
+/* Light theme for the recorder's pages, in the Leva palette:
+     core ID   #dd8d76  salmon        accents  #f6e1ba cream, #b9c9f6 blue
+     background #f5f0ec              text     #14203e navy
+   static/theme.js sets <html data-theme="light"> (or "dark"); dark is each page's own :root, untouched.
+   Link this after the page's <style>. The variables come first; the rules after them replace colours the pages
+   write out literally for the dark theme. The 3D views (static/view3d.js) and the mat colour scales
+   (static/heatscale.js) have light versions of their own; video stays dark, and the rules under "Screens" give
+   everything drawn over it the dark colours back. */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f0ec;
+  --panel: #ffffff;
+  --line: #e2d8cf;
+  --grid: #ebe3dc;
+  --text: #14203e;
+  --muted: #586278;
+  --live: #187a50;
+  --warn: #93580a;
+  --off: #a3a9b6;
+  --accent: #dd8d76;
+  --hr: #c9553a;
+  --beat: #2e66c4;
+  --bad: #bf342b;
+  --mark: #6847c9;
+  --sim: #6847c9;
+  --rec: #cf3f37;
+  --logo-ink: #1f2d65;          /* "Leva" in indigo ink, the default on light backgrounds (static/brand/leva-logo.svg) */
+  /* light-only: the two accents and the surfaces the dark theme writes out literally */
+  --accent-ink: #a4472e;      /* salmon dark enough for text */
+  --cream: #f6e1ba;
+  --blue: #b9c9f6;
+  --ctl: #ffffff;
+  --ctl-line: #d6cbc1;
+  --ctl-hover: #f7f1ec;
+  --sunk: #eee7e0;
+  --bad-bg: #fbe5e0;
+  --bad-line: #ebb7ac;
+  --bad-ink: #8e251d;
+  --warn-bg: #fdf4e3;
+  --warn-line: #e6c486;
+  --live-line: #a6d8bf;
+  --sim-line: #cdc1f0;
+  --shadow: 0 10px 28px rgba(20, 32, 62, 0.14);
+  /* the live page's own (live.html) */
+  --panel-2: #faf6f2;
+  --salmon: #dd8d76;
+  --hip: #2e66c4;
+  /* the full mat viewer's (original_viewer.html) */
+  --cell-empty: #ece5de;
+}
+:root[data-theme="light"] :focus-visible { outline-color: var(--beat); }
+
+/* ---- controls ----
+   :where() keeps these as weak as the pages' own plain button/select/input rules, so any button with a look of its
+   own (links, segmented buttons, transparent icons) keeps it. */
+:where(:root[data-theme="light"]) button,
+:where(:root[data-theme="light"]) select,
+:where(:root[data-theme="light"]) input { background: var(--ctl); border-color: var(--ctl-line); }
+:where(:root[data-theme="light"]) button:hover:not(:disabled) { background: var(--ctl-hover); }
+:root[data-theme="light"] button.danger { border-color: var(--bad-line); }
+:root[data-theme="light"] .seg button.on { background: var(--cream); border-color: #dcb46f; color: var(--text); }
+:where(:root[data-theme="light"]) input[type="text"],
+:where(:root[data-theme="light"]) input[type="password"],
+:where(:root[data-theme="light"]) input[type="number"] { background: var(--ctl); }
+:root[data-theme="light"] .ps-row.changed label.k::after { color: var(--accent-ink); }
+
+/* ---- chips, tabs, header ---- */
+:root[data-theme="light"] .chip { background: var(--ctl); }
+:root[data-theme="light"] .chip.warn { border-color: var(--warn-line); background: var(--warn-bg); }
+:root[data-theme="light"] .chip.error { color: var(--bad-ink); background: var(--bad-bg); border-color: var(--bad-line); }
+:root[data-theme="light"] .chip.live { border-color: var(--live-line); }
+:root[data-theme="light"] .chip.demo { border-color: var(--sim-line); }
+:root[data-theme="light"] nav.tabs { background: var(--sunk); }
+:root[data-theme="light"] nav.tabs a[aria-current="page"] { background: var(--blue); color: var(--text); }
+:root[data-theme="light"] .recdot { background: #d3c9bf; }
+:root[data-theme="light"] button.stat { background: var(--ctl); }
+:root[data-theme="light"] button.stat:hover:not(:disabled),
+:root[data-theme="light"] button.stat[aria-expanded="true"] { background: var(--ctl-hover); border-color: var(--ctl-line); }
+:root[data-theme="light"] button.clipsbtn .minibar { background: var(--sunk); }
+:root[data-theme="light"] button.clipsbtn.needs { border-color: var(--warn-line); }
+:root[data-theme="light"] button.clipsbtn.bad { border-color: var(--bad-line); }
+:root[data-theme="light"] button.clipsbtn.bad .cnt { color: var(--bad); }
+:root[data-theme="light"] button.warnbtn.warn { border-color: var(--warn-line); background: var(--warn-bg); }
+:root[data-theme="light"] button.warnbtn.bad { border-color: var(--bad-line); background: var(--bad-bg); }
+:root[data-theme="light"] button.warnbtn.bad .icon,
+:root[data-theme="light"] button.warnbtn.bad .lbl { color: var(--bad); }
+
+/* the light/dark switch (data-theme-toggle) */
+.themebtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+            border-radius: 999px; color: var(--muted); }
+.themebtn:hover:not(:disabled) { color: var(--text); }
+.themebtn svg { display: block; }
+
+/* ---- status details, pipeline stages ---- */
+:root[data-theme="light"] .pop { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow); }
+:root[data-theme="light"] .stages .sb { background: var(--sunk); }
+:root[data-theme="light"] .stages .sv.failed,
+:root[data-theme="light"] .stages .why.failed,
+:root[data-theme="light"] .pq .pqi.low,
+:root[data-theme="light"] .pq .pqi small.down { color: var(--bad); }
+
+/* ---- record button: salmon, navy text ---- */
+:root[data-theme="light"] button.rec { background: var(--accent); border-color: var(--accent); color: var(--text); }
+:root[data-theme="light"] button.rec:hover:not(:disabled) { background: #e49f8b; }
+:root[data-theme="light"] button.rec .glyph { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6); }
+:root[data-theme="light"] button.rec.notready { background: #fbece6; border-color: #e8b3a3; color: var(--accent-ink); }
+:root[data-theme="light"] button.rec.notready:hover:not(:disabled) { background: #f7ded5; }
+:root[data-theme="light"] button.rec.stop { background: var(--bad); border-color: var(--bad); color: #ffffff; }
+:root[data-theme="light"] button.rec.stop:hover:not(:disabled) { background: #d2463c; }
+:root[data-theme="light"] button.rec.stop .glyph { background: #ffffff; }
+:root[data-theme="light"] .ps-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--text); }
+
+/* ---- banners, messages, forms ---- */
+:root[data-theme="light"] .banner.error,
+:root[data-theme="light"] .banner.offline,
+:root[data-theme="light"] .errbox { background: var(--bad-bg); color: var(--bad-ink); }
+:root[data-theme="light"] .banner.warn { background: var(--cream); color: var(--text); }
+:root[data-theme="light"] .banner.info { background: #dfe7fc; color: var(--text); }
+:root[data-theme="light"] .help { background: var(--warn-bg); border-color: var(--warn-line); }
+:root[data-theme="light"] form.pw { background: var(--ctl-hover); border-color: var(--ctl-line); }
+:root[data-theme="light"] dialog.settings { border-color: var(--line); box-shadow: 0 18px 50px rgba(20, 32, 62, 0.22); }
+:root[data-theme="light"] dialog.settings::backdrop { background: rgba(20, 32, 62, 0.32); }
+
+/* ---- cards and lists ---- */
+:root[data-theme="light"] .slotbadge { background: var(--blue); }
+:root[data-theme="light"] button.playbtn:hover:not(:disabled) { color: var(--live); }
+:root[data-theme="light"] .pill.active { border-color: var(--bad-line); }
+:root[data-theme="light"] .pill.incomplete { border-color: var(--warn-line); }
+
+/* ---- playback (static/playback.js) ---- */
+:root[data-theme="light"] .pbk-back { background: rgba(20, 32, 62, 0.38); }
+:root[data-theme="light"] .pbk { border-color: var(--line); box-shadow: 0 18px 50px rgba(20, 32, 62, 0.25); }
+:root[data-theme="light"] .pbk-mat,
+:root[data-theme="light"] .pbk-side { background: var(--panel); }
+:root[data-theme="light"] .pbk-seg button[aria-pressed="true"] { background: var(--blue); color: var(--text); }
+:root[data-theme="light"] .pbk-3d,
+:root[data-theme="light"] .pbk-3db { background: var(--bg); }
+/* posture and event labels and the model's error, over the light 3D views */
+:root[data-theme="light"] .pbk-label { color: var(--text); background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 3px rgba(20, 32, 62, 0.12); }
+:root[data-theme="light"] .pbk-label.state { background: #ffffff; }
+:root[data-theme="light"] .pbk-label.note { color: var(--muted); border-left-color: var(--off); }
+:root[data-theme="light"] .pbk-label.model,
+:root[data-theme="light"] .pbk-pred { color: #5a2a95; }
+:root[data-theme="light"] .pbk-pred { background: rgba(255, 255, 255, 0.92); }
+
+/* ---- the live page (live.html) ---- */
+:root[data-theme="light"] .banner { background: var(--cream); border-color: var(--warn-line); color: var(--text); }
+:root[data-theme="light"] .banner.bad { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-ink); }
+:root[data-theme="light"] .camcmp .agree.yes { border-color: var(--live-line); }
+:root[data-theme="light"] .camcmp .agree.no { border-color: var(--warn-line); }
+:root[data-theme="light"] .events li + li { border-top-color: var(--line); }
+:root[data-theme="light"] .events li.new { animation-name: flash-light; }
+@keyframes flash-light { from { background: var(--cream); } to { background: transparent; } }
+:root[data-theme="light"] .seg button[aria-pressed="true"] { background: var(--blue); border-color: #9db1e8; color: var(--text); }
+:root[data-theme="light"] .ribbon svg { background: var(--sunk); }
+:root[data-theme="light"] dialog.replay { box-shadow: 0 18px 50px rgba(20, 32, 62, 0.22); }
+:root[data-theme="light"] dialog.replay::backdrop { background: rgba(20, 32, 62, 0.32); }
+
+/* ---- the full mat viewer (original_viewer.html): cells run light to dark in the light scales, so the numbers
+   on them are dark, and light on the darkest ('hot') cells ---- */
+:root[data-theme="light"] .cell { color: rgba(20, 32, 62, 0.85); }
+:root[data-theme="light"] .cell.hot { color: #f5f0ec; }
+:root[data-theme="light"] button.primary { background: var(--accent); border-color: var(--accent); color: var(--text); }
+:root[data-theme="light"] button.primary:hover:not(:disabled) { background: #e49f8b; }
+:root[data-theme="light"] .params input[type="number"],
+:root[data-theme="light"] #floor { background: var(--ctl); border-color: var(--ctl-line); }
+:root[data-theme="light"] .session-strip { background: var(--ctl-hover); }
+:root[data-theme="light"] .session-strip .record-dot { background: #b9b2aa; }
+:root[data-theme="light"] .session-strip.recording .record-dot { background: var(--rec); }
+:root[data-theme="light"] .session-strip .session-error,
+:root[data-theme="light"] .session-strip .session-hr.warn { color: var(--warn); }
+:root[data-theme="light"] .session-strip .session-hr { background: var(--sunk); }
+
+/* ---- Screens: camera previews and playback's videos stay dark ----
+   Everything inside them reads these variables, so text, buttons and labels drawn over the picture keep the
+   dark theme's colours. */
+:root[data-theme="light"] .screen,
+:root[data-theme="light"] .pbk-vid {
+  color-scheme: dark;
+  --text: #e6e8ee;
+  --muted: #8b93a7;
+  --line: #262b36;
+  --grid: #1c2029;
+  --live: #3ccf91;
+  --warn: #f2b84b;
+  --bad: #f25f5c;
+  --mark: #a78bfa;
+  color: var(--text);
+}
+:where(:root[data-theme="light"]) :where(.screen, .pbk-vid) button {
+  background: rgba(34, 39, 52, 0.85); border-color: #323848; }
+:where(:root[data-theme="light"]) :where(.screen, .pbk-vid) button:hover:not(:disabled) { background: #2a3040; }

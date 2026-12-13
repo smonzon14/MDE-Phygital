@@ -1,0 +1,496 @@
+{
+ "format": "mde-posture",
+ "version": 1,
+ "source": "camera skeleton",
+ "names": [
+  "unknown",
+  "back",
+  "left side",
+  "right side",
+  "stomach",
+  "reclined",
+  "sitting in bed",
+  "sitting at edge",
+  "standing"
+ ],
+ "colors": {
+  "unknown": "#00000000",
+  "back": "#3d7be0",
+  "left side": "#33b38a",
+  "right side": "#c79a2c",
+  "stomach": "#9a5cd6",
+  "reclined": "#7d8a99",
+  "sitting in bed": "#d6714f",
+  "sitting at edge": "#e0457b",
+  "standing": "#e9e4d8"
+ },
+ "thresholds": {
+  "lying_max_deg": 20.0,
+  "upright_min_deg": 60.0,
+  "stand_hip_m": 0.2,
+  "feet_down_m": -0.15,
+  "roll_sector_deg": 45.0,
+  "swap_nose_m": 0.03,
+  "min_bout_s": 1.0,
+  "min_turn_bout_s": 3.0,
+  "max_reclined_s": 20.0,
+  "wrist_mattress_m": 0.07,
+  "support_floor_m": -0.2,
+  "hand_forearm_deg": 40.0,
+  "arms_share": 0.3,
+  "seat_off_m": 0.05,
+  "seat_off_load": 0.2,
+  "attempt_lift_m": 0.05,
+  "attempt_unload": 0.3,
+  "attempt_max_s": 8.0,
+  "attempt_min_s": 0.6,
+  "attempt_lean_deg": 10.0,
+  "exit_min_s": 3.0,
+  "lift_min_s": 0.5,
+  "smooth_s": 0.35
+ },
+ "segments": [
+  [
+   -0.027,
+   4.726,
+   "standing"
+  ],
+  [
+   4.726,
+   7.271,
+   "reclined"
+  ],
+  [
+   7.271,
+   19.55,
+   "back"
+  ],
+  [
+   19.55,
+   20.657,
+   "reclined"
+  ],
+  [
+   20.657,
+   25.217,
+   "standing"
+  ],
+  [
+   25.217,
+   32.657,
+   "left side"
+  ],
+  [
+   32.657,
+   38.131,
+   "back"
+  ],
+  [
+   38.131,
+   41.588,
+   "left side"
+  ],
+  [
+   41.588,
+   48.689,
+   "standing"
+  ],
+  [
+   48.689,
+   55.343,
+   "reclined"
+  ],
+  [
+   55.343,
+   58.992,
+   "standing"
+  ],
+  [
+   58.992,
+   60.885,
+   "stomach"
+  ],
+  [
+   60.885,
+   62.32,
+   "left side"
+  ],
+  [
+   62.32,
+   68.266,
+   "stomach"
+  ],
+  [
+   68.266,
+   69.505,
+   "left side"
+  ],
+  [
+   69.505,
+   70.939,
+   "stomach"
+  ],
+  [
+   70.939,
+   79.471,
+   "standing"
+  ],
+  [
+   79.471,
+   86.124,
+   "sitting at edge"
+  ],
+  [
+   86.124,
+   87.492,
+   "reclined"
+  ],
+  [
+   87.492,
+   107.272,
+   "back"
+  ],
+  [
+   107.272,
+   109.819,
+   "reclined"
+  ],
+  [
+   109.819,
+   116.535,
+   "sitting at edge"
+  ],
+  [
+   116.535,
+   125.257,
+   "standing"
+  ],
+  [
+   128.905,
+   130.599,
+   "standing"
+  ],
+  [
+   130.599,
+   144.947,
+   "sitting at edge"
+  ],
+  [
+   144.947,
+   147.293,
+   "standing"
+  ]
+ ],
+ "events": [
+  {
+   "type": "sit_up",
+   "t": 19.48,
+   "end": 21.38,
+   "duration_s": 1.89,
+   "to_edge_s": null,
+   "peak_trunk_deg_s": 128.82,
+   "from": "back",
+   "to": "standing",
+   "rolled_first": false,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "stand_up",
+   "t": 20.53,
+   "onset": 20.53,
+   "end": 21.11,
+   "before": "reclined",
+   "lean_phase_s": 0.0,
+   "rise_phase_s": 0.59,
+   "duration_s": 0.59,
+   "seat_off_skeleton_minus_mat_s": 0.06,
+   "peak_lean_deg": 25.02,
+   "peak_hip_speed_m_s": 0.99,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "exit",
+   "t": 20.53,
+   "away_s": 4.17
+  },
+  {
+   "type": "sit_down",
+   "t": 24.69,
+   "stood_s": 4.17,
+   "to": "left side"
+  },
+  {
+   "type": "turn",
+   "t": 25.22,
+   "from": "back",
+   "to": "left side"
+  },
+  {
+   "type": "turn",
+   "t": 32.66,
+   "from": "left side",
+   "to": "back"
+  },
+  {
+   "type": "turn",
+   "t": 38.13,
+   "from": "back",
+   "to": "left side"
+  },
+  {
+   "type": "sit_up",
+   "t": 40.15,
+   "end": 42.31,
+   "duration_s": 2.15,
+   "to_edge_s": null,
+   "peak_trunk_deg_s": 117.53,
+   "from": "left side",
+   "to": "standing",
+   "rolled_first": true,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "stand_up",
+   "t": 42.96,
+   "onset": 42.96,
+   "end": 43.28,
+   "before": "standing",
+   "lean_phase_s": 0.0,
+   "rise_phase_s": 0.32,
+   "duration_s": 0.32,
+   "seat_off_skeleton_minus_mat_s": -0.06,
+   "peak_lean_deg": 11.37,
+   "peak_hip_speed_m_s": 1.08,
+   "hands": "both",
+   "forearms": "none"
+  },
+  {
+   "type": "exit",
+   "t": 42.96,
+   "away_s": 4.69
+  },
+  {
+   "type": "sit_down",
+   "t": 47.65,
+   "stood_s": 4.69,
+   "to": "reclined"
+  },
+  {
+   "type": "stand_up",
+   "t": 55.61,
+   "onset": 55.61,
+   "end": 55.8,
+   "before": "reclined",
+   "lean_phase_s": 0.0,
+   "rise_phase_s": 0.2,
+   "duration_s": 0.2,
+   "seat_off_skeleton_minus_mat_s": 0.0,
+   "peak_lean_deg": -15.96,
+   "peak_hip_speed_m_s": 1.09,
+   "hands": "right",
+   "forearms": "none"
+  },
+  {
+   "type": "exit",
+   "t": 55.67,
+   "away_s": 3.45
+  },
+  {
+   "type": "sit_down",
+   "t": 59.12,
+   "stood_s": 3.45,
+   "to": "stomach"
+  },
+  {
+   "type": "exit",
+   "t": 70.61,
+   "away_s": 8.27
+  },
+  {
+   "type": "sit_up",
+   "t": 70.87,
+   "end": 71.27,
+   "duration_s": 0.39,
+   "to_edge_s": 8.6,
+   "peak_trunk_deg_s": 147.33,
+   "from": "stomach",
+   "to": "standing",
+   "rolled_first": true,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "return",
+   "t": 78.88,
+   "away_s": 8.27,
+   "to": "sitting at edge"
+  },
+  {
+   "type": "edge_sit",
+   "t": 79.47,
+   "end": 86.06,
+   "duration_s": 6.59,
+   "sway_cm": 5.07
+  },
+  {
+   "type": "lie_down",
+   "t": 86.06,
+   "end": 87.49,
+   "duration_s": 1.43,
+   "to": "back"
+  },
+  {
+   "type": "turn",
+   "t": 87.49,
+   "from": "stomach",
+   "to": "back"
+  },
+  {
+   "type": "sit_up",
+   "t": 107.21,
+   "end": 109.82,
+   "duration_s": 2.61,
+   "to_edge_s": 2.61,
+   "peak_trunk_deg_s": 71.15,
+   "from": "back",
+   "to": "sitting at edge",
+   "rolled_first": false,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "edge_sit",
+   "t": 109.82,
+   "end": 116.47,
+   "duration_s": 6.65,
+   "sway_cm": 14.34
+  },
+  {
+   "type": "stand_up",
+   "t": 116.73,
+   "onset": 116.41,
+   "end": 117.19,
+   "before": "sitting at edge",
+   "lean_phase_s": 0.32,
+   "rise_phase_s": 0.46,
+   "duration_s": 0.78,
+   "seat_off_skeleton_minus_mat_s": -0.06,
+   "peak_lean_deg": 38.69,
+   "peak_hip_speed_m_s": 1.11,
+   "hands": "both",
+   "forearms": "none"
+  },
+  {
+   "type": "exit",
+   "t": 116.73,
+   "away_s": 13.87
+  },
+  {
+   "type": "sit_down",
+   "t": 130.6,
+   "stood_s": 13.87,
+   "to": "sitting at edge"
+  },
+  {
+   "type": "edge_sit",
+   "t": 130.6,
+   "end": 144.88,
+   "duration_s": 14.28,
+   "sway_cm": 7.45
+  },
+  {
+   "type": "stand_up",
+   "t": 145.01,
+   "onset": 144.43,
+   "end": 145.6,
+   "before": "sitting at edge",
+   "lean_phase_s": 0.59,
+   "rise_phase_s": 0.59,
+   "duration_s": 1.17,
+   "seat_off_skeleton_minus_mat_s": -0.19,
+   "peak_lean_deg": 53.57,
+   "peak_hip_speed_m_s": 0.92,
+   "hands": "none",
+   "forearms": "none"
+  },
+  {
+   "type": "exit",
+   "t": 145.01,
+   "away_s": 8.47
+  }
+ ],
+ "summary": {
+  "observed_min": 2.39,
+  "time_s": {
+   "back": 37.5,
+   "left side": 13.6,
+   "stomach": 9.3,
+   "reclined": 14.2,
+   "sitting at edge": 27.7,
+   "standing": 41.4
+  },
+  "share": {
+   "back": 0.261,
+   "left side": 0.095,
+   "stomach": 0.065,
+   "reclined": 0.099,
+   "sitting at edge": 0.193,
+   "standing": 0.288
+  },
+  "turns": 4,
+  "sit_ups": 4,
+  "sit_up_median_s": 2.02,
+  "sit_up_peak_deg_s": 123.17,
+  "sit_up_to_edge_median_s": 5.6,
+  "sit_ups_rolled_first": 2,
+  "sit_ups_hands": {
+   "none": 4,
+   "left": 0,
+   "right": 0,
+   "both": 0
+  },
+  "sit_ups_forearms": {
+   "none": 4,
+   "left": 0,
+   "right": 0,
+   "both": 0
+  },
+  "sit_up_attempts": 0,
+  "lie_downs": 1,
+  "lie_down_median_s": 1.43,
+  "edge_sits": 3,
+  "edge_sit_median_s": 6.65,
+  "edge_sway_median_cm": 7.45,
+  "stand_ups": 5,
+  "stand_up_median_s": 0.59,
+  "stand_ups_from": {
+   "reclined": 2,
+   "sitting at edge": 2,
+   "standing": 1
+  },
+  "stand_up_lean_phase_median_s": 0.0,
+  "stand_up_rise_phase_median_s": 0.46,
+  "stand_up_lean_median_deg": 25.02,
+  "stand_ups_hands": {
+   "none": 2,
+   "left": 0,
+   "right": 1,
+   "both": 2
+  },
+  "stand_ups_forearms": {
+   "none": 5,
+   "left": 0,
+   "right": 0,
+   "both": 0
+  },
+  "rise_attempts": 0,
+  "rise_attempts_possible": 0,
+  "sit_downs": 4,
+  "exits": 6,
+  "lr_swapped_share": 0.0,
+  "seat_off_skeleton_minus_mat_median_s": -0.06
+ }
+}

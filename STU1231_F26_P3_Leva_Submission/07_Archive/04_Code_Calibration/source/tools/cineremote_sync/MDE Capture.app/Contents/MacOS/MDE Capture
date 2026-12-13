@@ -1,0 +1,55 @@
+#!/bin/bash
+# MDE Capture: starts the recorder (pressure mat + heart rate + both iPhones) and opens its dashboard at
+# http://127.0.0.1:8765/. Everything is found relative to this app, which lives in tools/cineremote_sync/.
+# Run ./setup.sh in that folder once first.
+#
+# This shell never READS files in the repo: macOS can silently block that for an app in Downloads/Documents.
+# The recorder (Python) reads capture.local.sh (--config) and cameras.local.json itself.
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+CONFIG="$ROOT/capture.local.sh"            # HR_NAME, SERIAL_PORT; see capture.local.example.sh
+SERVER_PY="$ROOT/.venv/bin/python"
+SERVER_SCRIPT="$ROOT/session_server.py"
+PORT=8765
+URL="http://127.0.0.1:$PORT/"
+LOG_DIR="$ROOT/logs"; LOG="$LOG_DIR/mde_capture.log"
+mkdir -p "$LOG_DIR"
+notify(){ /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button \"OK\" with title \"MDE Capture\"" >/dev/null 2>&1; }
+banner(){ /usr/bin/osascript -e "display notification \"$1\" with title \"MDE Capture\"" >/dev/null 2>&1; }
+
+if [ ! -x "$SERVER_PY" ] || [ ! -f "$SERVER_SCRIPT" ]; then notify "The recorder isn't set up. Run setup.sh in $ROOT first."; exit 1; fi
+
+# Already running (maybe mid-take): never restart it, just show the dashboard again.
+if /usr/bin/curl -fsS --max-time 1 "${URL}api/status" >/dev/null 2>&1; then /usr/bin/open "$URL"; exit 0; fi
+
+# Something holds the port but doesn't answer: an old recorder that hung. Stop it if it is ours.
+for PID in $(/usr/sbin/lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do
+  if /bin/ps -o command= -p "$PID" | /usr/bin/grep -q 'session_server.py'; then kill "$PID" 2>/dev/null; fi
+done
+for _ in {1..60}; do /usr/sbin/lsof -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 0.25; done
+if /usr/sbin/lsof -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+  notify "Port $PORT is in use by another program. Quit it (or run Stop MDE Capture), then open MDE Capture again."; exit 1
+fi
+
+# One controller per phone: CineRemote's own window would fight the dashboard for the iPhones.
+# (CineRemote closes its phone sessions cleanly on SIGTERM.)
+if /usr/bin/pgrep -f 'cineremote\.py|CineRemote\.app/Contents/MacOS' >/dev/null 2>&1; then
+  /usr/bin/pkill -f 'cineremote\.py|CineRemote\.app/Contents/MacOS' >/dev/null 2>&1
+  banner "Closed CineRemote: the dashboard controls the phones now."
+  sleep 2
+fi
+
+: > "$LOG"; echo "$(date) MDE Capture" >> "$LOG"
+cd "$ROOT" || exit 1
+"$SERVER_PY" "$SERVER_SCRIPT" --config "$CONFIG" >> "$LOG" 2>&1 &
+SERVER_PID=$!; echo "recorder PID: $SERVER_PID" >> "$LOG"
+
+READY=0
+for _ in {1..75}; do
+  if /usr/bin/curl -fsS --max-time 0.5 "${URL}api/status" >/dev/null 2>&1; then READY=1; break; fi
+  kill -0 "$SERVER_PID" 2>/dev/null || break
+  sleep 0.2
+done
+if [ "$READY" -ne 1 ]; then notify "The recorder did not start. See $LOG"; exit 1; fi
+/usr/bin/open "$URL"
+banner "Recorder running. Use Record all / Stop all on the dashboard."
+exit 0

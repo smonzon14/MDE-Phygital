@@ -1,0 +1,83 @@
+header,plug_pins,header_pin,mat_line,circuit_path,netlist_check
+J11,5,1,ROW5,U4 74HC595 QE -> RN2 220R -> row 5 (driven high one row at a time),J11.1 RN2.8
+J11,5,2,ROW4,U4 74HC595 QD -> RN1 220R -> row 4 (driven high one row at a time),J11.2 RN1.5
+J11,5,3,ROW3,U4 74HC595 QC -> RN1 220R -> row 3 (driven high one row at a time),J11.3 RN1.6
+J11,5,4,ROW2,U4 74HC595 QB -> RN1 220R -> row 2 (driven high one row at a time),J11.4 RN1.7
+J11,5,5,ROW1,U4 74HC595 QA -> RN1 220R -> row 1 (driven high one row at a time),J11.5 RN1.8
+J12,3,1,ROW8,U4 74HC595 QH -> RN2 220R -> row 8 (driven high one row at a time),J12.1 RN2.5
+J12,3,2,ROW7,U4 74HC595 QG -> RN2 220R -> row 7 (driven high one row at a time),J12.2 RN2.6
+J12,3,3,ROW6,U4 74HC595 QF -> RN2 220R -> row 6 (driven high one row at a time),J12.3 RN2.7
+J13,5,1,ROW13,U5 74HC595 QE -> RN4 220R -> row 13 (driven high one row at a time),J13.1 RN4.8
+J13,5,2,ROW12,U5 74HC595 QD -> RN3 220R -> row 12 (driven high one row at a time),J13.2 RN3.5
+J13,5,3,ROW11,U5 74HC595 QC -> RN3 220R -> row 11 (driven high one row at a time),J13.3 RN3.6
+J13,5,4,ROW10,U5 74HC595 QB -> RN3 220R -> row 10 (driven high one row at a time),J13.4 RN3.7
+J13,5,5,ROW9,U5 74HC595 QA -> RN3 220R -> row 9 (driven high one row at a time),J13.5 RN3.8
+J14,3,1,ROW16,U5 74HC595 QH -> RN4 220R -> row 16 (driven high one row at a time),J14.1 RN4.5
+J14,3,2,ROW15,U5 74HC595 QG -> RN4 220R -> row 15 (driven high one row at a time),J14.2 RN4.6
+J14,3,3,ROW14,U5 74HC595 QF -> RN4 220R -> row 14 (driven high one row at a time),J14.3 RN4.7
+J15,2,1,ROW18,U6 74HC595 QB -> RN5 220R -> row 18 (driven high one row at a time),J15.1 RN5.7
+J15,2,2,ROW17,U6 74HC595 QA -> RN5 220R -> row 17 (driven high one row at a time),J15.2 RN5.8
+J21,5,1,COL5,column 5 -> RN7 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I4 -> ADC_A (GPIO4),J21.1 RN7.1 U7.5
+J21,5,2,COL4,column 4 -> RN6 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I3 -> ADC_A (GPIO4),J21.2 RN6.4 U7.6
+J21,5,3,COL3,column 3 -> RN6 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I2 -> ADC_A (GPIO4),J21.3 RN6.3 U7.7
+J21,5,4,COL2,column 2 -> RN6 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I1 -> ADC_A (GPIO4),J21.4 RN6.2 U7.8
+J21,5,5,COL1,column 1 -> RN6 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I0 -> ADC_A (GPIO4),J21.5 RN6.1 U7.9
+J22,3,1,COL8,column 8 -> RN7 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I7 -> ADC_A (GPIO4),J22.1 RN7.4 U7.2
+J22,3,2,COL7,column 7 -> RN7 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I6 -> ADC_A (GPIO4),J22.2 RN7.3 U7.3
+J22,3,3,COL6,column 6 -> RN7 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I5 -> ADC_A (GPIO4),J22.3 RN7.2 U7.4
+J23,3,1,COL11,column 11 -> RN8 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I10 -> ADC_A (GPIO4),J23.1 RN8.3 U7.21
+J23,3,2,COL10,column 10 -> RN8 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I9 -> ADC_A (GPIO4),J23.2 RN8.2 U7.22
+J23,3,3,COL9,column 9 -> RN8 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I8 -> ADC_A (GPIO4),J23.3 RN8.1 U7.23
+J24,5,1,COL16,column 16 -> RN9 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I15 -> ADC_A (GPIO4),J24.1 RN9.4 U7.16
+J24,5,2,COL15,column 15 -> RN9 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I14 -> ADC_A (GPIO4),J24.2 RN9.3 U7.17
+J24,5,3,COL14,column 14 -> RN9 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I13 -> ADC_A (GPIO4),J24.3 RN9.2 U7.18
+J24,5,4,COL13,column 13 -> RN9 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I12 -> ADC_A (GPIO4),J24.4 RN9.1 U7.19
+J24,5,5,COL12,column 12 -> RN8 4.7k pulldown to GND; U7 CD74HC4067 (mux A) input I11 -> ADC_A (GPIO4),J24.5 RN8.4 U7.20
+J25,5,1,COL21,column 21 -> RN11 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I4 -> ADC_B (GPIO5),J25.1 RN11.1 U8.5
+J25,5,2,COL20,column 20 -> RN10 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I3 -> ADC_B (GPIO5),J25.2 RN10.4 U8.6
+J25,5,3,COL19,column 19 -> RN10 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I2 -> ADC_B (GPIO5),J25.3 RN10.3 U8.7
+J25,5,4,COL18,column 18 -> RN10 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I1 -> ADC_B (GPIO5),J25.4 RN10.2 U8.8
+J25,5,5,COL17,column 17 -> RN10 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I0 -> ADC_B (GPIO5),J25.5 RN10.1 U8.9
+J26,3,1,COL24,column 24 -> RN11 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I7 -> ADC_B (GPIO5),J26.1 RN11.4 U8.2
+J26,3,2,COL23,column 23 -> RN11 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I6 -> ADC_B (GPIO5),J26.2 RN11.3 U8.3
+J26,3,3,COL22,column 22 -> RN11 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I5 -> ADC_B (GPIO5),J26.3 RN11.2 U8.4
+J27,3,1,COL27,column 27 -> RN12 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I10 -> ADC_B (GPIO5),J27.1 RN12.3 U8.21
+J27,3,2,COL26,column 26 -> RN12 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I9 -> ADC_B (GPIO5),J27.2 RN12.2 U8.22
+J27,3,3,COL25,column 25 -> RN12 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I8 -> ADC_B (GPIO5),J27.3 RN12.1 U8.23
+J28,5,1,COL32,column 32 -> RN13 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I15 -> ADC_B (GPIO5),J28.1 RN13.4 U8.16
+J28,5,2,COL31,column 31 -> RN13 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I14 -> ADC_B (GPIO5),J28.2 RN13.3 U8.17
+J28,5,3,COL30,column 30 -> RN13 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I13 -> ADC_B (GPIO5),J28.3 RN13.2 U8.18
+J28,5,4,COL29,column 29 -> RN13 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I12 -> ADC_B (GPIO5),J28.4 RN13.1 U8.19
+J28,5,5,COL28,column 28 -> RN12 4.7k pulldown to GND; U8 CD74HC4067 (mux B) input I11 -> ADC_B (GPIO5),J28.5 RN12.4 U8.20
+J29,5,1,COL37,column 37 -> RN15 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I4 -> ADC_C (GPIO6),J29.1 RN15.1 U9.5
+J29,5,2,COL36,column 36 -> RN14 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I3 -> ADC_C (GPIO6),J29.2 RN14.4 U9.6
+J29,5,3,COL35,column 35 -> RN14 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I2 -> ADC_C (GPIO6),J29.3 RN14.3 U9.7
+J29,5,4,COL34,column 34 -> RN14 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I1 -> ADC_C (GPIO6),J29.4 RN14.2 U9.8
+J29,5,5,COL33,column 33 -> RN14 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I0 -> ADC_C (GPIO6),J29.5 RN14.1 U9.9
+J30,3,1,COL40,column 40 -> RN15 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I7 -> ADC_C (GPIO6),J30.1 RN15.4 U9.2
+J30,3,2,COL39,column 39 -> RN15 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I6 -> ADC_C (GPIO6),J30.2 RN15.3 U9.3
+J30,3,3,COL38,column 38 -> RN15 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I5 -> ADC_C (GPIO6),J30.3 RN15.2 U9.4
+J31,3,1,COL43,column 43 -> RN16 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I10 -> ADC_C (GPIO6),J31.1 RN16.3 U9.21
+J31,3,2,COL42,column 42 -> RN16 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I9 -> ADC_C (GPIO6),J31.2 RN16.2 U9.22
+J31,3,3,COL41,column 41 -> RN16 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I8 -> ADC_C (GPIO6),J31.3 RN16.1 U9.23
+J32,5,1,COL48,column 48 -> RN17 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I15 -> ADC_C (GPIO6),J32.1 RN17.4 U9.16
+J32,5,2,COL47,column 47 -> RN17 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I14 -> ADC_C (GPIO6),J32.2 RN17.3 U9.17
+J32,5,3,COL46,column 46 -> RN17 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I13 -> ADC_C (GPIO6),J32.3 RN17.2 U9.18
+J32,5,4,COL45,column 45 -> RN17 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I12 -> ADC_C (GPIO6),J32.4 RN17.1 U9.19
+J32,5,5,COL44,column 44 -> RN16 4.7k pulldown to GND; U9 CD74HC4067 (mux C) input I11 -> ADC_C (GPIO6),J32.5 RN16.4 U9.20
+J33,5,1,COL53,column 53 -> RN19 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I4 -> ADC_D (GPIO7),J33.1 RN19.1 U10.5
+J33,5,2,COL52,column 52 -> RN18 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I3 -> ADC_D (GPIO7),J33.2 RN18.4 U10.6
+J33,5,3,COL51,column 51 -> RN18 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I2 -> ADC_D (GPIO7),J33.3 RN18.3 U10.7
+J33,5,4,COL50,column 50 -> RN18 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I1 -> ADC_D (GPIO7),J33.4 RN18.2 U10.8
+J33,5,5,COL49,column 49 -> RN18 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I0 -> ADC_D (GPIO7),J33.5 RN18.1 U10.9
+J34,3,1,COL56,column 56 -> RN19 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I7 -> ADC_D (GPIO7),J34.1 RN19.4 U10.2
+J34,3,2,COL55,column 55 -> RN19 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I6 -> ADC_D (GPIO7),J34.2 RN19.3 U10.3
+J34,3,3,COL54,column 54 -> RN19 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I5 -> ADC_D (GPIO7),J34.3 RN19.2 U10.4
+J35,3,1,COL59,column 59 -> RN20 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I10 -> ADC_D (GPIO7),J35.1 RN20.3 U10.21
+J35,3,2,COL58,column 58 -> RN20 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I9 -> ADC_D (GPIO7),J35.2 RN20.2 U10.22
+J35,3,3,COL57,column 57 -> RN20 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I8 -> ADC_D (GPIO7),J35.3 RN20.1 U10.23
+J36,5,1,COL64,column 64 -> RN21 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I15 -> ADC_D (GPIO7),J36.1 RN21.4 U10.16
+J36,5,2,COL63,column 63 -> RN21 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I14 -> ADC_D (GPIO7),J36.2 RN21.3 U10.17
+J36,5,3,COL62,column 62 -> RN21 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I13 -> ADC_D (GPIO7),J36.3 RN21.2 U10.18
+J36,5,4,COL61,column 61 -> RN21 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I12 -> ADC_D (GPIO7),J36.4 RN21.1 U10.19
+J36,5,5,COL60,column 60 -> RN20 4.7k pulldown to GND; U10 CD74HC4067 (mux D) input I11 -> ADC_D (GPIO7),J36.5 RN20.4 U10.20

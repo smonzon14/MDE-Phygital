@@ -1,0 +1,28 @@
+gpio,signal,direction,notes
+IO4,ADC_A,analog in,mux A common (columns 1-16); ADC1; 100 pF C22 at the pin
+IO5,ADC_B,analog in,mux B common (columns 17-32); ADC1; 100 pF C23
+IO6,ADC_C,analog in,mux C common (columns 33-48); ADC1; 100 pF C24
+IO7,ADC_D,analog in,mux D common (columns 49-64); ADC1; 100 pF C25
+IO15,MUX_S0,out,channel select shared by all four CD74HC4067
+IO16,MUX_S1,out,channel select
+IO17,MUX_S2,out,channel select
+IO18,MUX_S3,out,channel select
+IO8,ROW_SER,out,74HC595 serial data (U4 -> U5 -> U6 chain)
+IO9,ROW_SRCLK,out,74HC595 shift clock
+IO10,ROW_RCLK,out,74HC595 latch
+IO11,ROW_OE_N,out,74HC595 output enable (active low); R7 10k pull-up keeps rows off during boot
+IO12,I2C_SCL,open drain,RV-3032 RTC (0x51) + BME280 socket (0x76); R5 4.7k pull-up
+IO13,I2C_SDA,open drain,R6 4.7k pull-up
+IO14,RTC_INT_N,in,RV-3032 interrupt (internal pull-up)
+IO38,SD_CMD,bidir,microSD 4-bit SDMMC; R8 10k pull-up
+IO39,SD_CLK,out,microSD clock (20 MHz in firmware)
+IO40,SD_D0,bidir,R9 10k pull-up
+IO41,SD_D1,bidir,R10 10k pull-up
+IO42,SD_D2,bidir,R11 10k pull-up
+IO2,SD_D3,bidir,R12 10k pull-up
+IO1,SD_CD,in,card detect (low = card in); R13 10k pull-up
+IO48,LED,out,status LED D1 via R4 1k
+IO19,USB_D-,USB,native USB (Serial/JTAG); U2 ESD
+IO20,USB_D+,USB,native USB
+IO0,BOOT,in,boot strap (button SW)
+IO35-37,unused,-,kept free so octal-PSRAM module variants also fit

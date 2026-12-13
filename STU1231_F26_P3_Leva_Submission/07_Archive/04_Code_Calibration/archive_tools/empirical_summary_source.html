@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Leva: Empirical Summary</title>
+<style>
+  @page { size: Letter; margin: 13mm 14mm 13mm 14mm; }
+  :root { --navy: #153968; --salmon: #DF8E78; --peri: #6A86E3; --ink: #191919; --ink2: #5f6368; --line: #e3e5ea; --wash: #f5f6f9; }
+  * { box-sizing: border-box; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink); font-size: 8.7pt; line-height: 1.33; margin: 0; }
+  h1 { font-size: 19pt; color: var(--navy); margin: 0; letter-spacing: -0.2pt; }
+  .sub { color: var(--ink2); font-size: 8.4pt; margin: 2pt 0 8pt; }
+  h2 { font-size: 10.5pt; color: var(--navy); margin: 8pt 0 3pt; padding-bottom: 2pt; border-bottom: 1.4pt solid var(--salmon); break-after: avoid; }
+  p { margin: 0 0 5pt; }
+  .lead { font-size: 9.6pt; line-height: 1.38; margin-bottom: 6pt; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6pt; margin: 4pt 0 6pt; }
+  .tile { background: var(--wash); border-radius: 5pt; padding: 6pt 8pt 7pt; }
+  .tile .v { font-size: 19pt; font-weight: 600; color: var(--navy); line-height: 1.1; }
+  .tile .l { font-size: 7.8pt; color: var(--ink2); line-height: 1.25; margin-top: 2pt; }
+  ul { margin: 2pt 0 5pt 13pt; padding: 0; } li { margin-bottom: 2.4pt; }
+  figure { margin: 6pt 0 6pt; break-inside: avoid; }
+  figure img { width: 100%; display: block; }
+  figcaption { font-size: 7.5pt; color: var(--ink2); line-height: 1.32; margin-top: 3pt; }
+  figcaption b { color: var(--ink); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; align-items: start; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.8pt; margin: 3pt 0 6pt; break-inside: avoid; }
+  th { text-align: left; font-weight: 600; color: var(--navy); border-bottom: 1pt solid var(--navy); padding: 3pt 5pt 3pt 0; vertical-align: bottom; }
+  td { border-bottom: 0.5pt solid var(--line); padding: 2.4pt 6pt 2.4pt 0; vertical-align: top; }
+  td.k { font-weight: 600; white-space: nowrap; }
+  .yes { color: #2f6b2f; font-weight: 600; } .part { color: #8a5a12; font-weight: 600; } .no { color: #9b2d2d; font-weight: 600; }
+  .pb { break-before: page; }
+  figure.f1 img { width: 90%; margin: 0 auto; }
+  .note { font-size: 7.8pt; color: var(--ink2); }
+  code { font-family: Menlo, monospace; font-size: 7.6pt; }
+</style>
+</head>
+<body>
+
+<h1>Leva: Empirical Summary</h1>
+<div class="sub">STU 1231 · Fall 2026 · Project 3 · Section 1 · Team Leva &nbsp;|&nbsp; 25 recorded takes with 14 people (Nov 25–30, 2026) and one live session (Dec 11, 2026). Every figure and number is rebuilt from <code>07_Archive</code> (<code>05_Empirical_Data</code>, <code>04_Code_Calibration</code>).</div>
+
+<p class="lead">Leva is a fabric pressure mat under the bed sheet. With no camera in the room, its model turned pressure alone into the <b>same posture the cameras saw in 81.7% of frames</b> and found <b>93% of sit-ups and 89% of stand-ups</b>, always on people it had never trained on. It reads lying, sitting and getting out of bed well. It cannot yet tell side-lying reliably, follow turns, catch rise attempts or feel a heartbeat.</p>
+
+<div class="tiles">
+  <div class="tile"><div class="v">81.7%</div><div class="l">of frames: mat posture = camera posture (134,942 held-out frames)</div></div>
+  <div class="tile"><div class="v">93%</div><div class="l">of sit-ups found (425 of 456), timed within 0.52 s</div></div>
+  <div class="tile"><div class="v">89%</div><div class="l">of stand-ups found (381 of 430), forward lean timed within 0.13 s</div></div>
+  <div class="tile"><div class="v">158 mm</div><div class="l">mean 3D joint error per person (average-pose guess: 377 mm)</div></div>
+</div>
+
+<h2>How we tested</h2>
+<ul>
+  <li><b>The mat.</b> An 18 × 64 grid (1,152 cells, 160 × 45 cm, 2.5 cm pitch) of piezoresistive fabric between two silver "zebra" electrode layers, under the sheet and a waterproof cover. Our board drives one row at a time and reads every column in mV, at a median 15.3 frames/s.</li>
+  <li><b>Ground truth.</b> Two iPhones filmed every take. MediaPipe found the body in each view, and the two views were triangulated into a 17-joint 3D skeleton, scaled by AprilTags. Board timestamps plus a clock ping each second place each mat frame on the take clock (median bound ±11 ms; ±3–5 ms in the best takes).</li>
+  <li><b>Data.</b> 25 takes, 14 people (pseudonyms S01–S14), 204 minutes, 183,323 mat frames of lying, turning, sitting up, sitting at the edge, standing up and leaving the bed, many times over.</li>
+  <li><b>Model.</b> Pressure only in (13 frames, about 0.8 s), 3D skeleton out: a voxel network after MIT's Intelligent Carpet (Luo et al., CVPR 2021). Fixed geometric rules turn any skeleton into postures and movements. The same rules applied to the camera skeleton give the labels, so nothing was hand-labelled.</li>
+  <li><b>Testing.</b> Always on unseen people: train on 13, test on the 14th, for all 14 (the 23 takes that share the reference AprilTag). Postures and movements were re-scored on Dec 12 with the archived code. The Dec 1 table in <code>ml/README.md</code> used earlier movement rules, so a few of its counts differ by 1–3%.</li>
+</ul>
+
+<figure class="f1">
+  <img src="../../05_Empirical_Data/figures/fig01_mat_vs_skeleton.svg" alt="Pressure images for lying on back, lying on left side, sitting up in bed and sitting at the edge, with the camera skeleton drawn from above">
+  <figcaption><b>Figure 1. What the mat sees.</b> Pressure (blue, mV) in four postures, with the cameras' skeleton seen from above (salmon). Each panel is the frame of that posture the cameras reconstructed most cleanly; the person is named under it. Limbs past the outline lie on the bed beyond the mat. The outline is the 160 × 45 cm mat, head end at the top. Lying spreads about 39 cm along the mat and sitting at the edge about 18 cm (medians over all takes), so lying and sitting separate cleanly. Back and side-lying overlap because the mat is only 45 cm wide. The skeleton sits a few centimetres off the pressure because the mat's position is fitted per take, to about ±3 cm.</figcaption>
+</figure>
+
+<h2 class="pb">What the mat detects</h2>
+<div class="row">
+  <figure>
+    <img src="../../05_Empirical_Data/figures/fig02_posture_agreement.svg" alt="Bar chart of posture agreement by posture">
+    <figcaption><b>Figure 2. Posture, mat vs. cameras</b>, held-out people, 134,942 frames. Back, sitting at the edge and standing agree more than 80% of the time. Side-lying is mostly taken for back (22% of left-side frames, 31% of right), and so is stomach-lying (36%), partly because of the cameras' own left-right swaps.</figcaption>
+  </figure>
+  <figure>
+    <img src="../../05_Empirical_Data/figures/fig03_movements_found.svg" alt="Bar chart of the share of camera-labelled movements found by the mat">
+    <figcaption><b>Figure 3. Movements found from the mat</b> within 1.5 s of the cameras, held-out people. Blue marks the ones usable now: at least 85% found, with false alarms at most 15% of real events. When found, 87% of sit-downs settle into the same posture as the cameras', and 93% of turns end on the same side.</figcaption>
+  </figure>
+</div>
+
+<h2>How close the mat's skeleton is</h2>
+<figure>
+  <img src="../../05_Empirical_Data/figures/fig04_joint_error.svg" alt="Dot plot of joint error per held-out person against the mean-pose baseline, and bar chart of error by joint">
+  <figcaption><b>Figure 4. 3D joint error of the mat model</b>, each person tested after training on the other 13 (126,750 frames in which the cameras saw at least 14 of the 17 joints). <b>(a)</b> Every person is far below the mean-pose baseline, which always guesses the average pose: 158 mm on average per person and 145 mm over all frames, against 377 mm. <b>(b)</b> The hips land within 88–90 mm. The wrists are weakest (191 mm left, 237 mm right), partly because both cameras see the right wrist in only 46% of frames. For scale, Intelligent Carpet reports about 7 cm per axis on people it trained on, with 9,216 sensors and 10 people, so the figures are not directly comparable.</figcaption>
+</figure>
+
+<h2 class="pb">What sensing made legible</h2>
+<div class="row">
+  <figure>
+    <img src="../../05_Empirical_Data/figures/fig05_standup_trace.svg" alt="Three stacked line charts of trunk tilt, hip height and mat load during one stand-up">
+    <figcaption><b>Figure 5. One stand-up from the edge of the bed</b> (S04). The mat's load falls under 20% of the sitting load at seat-off. That splits the movement the way clinical sit-to-stand timing does: a forward lean (0.78 s; the trunk tilts while the hips stay down), then a rise (0.59 s; the hips go up). Trunk and hips come from the camera skeleton, the load from the mat.</figcaption>
+  </figure>
+  <figure>
+    <img src="../../05_Empirical_Data/figures/fig06_live_page.jpg" alt="The Live page showing the model's skeleton over the mat and the alert Left the bed">
+    <figcaption><b>Figure 6. The Live page during the Dec 11 deployment</b>: the model's skeleton (violet) over the mat's pressure, with the alert "Left the bed" and its measures (0.5 s lean, 23° forward, pushed with both hands). In about 10 minutes it logged 23 movements, 8 of them bed-exit alerts. It ran about 0.3 s behind the mat, at under 2 ms of computing per frame. No cameras ran, so this session shows the system working, not a scored test. The replays are in <code>05_Empirical_Data/live_movements_20261211</code> and <code>clips/</code>.</figcaption>
+  </figure>
+</div>
+
+<p>The mat turns getting out of bed into the parts that clinicians already time and score in sit-to-stand, supine-to-stand and Tinetti balance tests.</p>
+<table>
+  <tr><th style="width:19%">Clinical measure</th><th style="width:58%">What the mat gives (held-out people)</th><th>Ready?</th></tr>
+  <tr><td class="k">Lying-to-standing time</td><td>Sit-up and stand-up times, split into forward lean (onset to seat-off) and rise (seat-off to upright). Seat-off comes from the mat's load itself.</td><td><span class="yes">Yes</span>: 93% / 89% found, 0.52 s / 0.13 s timing</td></tr>
+  <tr><td class="k">Arm use at seat-off</td><td>Hands at a stand-up agree with the cameras 69% of the time. Two-handed pushes are found 233 of 247 times, but most one-handed pushes are called two-handed (38 of 50 left, 22 of 31 right).</td><td><span class="part">Partly</span>: hands vs. none, not which hand</td></tr>
+  <tr><td class="k">Sitting back down</td><td>Sit-downs found 92% of the time, and 87% settle into the same posture. The Live page also reports how fast the mat took the weight; that measure is not yet checked against the cameras.</td><td><span class="part">Partly</span></td></tr>
+  <tr><td class="k">Sitting balance</td><td>Sitting at the edge is recognised in 84% of frames. Sway during an edge sit is within 2.3 cm of the cameras (median), but edge-sit bouts carry many false alarms (127 vs. 401 found).</td><td><span class="part">Partly</span></td></tr>
+  <tr><td class="k">Rise attempts (Tinetti)</td><td>The hips lift 5 cm or more and the load falls 30% or more after a forward lean, then everything comes back. The cameras saw only 4 on the mat; the model found 2 and raised 23 false alarms.</td><td><span class="no">Not yet</span></td></tr>
+  <tr><td class="k">Repositioning (turns)</td><td>53% of turns are found. Of those, 93% end on the same side as the cameras say.</td><td><span class="no">Not yet</span></td></tr>
+</table>
+
+<h2 class="pb">Sensor calibration summary</h2>
+<p>We checked the electronics, the timing, the geometry and the mat's behaviour on a bed, but not force: readings stay in millivolts, not newtons.</p>
+<table>
+  <tr><th style="width:17%">What</th><th style="width:36%">How we checked</th><th>Result</th></tr>
+  <tr><td class="k">Circuit and wiring</td><td>At bring-up, bridge a row lead to a column lead, then put a 10 kΩ resistor across them instead</td><td>About 3.1 V when bridged (the ADC ceiling: 3.3 V × 4.7 kΩ / (4.7 kΩ + 270 Ω)); about 1 V through 10 kΩ, which the viewer's solve reads back as about 10 kΩ</td></tr>
+  <tr><td class="k">Radio interference</td><td>Count the cells more than 40 mV off, per frame, with someone on the mat</td><td>Radio off: none. Bluetooth advertising: about 31. Connected at +9 dBm: about 120. So the board transmits at −12 dBm, stops advertising while USB reads, and the PCB puts a 100 pF capacitor at each ADC input</td></tr>
+  <tr><td class="k">Frame rate</td><td>Board's own clock, finished PCB, and every take</td><td>15.40 frames/s streaming live (bench); median 15.3 over the 25 takes</td></tr>
+  <tr><td class="k">Timing to video</td><td>Board timestamps on every frame plus a clock ping each second</td><td>Median bound ±11 ms (3–127 ms) over 18 takes. The 7 first-day takes, recorded before board timing, have rebuilt, approximate times</td></tr>
+  <tr><td class="k">3D scale</td><td>Measure the AprilTags' black square</td><td>181 mm. An earlier setting of 140.8 mm had shrunk all 3D by 0.778×; it was corrected on Nov 29 and every take reprocessed</td></tr>
+  <tr><td class="k">Mat placement</td><td>Fit the mat's position to the pressure and the camera skeleton, per take</td><td>About ±3 cm and ±3°. The mat shifts a cell or two under its cover between sessions</td></tr>
+  <tr><td class="k">Someone on the mat</td><td>Empty bed with blankets only (99th percentile, Nov takes)</td><td>Blankets reach 16 cells over 100 mV and 6,000 mV in total. A touch counts from 20 cells and 8,000 mV, a body from 80 cells and 25,000 mV</td></tr>
+  <tr><td class="k">Fold shorts</td><td>Shorted cells against body pressure</td><td>Body pressure stays under about 1,000 mV (99.9th percentile); a fold that shorts a row to a column reads 3,000–3,080 mV. Shorts appear in 4–9% of frames, for a median of 2 frames, and are masked before the model sees them</td></tr>
+  <tr><td class="k">Drift after getting up</td><td>Live sessions (Dec 6)</td><td>Leftover pressure grew from 1.5% to 13% of the sitting load (30–40 cells, 8,000–10,000 mV). We subtract the empty bed's reading from the last ~10 s without contact</td></tr>
+  <tr><td class="k">Force</td><td>Not done</td><td>No known-weight calibration yet, so loads are relative (% of the person's own sitting load), never in newtons</td></tr>
+</table>
+
+<h2>What it couldn't sense: heartbeat</h2>
+<p>We tried to read the heartbeat from the mat (ballistocardiography) and couldn't yet. At 15.3 frames a second, anything faster than 7.7 Hz folds into slower frequencies. Mains hum at 60.3 Hz lands at 1.25–1.38 Hz (75–83 bpm), right in the heart-rate band, and a ~35 Hz vibration lands at about 4.1 Hz; neither appears on the empty mat. Synthetic beats added to still stretches of real takes were found only once they swung each cell's load by about 1%, and then half the time (about 0.5% if the beat's spatial pattern is known in advance). Published heartbeat forces are 0.02–0.6% of body weight. Next steps: a reference take, a grounded layer under the cover against the 60 Hz pickup, and a faster firmware mode for this signal.</p>
+
+<h2>Limits and next steps</h2>
+<ul>
+  <li><b>Side-lying, stomach-lying and turns</b> need more examples and a wider mat. A 45 cm strip sees a narrow footprint for every lying posture.</li>
+  <li><b>Rise attempts</b> were too rare (4 on the mat) to tune. A targeted recording session would give the detector real examples.</li>
+  <li><b>Force</b> is uncalibrated. A known-weight test would turn millivolts into newtons and allow comparisons between people.</li>
+  <li><b>Power and durability.</b> The board's current draw is estimated from the schematic and datasheets at about 80 mA (0.4 W from USB; at most about 120 mA), but has not been measured. The mat has not had compression-cycling or cleaning tests. See the archive's power specification (<code>03_Electronics_Power</code>).</li>
+  <li><b>The live session is unscored</b>. A camera-checked live session is the next step from demonstration to evidence.</li>
+</ul>
+<p class="note">Sources in <code>07_Archive</code>: <code>05_Empirical_Data/model_results</code> (posture, movement and joint-error tables), <code>takes/</code> (the three representative takes as CSV), <code>figures/</code> (these figures at 300 dpi). The figures are drawn by <code>04_Code_Calibration/archive_tools/make_figures.py</code>; the model and scoring code are in <code>04_Code_Calibration/source/ml</code>.</p>
+
+</body>
+</html>

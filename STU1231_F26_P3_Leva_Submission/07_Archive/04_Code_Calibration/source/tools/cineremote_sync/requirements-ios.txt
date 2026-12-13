@@ -1,0 +1,3 @@
+# Wi-Fi clip transfer (ios_transfer_worker.py). Installed by setup.sh into its own environment, .venv-ios:
+# pymobiledevice3 brings about 90 packages with their own pins, kept apart from the recorder's (.venv).
+pymobiledevice3==11.63.1

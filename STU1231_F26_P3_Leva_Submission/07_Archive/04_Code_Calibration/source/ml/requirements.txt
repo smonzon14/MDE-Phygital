@@ -1,0 +1,3 @@
+# ml/.venv (setup.sh). The data side needs only numpy; training needs torch.
+numpy==2.5.5
+torch==2.15.0

@@ -1,0 +1,32 @@
+skipped T0004_20261125_154501: T0004_20261125_154501: frame "tag:1" but the cameras never saw tag 1 in this take
+skipped T0009_20261129_150627: T0009_20261129_150627: frame "tag:1" but the cameras never saw tag 1 in this take
+23 take(s): T0001_20261125_151222 (S01), T0002_20261125_152335 (S02), T0003_20261125_153252 (S03), T0005_20261125_161441 (S01), T0006_20261125_164515 (S02), T0007_20261125_165921 (S03), T0008_20261129_144948 (S04), T0011_20261129_152409 (S02), T0012_20261129_164802 (S04), T0013_20261129_165206 (S04), T0014_20261129_174954 (S01), T0015_20261129_175909 (S01), T0016_20261130_135321 (S05), T0017_20261130_140343 (S06), T0018_20261130_141332 (S07), T0019_20261130_142922 (S08), T0020_20261130_143849 (S09), T0021_20261130_165614 (S01), T0022_20261130_170834 (S10), T0023_20261130_171741 (S11), T0024_20261130_173910 (S12), T0025_20261130_174320 (S13), T0026_20261130_175919 (S14)
+test takes: none (--all: every take trains; validation is the last part of each)
+voxel volume 23 x 16 x 17 at 10 cm
+off the mat (no contact in the window), left out: train 29314, val 3367, test 0 windows
+train 124711 windows from 23 take(s), val 11212, test 0; 17 joints, frame tag:1, device mps
+epoch   1  loss 0.9543  val MPJPE  128.0 mm  (85.8 s)
+epoch   2  loss 0.5564  val MPJPE  128.9 mm  (85.6 s)
+epoch   3  loss 0.4684  val MPJPE  122.3 mm  (85.7 s)
+epoch   4  loss 0.4157  val MPJPE  117.0 mm  (90.3 s)
+epoch   5  loss 0.3808  val MPJPE  119.6 mm  (87.7 s)
+epoch   6  loss 0.3532  val MPJPE  112.8 mm  (85.7 s)
+epoch   7  loss 0.3306  val MPJPE  114.1 mm  (85.8 s)
+epoch   8  loss 0.3134  val MPJPE  114.3 mm  (85.7 s)
+epoch   9  loss 0.2984  val MPJPE  115.6 mm  (85.8 s)
+epoch  10  loss 0.2846  val MPJPE  115.5 mm  (85.7 s)
+epoch  11  loss 0.2734  val MPJPE  112.8 mm  (85.8 s)
+epoch  12  loss 0.2632  val MPJPE  112.8 mm  (85.7 s)
+epoch  13  loss 0.2532  val MPJPE  111.9 mm  (86.0 s)
+epoch  14  loss 0.2449  val MPJPE  113.1 mm  (85.8 s)
+epoch  15  loss 0.2377  val MPJPE  110.9 mm  (85.9 s)
+epoch  16  loss 0.2301  val MPJPE  111.8 mm  (85.7 s)
+epoch  17  loss 0.2240  val MPJPE  110.8 mm  (85.7 s)
+epoch  18  loss 0.2183  val MPJPE  111.1 mm  (85.7 s)
+epoch  19  loss 0.2137  val MPJPE  111.8 mm  (85.7 s)
+epoch  20  loss 0.2094  val MPJPE  111.4 mm  (85.7 s)
+epoch  21  loss 0.2065  val MPJPE  111.8 mm  (85.8 s)
+epoch  22  loss 0.2034  val MPJPE  111.7 mm  (85.8 s)
+epoch  23  loss 0.2017  val MPJPE  111.1 mm  (85.6 s)
+stopping: no better validation for 8 epochs
+run folder: <local>/ml/runs/20261202-055044_all_takes_voxel_20261202

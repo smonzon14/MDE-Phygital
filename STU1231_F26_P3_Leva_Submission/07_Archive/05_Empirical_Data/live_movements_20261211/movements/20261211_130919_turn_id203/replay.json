@@ -1,0 +1,147 @@
+{
+ "movement": {
+  "id": 203,
+  "type": "turn",
+  "title": "Turned",
+  "detail": "Lying on right side \u2192 lying on left side",
+  "alert": false,
+  "time_local": "2026-12-11 13:09:19.590",
+  "t_unix": 1797012559.59
+ },
+ "event": {
+  "type": "turn",
+  "t": 1797012559.59,
+  "from": "right side",
+  "to": "left side",
+  "id": 203
+ },
+ "merged": [],
+ "clip": {
+  "t0_unix": 1797012553.59,
+  "t1_unix": 1797012562.59,
+  "first_frame_unix": 1797012553.637,
+  "last_frame_unix": 1797012562.534,
+  "end_unix": 1797012562.59,
+  "n_frames": 133,
+  "frames_with_skeleton": 133,
+  "rows": 18,
+  "cols": 64,
+  "saturation_mv": 3165,
+  "complete": true
+ },
+ "joints": [
+  "nose",
+  "left_shoulder",
+  "right_shoulder",
+  "left_elbow",
+  "right_elbow",
+  "left_wrist",
+  "right_wrist",
+  "left_hip",
+  "right_hip",
+  "left_knee",
+  "right_knee",
+  "left_ankle",
+  "right_ankle",
+  "left_heel",
+  "right_heel",
+  "left_foot_index",
+  "right_foot_index"
+ ],
+ "mat_frame": {
+  "description": "Mat frame: origin at the centre of the mat top surface; x along the mat (column 1 -> 64); z the mat normal (up, away from the bed); y = z cross x. Metres.",
+  "origin_in_tag_frame_m": [
+   0.33115,
+   -0.28118,
+   -0.15895
+  ],
+  "R_tag_to_mat": [
+   [
+    0.994674,
+    -0.09528,
+    -0.039312
+   ],
+   [
+    0.078289,
+    0.450322,
+    0.889427
+   ],
+   [
+    -0.067042,
+    -0.887768,
+    0.455383
+   ]
+  ],
+  "mat_corners_in_mat_frame_m": {
+   "r1c1": [
+    -0.8,
+    0.225,
+    -0.0
+   ],
+   "r1c64": [
+    0.8,
+    0.225,
+    0.0
+   ],
+   "r18c64": [
+    0.8,
+    -0.225,
+    -0.0
+   ],
+   "r18c1": [
+    -0.8,
+    -0.225,
+    0.0
+   ]
+  },
+  "p_mat = R_tag_to_mat @ (p_tag - origin_in_tag_frame_m)": true
+ },
+ "scene_tag_frame": {
+  "cameras": [],
+  "tags": [],
+  "viewFrom": [
+   1.206,
+   -0.933,
+   2.591
+  ],
+  "mat": {
+   "corners": [
+    [
+     -0.447,
+     -0.1036,
+     0.0726
+    ],
+    [
+     1.1445,
+     -0.2561,
+     0.0097
+    ],
+    [
+     1.1093,
+     -0.4587,
+     -0.3905
+    ],
+    [
+     -0.4822,
+     -0.3063,
+     -0.3276
+    ]
+   ],
+   "rows": 18,
+   "cols": 64,
+   "source": "fit",
+   "up": [
+    -0.067,
+    -0.88777,
+    0.45538
+   ]
+  },
+  "up": [
+   -0.067,
+   -0.88777,
+   0.45538
+  ]
+ },
+ "model": "20261202-055044_all_takes_voxel_20261202",
+ "source": "recorder /api/live_infer/event?id=203 (event_203.json)"
+}

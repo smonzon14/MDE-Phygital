@@ -1,0 +1,27 @@
+start_s,end_s,posture
+-0.027,4.726,standing
+4.726,7.271,reclined
+7.271,19.550,back
+19.550,20.657,reclined
+20.657,25.217,standing
+25.217,32.657,left side
+32.657,38.131,back
+38.131,41.588,left side
+41.588,48.689,standing
+48.689,55.343,reclined
+55.343,58.992,standing
+58.992,60.885,stomach
+60.885,62.320,left side
+62.320,68.266,stomach
+68.266,69.505,left side
+69.505,70.939,stomach
+70.939,79.471,standing
+79.471,86.124,sitting at edge
+86.124,87.492,reclined
+87.492,107.272,back
+107.272,109.819,reclined
+109.819,116.535,sitting at edge
+116.535,125.257,standing
+128.905,130.599,standing
+130.599,144.947,sitting at edge
+144.947,147.293,standing

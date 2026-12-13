@@ -1,0 +1,116 @@
+start_s,end_s,posture
+-0.011,6.446,back
+6.446,11.465,sitting at edge
+11.465,18.430,standing
+18.430,19.798,sitting at edge
+19.798,22.796,right side
+22.796,24.883,back
+24.883,26.056,reclined
+26.056,27.488,sitting at edge
+27.488,32.045,standing
+32.045,33.542,sitting at edge
+33.542,34.844,reclined
+34.844,38.495,back
+38.495,42.794,sitting at edge
+42.794,48.582,standing
+48.582,50.536,sitting at edge
+50.536,57.905,back
+57.905,60.509,sitting at edge
+60.509,65.845,standing
+65.845,67.734,sitting at edge
+67.734,68.907,reclined
+68.907,74.056,back
+74.056,77.245,stomach
+77.245,80.174,standing
+80.174,82.390,sitting at edge
+82.390,84.282,reclined
+84.282,87.476,back
+87.476,88.585,sitting in bed
+88.585,90.346,sitting at edge
+90.346,94.249,standing
+94.249,96.140,sitting at edge
+96.140,97.181,reclined
+97.181,102.726,back
+102.726,106.506,sitting at edge
+106.506,114.188,standing
+114.188,120.641,sitting at edge
+120.641,124.358,back
+124.358,126.445,sitting in bed
+126.445,134.255,standing
+134.255,135.817,sitting at edge
+135.817,137.838,reclined
+137.838,142.276,back
+142.276,145.536,sitting at edge
+145.536,151.199,standing
+151.199,153.416,sitting at edge
+153.416,157.851,left side
+157.851,160.006,sitting at edge
+160.006,163.391,standing
+163.391,165.084,sitting at edge
+165.084,166.325,reclined
+166.325,168.935,back
+168.935,171.675,reclined
+171.675,175.843,standing
+175.843,178.060,sitting at edge
+178.060,183.996,back
+183.996,185.690,sitting in bed
+185.690,187.906,sitting at edge
+187.906,191.879,standing
+191.879,193.577,sitting at edge
+193.577,197.623,back
+197.623,199.121,right side
+199.121,201.274,back
+201.274,204.081,left side
+204.081,207.212,sitting at edge
+207.212,208.384,reclined
+208.384,211.704,standing
+211.704,213.856,sitting at edge
+213.856,215.158,reclined
+215.158,219.204,back
+219.204,222.729,sitting at edge
+222.729,227.221,standing
+227.221,229.505,sitting at edge
+229.505,231.201,reclined
+231.201,235.118,back
+235.118,237.595,sitting in bed
+237.595,243.129,standing
+243.129,245.346,sitting at edge
+245.346,251.412,back
+251.412,253.433,reclined
+253.433,257.989,standing
+257.989,259.619,sitting at edge
+259.619,260.663,reclined
+260.663,264.514,back
+264.514,266.470,sitting at edge
+266.470,270.179,standing
+270.179,271.481,sitting at edge
+271.481,273.634,left side
+273.634,278.662,back
+278.662,280.943,reclined
+280.943,285.373,standing
+285.373,286.677,sitting at edge
+286.677,287.979,reclined
+287.979,291.506,right side
+291.506,294.704,back
+294.704,297.636,sitting at edge
+297.636,301.414,standing
+301.414,304.090,sitting at edge
+304.090,309.376,back
+309.376,310.875,sitting in bed
+310.875,315.769,back
+315.769,318.051,sitting at edge
+318.051,319.160,reclined
+319.160,322.090,standing
+322.090,323.981,sitting at edge
+323.981,327.049,reclined
+327.049,332.135,stomach
+332.135,338.125,standing
+338.125,340.475,reclined
+340.475,342.956,back
+342.956,343.998,reclined
+343.998,346.345,sitting at edge
+346.345,349.865,standing
+349.865,351.624,sitting at edge
+351.624,355.347,back
+355.347,357.175,sitting at edge
+357.175,362.248,standing

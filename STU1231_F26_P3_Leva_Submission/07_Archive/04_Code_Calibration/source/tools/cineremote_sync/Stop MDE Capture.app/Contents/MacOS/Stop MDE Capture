@@ -1,0 +1,25 @@
+#!/bin/bash
+# Stops the MDE Capture recorder. On SIGTERM it stops a running take (phones first), saves it, and disconnects
+# every phone cleanly (DisconnectEvent first: a phone dropped without it refuses the next controller until its
+# camera app is restarted). So this never uses kill -9. It reads no file in the repo (macOS may block that).
+PORT=8765
+banner(){ /usr/bin/osascript -e "display notification \"$1\" with title \"MDE Capture\"" >/dev/null 2>&1; }
+
+PIDS=""
+for PID in $(/usr/sbin/lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do
+  if /bin/ps -o command= -p "$PID" | /usr/bin/grep -q 'session_server.py'; then PIDS="$PIDS $PID"; fi
+done
+if [ -z "$PIDS" ]; then banner "MDE Capture isn't running."; exit 0; fi
+kill $PIDS 2>/dev/null
+
+for _ in {1..120}; do
+  ALIVE=0
+  for PID in $PIDS; do kill -0 "$PID" 2>/dev/null && ALIVE=1; done
+  [ "$ALIVE" -eq 0 ] && break
+  sleep 0.25
+done
+if [ "$ALIVE" -eq 1 ]; then
+  banner "MDE Capture is still closing the phone connections; it will exit by itself."
+else
+  banner "MDE Capture stopped."
+fi

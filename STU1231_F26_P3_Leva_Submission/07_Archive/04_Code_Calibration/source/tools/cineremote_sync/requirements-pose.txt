@@ -1,0 +1,10 @@
+# 2D pose, AprilTag calibration and 3D triangulation (pose_worker.py). Installed by setup.sh into its own
+# environment, .venv-pose, kept apart from the recorder's. The pose models go in models/ (setup.sh downloads them).
+mediapipe==1.2.3
+opencv-contrib-python==5.1.0.95
+# AprilTag 3 detector: finds the small, oblique tags OpenCV's aruco module misses
+pupil-apriltags==1.0.4.post11
+numpy>=2.0
+av==17.1.0
+# calibrate_camera.py: the printable board as a PDF
+pillow>=10

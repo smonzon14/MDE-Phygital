@@ -1,0 +1,52 @@
+# macOS
+.DS_Store
+
+# KiCad: lock files, caches, local history (its own git repo), auto backups
+*.lck
+fp-info-cache
+*-backups/
+.history/
+
+# KiCad MCP automatic board snapshots
+.mcp-backups/
+
+# Claude Code per-user settings
+.claude/settings.local.json
+
+# PlatformIO build output (also covered by firmware/.gitignore)
+.pio/
+compile_commands.json
+
+# clangd index caches
+.cache/
+
+# MDE capture local runtime / private experiment data
+tools/cineremote_sync/.venv/
+tools/cineremote_sync/.venv-ios/
+tools/cineremote_sync/.venv-pose/
+tools/cineremote_sync/models/
+tools/cineremote_sync/calibration/
+tools/cineremote_sync/venv/
+tools/cineremote_sync/cineremote_onebutton_source/
+tools/cineremote_sync/sessions/
+tools/cineremote_sync/logs/
+tools/cineremote_sync/*.pid
+tools/cineremote_sync/.mde_capture_*.pid
+tools/cineremote_sync/capture.local.sh
+tools/cineremote_sync/cameras.local.json
+tools/cineremote_sync/cameras.local.json.tmp
+tools/cineremote_sync/mat_link.local.json
+tools/cineremote_sync/mat_link.local.tmp
+tools/cineremote_sync/hr.local.json
+tools/cineremote_sync/live_model.local.json
+tools/cineremote_sync/hr.local.tmp
+**/__pycache__/
+*.pyc
+*.mov
+*.mp4
+*.m4v
+# ml: environment and training runs (models, metrics, logs)
+ml/.venv/
+ml/runs/
+# processed-data exports (export_takes.py), uploaded elsewhere
+exports/

@@ -1,0 +1,48 @@
+{
+ "description": "Mat frame: origin at the centre of the mat top surface; x along the mat (column 1 -> 64); z the mat normal (up, away from the bed); y = z cross x. Metres.",
+ "origin_in_tag_frame_m": [
+  0.33115,
+  -0.28118,
+  -0.15895
+ ],
+ "R_tag_to_mat": [
+  [
+   0.994674,
+   -0.09528,
+   -0.039312
+  ],
+  [
+   0.078289,
+   0.450322,
+   0.889427
+  ],
+  [
+   -0.067042,
+   -0.887768,
+   0.455383
+  ]
+ ],
+ "mat_corners_in_mat_frame_m": {
+  "r1c1": [
+   -0.8,
+   0.225,
+   -0.0
+  ],
+  "r1c64": [
+   0.8,
+   0.225,
+   0.0
+  ],
+  "r18c64": [
+   0.8,
+   -0.225,
+   -0.0
+  ],
+  "r18c1": [
+   -0.8,
+   -0.225,
+   0.0
+  ]
+ },
+ "p_mat = R_tag_to_mat @ (p_tag - origin_in_tag_frame_m)": true
+}

@@ -1,0 +1,26 @@
+take_id,subject,date,duration_s,mat_link,mat_frames,mat_fps,mat_time_quality,mat_time_abs_accuracy_ms,board_skipped_frames,frames_on_mat_pct,skeleton_3d_frames,mat_registration,in_live_model_training,share_lying_pct,share_sitting_pct,share_standing_pct,events
+T0001_20261125_151222,S01,20261125,251.6,ble,3846,15.28,approximate,40,8,56.4,6010,fit,yes,42.4,11.7,45.1,edge_sit:7 exit:11 lie_down:3 return:1 sit_down:9 sit_up:13 sit_up_attempt:1 stand_up:10 turn:6
+T0002_20261125_152335,S02,20261125,152.2,ble,2328,15.3,approximate,40,2,69.0,3620,fit,yes,29.7,18.4,35.4,edge_sit:10 exit:9 lie_down:4 sit_down:9 sit_up:9 sit_up_attempt:1 stand_up:10
+T0003_20261125_153252,S03,20261125,488.6,ble,7452,15.25,approximate,40,25,74.9,11698,fit,yes,37.4,32.5,27.8,edge_sit:27 exit:16 lie_down:8 rise_attempt:1 sit_down:27 sit_up:16 sit_up_attempt:1 stand_up:28 turn:8
+T0004_20261125_154501,S04,20261125,249.1,ble,3816,15.32,approximate,40,0,63.8,5950,none,no,0,0,0,
+T0005_20261125_161441,S01,20261125,382.0,ble,5833,15.27,approximate,40,12,73.4,9137,fit,yes,62.4,4.6,31.7,edge_sit:7 exit:14 lie_down:1 return:1 rise_attempt:1 sit_down:16 sit_up:24 stand_up:16 turn:14
+T0006_20261125_164515,S02,20261125,364.7,ble,5581,15.3,approximate,40,1,72.5,8723,fit,yes,51.5,6.7,35.0,edge_sit:17 exit:9 lie_down:8 return:1 sit_down:24 sit_up:33 sit_up_attempt:1 stand_up:24 turn:2
+T0007_20261125_165921,S03,20261125,268.8,ble,4111,15.29,approximate,40,2,74.0,6423,fit,yes,50.3,19.4,29.3,edge_sit:15 exit:11 lie_down:6 return:3 sit_down:11 sit_up:14 sit_up_attempt:1 stand_up:12
+T0008_20261129_144948,S04,20261129,648.6,ble,9731,15.0,precise,5.22,221,58.5,15535,fit,yes,27.3,23.7,39.3,edge_sit:34 exit:27 lie_down:20 return:1 rise_attempt:4 sit_down:26 sit_up:29 stand_up:26 turn:6
+T0009_20261129_150627,S01,20261129,660.4,ble,8284,12.54,precise,127.46,1838,79.9,15818,none,no,0,0,0,
+T0011_20261129_152409,S02,20261129,1322.9,ble,18881,14.27,precise,14.86,1407,72.0,31717,fit,yes,45.4,20.0,29.9,edge_sit:122 exit:73 lie_down:66 return:15 rise_attempt:1 sit_down:60 sit_up:76 sit_up_attempt:2 stand_up:61 turn:8
+T0012_20261129_164802,S04,20261129,211.0,ble,3236,15.34,precise,30.77,2,71.0,5399,fit,yes,34.2,21.1,30.3,edge_sit:19 exit:9 lie_down:10 rise_attempt:1 sit_down:10 sit_up:13 sit_up_attempt:1 stand_up:10 turn:6
+T0013_20261129_165206,S04,20261129,366.2,ble,5618,15.34,precise,3.51,0,73.3,8756,fit,yes,34.4,26.9,30.2,edge_sit:37 exit:14 lie_down:22 return:1 sit_down:21 sit_up:24 stand_up:22 turn:7
+T0014_20261129_174954,S01,20261129,497.2,ble,7569,15.22,precise,11.15,49,82.4,11902,fit,yes,70.4,6.2,20.6,edge_sit:11 exit:9 lie_down:2 return:2 sit_down:22 sit_up:23 stand_up:22 turn:4
+T0015_20261129_175909,S01,20261129,1287.3,ble,19694,15.3,precise,16.62,45,79.0,30861,fit,yes,49.0,24.7,23.9,edge_sit:32 exit:24 lie_down:9 rise_attempt_possible:2 sit_down:51 sit_up:43 stand_up:52
+T0016_20261130_135321,S05,20261130,195.3,ble,2993,15.33,precise,3.43,3,70.7,4658,fit,yes,47.4,12.0,33.4,edge_sit:11 exit:9 lie_down:6 rise_attempt:2 sit_down:8 sit_up:11 sit_up_attempt:1 stand_up:9 turn:4
+T0017_20261130_140343,S06,20261130,352.0,ble,5230,14.86,precise,9.73,156,93.0,8420,fit,yes,77.3,9.6,7.3,edge_sit:5 exit:3 lie_down:4 rise_attempt:1 sit_down:3 sit_up:5 sit_up_attempt:1 stand_up:3 turn:20
+T0018_20261130_141332,S07,20261130,602.5,ble,9153,15.19,precise,12.23,92,82.7,14903,fit,yes,64.3,9.3,17.0,edge_sit:10 exit:13 lie_down:5 return:5 sit_down:11 sit_up:19 sit_up_attempt:2 stand_up:12 turn:6
+T0019_20261130_142922,S08,20261130,401.6,ble,6102,15.2,precise,5.39,62,59.1,9608,fit,yes,45.4,5.9,43.6,edge_sit:9 exit:23 lie_down:1 return:4 sit_down:18 sit_up:23 stand_up:19 turn:2
+T0020_20261130_143849,S09,20261130,573.9,ble,8764,15.27,precise,5.59,44,59.6,13743,fit,yes,38.7,20.2,36.9,edge_sit:34 exit:21 lie_down:14 return:1 sit_down:19 sit_up:21 sit_up_attempt:2 stand_up:20 turn:4
+T0021_20261130_165614,S01,20261130,582.3,ble,8544,14.67,precise,24.16,382,86.4,13945,fit,yes,70.4,11.7,15.6,edge_sit:29 exit:2 lie_down:12 rise_attempt:3 sit_down:27 sit_up:23 sit_up_attempt:1 stand_up:28 turn:14
+T0022_20261130_170834,S10,20261130,294.4,ble,4329,14.7,precise,18.77,186,65.8,7036,fit,yes,42.8,16.8,31.3,edge_sit:8 exit:7 lie_down:3 return:1 sit_down:5 sit_up:9 sit_up_attempt:1 stand_up:5 turn:13
+T0023_20261130_171741,S11,20261130,678.0,ble,10349,15.26,precise,9.97,49,86.3,16241,fit,yes,43.4,32.9,14.4,edge_sit:24 exit:10 lie_down:16 rise_attempt_possible:1 sit_down:10 sit_up:16 sit_up_attempt:1 stand_up:11
+T0024_20261130_173910,S12,20261130,153.5,ble,2349,15.3,precise,4.62,6,68.3,3655,fit,yes,42.1,19.3,28.8,edge_sit:3 exit:6 lie_down:1 return:1 sit_down:4 sit_up:4 stand_up:5 turn:4
+T0025_20261130_174320,S13,20261130,622.2,ble,9471,15.22,precise,10.69,71,80.8,14899,fit,yes,39.5,23.2,23.0,edge_sit:18 exit:13 lie_down:4 return:1 rise_attempt:1 rise_attempt_possible:1 sit_down:17 sit_up:13 stand_up:17 turn:3
+T0026_20261130_175919,S14,20261130,658.7,ble,10059,15.27,precise,12.6,51,76.8,15777,fit,yes,44.8,22.3,25.8,edge_sit:33 exit:17 lie_down:14 sit_down:17 sit_up:16 stand_up:18 turn:7

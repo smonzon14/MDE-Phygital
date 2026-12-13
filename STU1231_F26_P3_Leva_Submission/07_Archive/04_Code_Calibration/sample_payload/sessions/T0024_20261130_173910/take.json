@@ -1,0 +1,912 @@
+{
+  "format": "mde-take",
+  "schema_version": 2,
+  "take_id": "T0024_20261130_173910",
+  "record_source": "dashboard",
+  "stop_source": "dashboard",
+  "subject": "S12",
+  "started_at": "2026-11-30T17:39:10.407982-05:00",
+  "stopped_at": "2026-11-30T17:41:43.950459-05:00",
+  "duration_s": 153.542477,
+  "tags": {
+    "family": "tag25h9",
+    "size_m": 0.181,
+    "source": "calibration/tags.json"
+  },
+  "clock": {
+    "column": "t_ns",
+    "type": "int64",
+    "units": "ns",
+    "definition": "host receipt time: time.monotonic_ns() on the recording computer minus anchor_monotonic_ns, i.e. ns since take start",
+    "anchor_unix_ns": 1796078350407982000,
+    "anchor_monotonic_ns": 1081552336840583,
+    "monotonic_clock": "mach_absolute_time()",
+    "to_unix_ns": "anchor_unix_ns + t_ns",
+    "stop_t_ns": 153542477167,
+    "caveat": "Times are when each line or notification reached this computer, not when the sensor sampled it: mat frames are about one USB transfer late (over Bluetooth, up to a few hundred ms and uneven), HR updates one Bluetooth connection interval or more. For when each mat frame was scanned, use pressure_time.csv (see mat_time). The monotonic clock does not jump with clock changes, and does not run while the Mac sleeps."
+  },
+  "host": {
+    "recorder": "tools/cineremote_sync/session_server.py",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.14.5",
+    "pyserial": "3.5",
+    "bleak": "3.1.0"
+  },
+  "devices": {
+    "mat": {
+      "kind": "ESP32-S3 18x64 mat scanner (firmware/mat18x64)",
+      "demo": false,
+      "link": "ble",
+      "serial_port": "Bluetooth BedMat-C740",
+      "requested_port": "auto",
+      "baud": 115200,
+      "protocol": "M,<rows>,<cols>,<sat_mV>,<row-major mV>; C,<V>,<pulldown ohm>,<row ohm>; I,key=value,...; T,<degC>; H,<%RH>; legacy F,<rows>,<cols>,<raw counts>",
+      "info_line": "I,scan_ms=64.4,fps=0.0,dropped=16,sensor=BME280@0x76,ble=on,ble_fps=15.4,ble_dropped=0,ble_kBps=2.2,mtu=517,ble_dbm=-12,adc_stalls=0,reset=power_on,period_max_ms=68.1,scan_max_ms=64.6,rtc=ok,rtc_utc=2026-11-30T22:39:09Z,rtc_backup=on,rtc_on_battery=1,rtc_temp=24.6,sd=ok,sd_free_mb=15171,sd_log=live,sd_q=6,sd_drop=0,log_us=0/0",
+      "circuit_line": "C,3.30,4700,270",
+      "circuit": {
+        "row_drive_v": 3.3,
+        "pulldown_ohms": 4700.0,
+        "row_ohms": 270.0
+      },
+      "sensor": "BME280@0x76"
+    }
+  },
+  "streams": [
+    {
+      "name": "pressure",
+      "file": "pressure.bin",
+      "format": "binary-records",
+      "description": "one record per mat frame received during the take (M line over USB, S message over Bluetooth); sample times: pressure_time.csv (see mat_time)",
+      "byte_order": "little-endian",
+      "header_bytes": 0,
+      "record_bytes": 2328,
+      "fields": [
+        {
+          "name": "t_ns",
+          "type": "int64",
+          "units": "ns",
+          "description": "host receipt time, ns since take start (see clock)",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "uint16",
+          "offset": 8,
+          "shape": [
+            18,
+            64
+          ],
+          "order": "row-major: row 1 col 1, row 1 col 2, ... row 1 col N, row 2 col 1, ...",
+          "units": "mV"
+        },
+        {
+          "name": "board_seq",
+          "type": "uint32",
+          "offset": 2312,
+          "description": "the board's frame number since it booted; a gap means it skipped frames"
+        },
+        {
+          "name": "board_us",
+          "type": "int64",
+          "offset": 2316,
+          "units": "us",
+          "description": "the board's clock (µs since boot) when the scan of this frame started; -1: the frame came without board timing (older firmware)"
+        },
+        {
+          "name": "scan_us",
+          "type": "uint32",
+          "offset": 2324,
+          "units": "us",
+          "description": "how long the scan took; rows are read in order across it"
+        }
+      ],
+      "numpy_dtype": [
+        [
+          "t_ns",
+          "<i8"
+        ],
+        [
+          "values",
+          "<u2",
+          [
+            18,
+            64
+          ]
+        ],
+        [
+          "board_seq",
+          "<u4"
+        ],
+        [
+          "board_us",
+          "<i8"
+        ],
+        [
+          "scan_us",
+          "<u4"
+        ]
+      ],
+      "rows": 18,
+      "cols": 64,
+      "units": "mV",
+      "saturation_mv": 3165,
+      "count": 2349,
+      "rejected_lines": 0,
+      "shape_mismatch": 0,
+      "mean_rate_hz": 15.299
+    },
+    {
+      "name": "env",
+      "file": "env.csv",
+      "format": "csv",
+      "header_rows": 1,
+      "description": "one row per T or H line from the mat board (BME280, about every 2 s); the other column is empty",
+      "columns": [
+        {
+          "name": "t_ns",
+          "type": "int64",
+          "units": "ns",
+          "description": "host receipt time, ns since take start (see clock)"
+        },
+        {
+          "name": "temp_c",
+          "type": "float or empty",
+          "units": "degC",
+          "description": "BME280 temperature (T line)"
+        },
+        {
+          "name": "humidity_pct",
+          "type": "float or empty",
+          "units": "%RH",
+          "description": "BME280 humidity (H line)"
+        }
+      ],
+      "count": 152
+    },
+    {
+      "name": "mat_status",
+      "file": "mat_status.csv",
+      "format": "csv",
+      "header_rows": 1,
+      "description": "every non-frame text line from the mat board except T/H, verbatim (I and C about every 1 s)",
+      "columns": [
+        {
+          "name": "t_ns",
+          "type": "int64",
+          "units": "ns",
+          "description": "host receipt time, ns since take start (see clock)"
+        },
+        {
+          "name": "line",
+          "type": "text",
+          "description": "the line exactly as received: I (status), C (circuit), P (radio power) and any other non-frame, non-T/H line"
+        }
+      ],
+      "count": 450
+    },
+    {
+      "name": "events",
+      "file": "events.csv",
+      "format": "csv",
+      "header_rows": 1,
+      "description": "take start/stop, markers, link changes, and camera commands (result and latency) and recording-state changes",
+      "columns": [
+        {
+          "name": "t_ns",
+          "type": "int64",
+          "units": "ns",
+          "description": "host receipt time, ns since take start (see clock)"
+        },
+        {
+          "name": "event",
+          "type": "text",
+          "description": "start, stop, marker, hr_not_live, hr_connected, hr_disconnected, hr_battery, serial_connected, serial_disconnected, pressure_shape_changed, camera_slate, camera_start, camera_stop, camera_recording, camera_connected, camera_disconnected, camera_error, camera_frames_dropped"
+        },
+        {
+          "name": "source",
+          "type": "text",
+          "description": "who caused it: the API caller for start/stop/marker (e.g. \"dashboard\"), else mat, hr, or the camera slot (camA / camB) for camera_* events"
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "description": "marker text, take id for start, or detail"
+        }
+      ],
+      "count": 14
+    }
+  ],
+  "cameras": {
+    "note": "The phones keep their own clips. After the take, copy each slot's clip into this folder under 'file' (<take_id>_camA.mov) and record its original name in 'original_name'.",
+    "control": "session_server.py",
+    "camA": {
+      "file": "T0024_20261130_173910_camA.mov",
+      "enabled": true,
+      "status": "recorded",
+      "device": {
+        "model": null,
+        "simulated": false
+      },
+      "recording_format": {
+        "width": 1214,
+        "height": 2160,
+        "open_gate": false,
+        "label": "HD 9:16"
+      },
+      "frame_rate": {
+        "num": 24,
+        "den": 1,
+        "fps": 24.0
+      },
+      "lens": "Lens13mm",
+      "zoom": 0.5,
+      "battery_pct_at_start": 25.0,
+      "storage_free_bytes_at_start": 31088803840,
+      "storage_runtime_s_at_start": 5921,
+      "slate": {
+        "scene_sent": "T0024",
+        "status": "WRITE_PROPERTY_STATUS_OK",
+        "latency_ms": 13.5
+      },
+      "start": {
+        "status": "START_RECORDING_STATUS_OKAY",
+        "sent_t_ns": 75847667,
+        "answered_t_ns": 340630500,
+        "latency_ms": 264.8,
+        "confirmed": true
+      },
+      "phone_start": {
+        "system_timecode": {
+          "seconds": 1796078350,
+          "frame_count": 16
+        },
+        "unix_s": 1796078350.6667,
+        "local": "2026-11-30T17:39:10.666-05:00",
+        "minus_start_command_s": 0.183
+      },
+      "battery_pct_at_stop": 25.0,
+      "storage_free_bytes_at_stop": 30271102976,
+      "storage_runtime_s_at_stop": 5765,
+      "slate_scene_at_stop": "T0024",
+      "stop": {
+        "status": "STOP_RECORDING_STATUS_OKAY",
+        "sent_t_ns": 152536059167,
+        "answered_t_ns": 152546724208,
+        "latency_ms": 10.7,
+        "confirmed": true
+      },
+      "recorded_duration_s": 152.25
+    },
+    "camB": {
+      "file": "T0024_20261130_173910_camB.mov",
+      "enabled": true,
+      "status": "recorded",
+      "device": {
+        "model": null,
+        "simulated": false
+      },
+      "recording_format": {
+        "width": 1214,
+        "height": 2160,
+        "open_gate": false,
+        "label": "HD 9:16"
+      },
+      "frame_rate": {
+        "num": 24,
+        "den": 1,
+        "fps": 24.0
+      },
+      "lens": "Lens13mm",
+      "zoom": 0.5,
+      "battery_pct_at_start": 20.0,
+      "storage_free_bytes_at_start": 2176651264,
+      "storage_runtime_s_at_start": 414,
+      "slate": {
+        "scene_sent": "T0024",
+        "status": "WRITE_PROPERTY_STATUS_OK",
+        "latency_ms": 11.5
+      },
+      "start": {
+        "status": "START_RECORDING_STATUS_OKAY",
+        "sent_t_ns": 75955292,
+        "answered_t_ns": 320344792,
+        "latency_ms": 244.4,
+        "confirmed": true
+      },
+      "phone_start": {
+        "system_timecode": {
+          "seconds": 1796078350,
+          "frame_count": 16
+        },
+        "unix_s": 1796078350.6667,
+        "local": "2026-11-30T17:39:10.666-05:00",
+        "minus_start_command_s": 0.183
+      },
+      "battery_pct_at_stop": 20.0,
+      "storage_free_bytes_at_stop": 1376555008,
+      "storage_runtime_s_at_stop": 262,
+      "slate_scene_at_stop": "T0024",
+      "stop": {
+        "status": "STOP_RECORDING_STATUS_OKAY",
+        "sent_t_ns": 152536453417,
+        "answered_t_ns": 152549241292,
+        "latency_ms": 12.8,
+        "confirmed": true
+      },
+      "recorded_duration_s": 152.208
+    }
+  },
+  "warnings": [],
+  "mat_time": {
+    "version": 1,
+    "computed_at": "2026-11-30T17:41:43-05:00",
+    "file": "pressure_time.csv",
+    "frames": 2349,
+    "link": "ble",
+    "method": "board_clock",
+    "quality": "precise",
+    "accuracy_ms": {
+      "between_frames": 0.1,
+      "absolute": 4.62
+    },
+    "skipped_frames": 6,
+    "board_restarts": 0,
+    "unstamped_frames": 0,
+    "segments": [
+      {
+        "first_record": 0,
+        "last_record": 2348,
+        "frames": 2349,
+        "board_seq": [
+          191935,
+          194289
+        ],
+        "skipped_frames": 6,
+        "rate_ppm": -2.19,
+        "pings": 153,
+        "windows": 6,
+        "offset_uncertainty_ms": {
+          "median": 3.35,
+          "max": 4.62
+        },
+        "inconsistent_windows": 0,
+        "arrival_after_scan_ms": {
+          "min": 2.47,
+          "p50": 40.44,
+          "p95": 151.57,
+          "max": 359.59
+        }
+      }
+    ],
+    "summary": "Board clock: frame spacing exact; offset to the take clock within ±4.6 ms (clock pings).",
+    "columns": {
+      "record": "index of the record in pressure.bin (0-based)",
+      "t_ns": "arrival time, as in pressure.bin",
+      "t_sample_ns": "when the scan of this frame started, take clock (ns since take start)",
+      "scan_ns": "scan duration; row r of R was read between t_sample_ns + r*scan_ns/R and t_sample_ns + (r+1)*scan_ns/R",
+      "board_seq": "the board's frame number (empty without board timing)",
+      "segment": "board boot within the take (0, 1, ... after a board restart)",
+      "quality": "precise | relative | approximate | none, per row"
+    }
+  },
+  "pose": {
+    "status": "done",
+    "worker_version": "1.1",
+    "model": "pose_landmarker_heavy",
+    "settings": {
+      "offline_model": "heavy",
+      "detection_conf": 0.7,
+      "presence_conf": 0.7,
+      "tracking_conf": 0.5,
+      "visibility_min": 0.5,
+      "reproj_gate_pct": 2.0,
+      "single_view": true,
+      "max_gap_s": 0.5,
+      "smoothing": "low",
+      "smooth_min_cutoff": 1.5,
+      "smooth_beta": 0.5,
+      "contrast_boost": false,
+      "contrast_strength": 2.0,
+      "live_fps": 12,
+      "live_model": "full"
+    },
+    "started_at": "2026-11-30T18:52:53-05:00",
+    "files": [
+      "pose2d_camA.csv",
+      "pose2d_camB.csv",
+      "cameras.json",
+      "pose3d.csv"
+    ],
+    "stages": {
+      "pose2d_camA": {
+        "frames": 3655,
+        "detected_pct": 94.0,
+        "fps": 53.7,
+        "seconds": 68.1,
+        "rotation_deg": 0,
+        "display_rotation_deg": -90,
+        "size": [
+          1214,
+          2160
+        ],
+        "tag_detector": "pupil_apriltags",
+        "model": "heavy",
+        "contrast_boost": null,
+        "tags_seen": {
+          "0": 610,
+          "1": 549,
+          "2": 436,
+          "3": 608
+        }
+      },
+      "pose2d_camB": {
+        "frames": 3655,
+        "detected_pct": 96.4,
+        "fps": 52.1,
+        "seconds": 70.1,
+        "rotation_deg": 0,
+        "display_rotation_deg": -90,
+        "size": [
+          1214,
+          2160
+        ],
+        "tag_detector": "pupil_apriltags",
+        "model": "heavy",
+        "contrast_boost": null,
+        "tags_seen": {
+          "0": 599,
+          "1": 114,
+          "2": 457,
+          "3": 610
+        }
+      },
+      "calibration": {
+        "tags": {
+          "camA": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "camB": [
+            0,
+            1,
+            2,
+            3
+          ]
+        },
+        "shared_tags": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "world_tag": 0,
+        "tag_size_m": 0.181,
+        "intrinsics": {
+          "camA": "estimated from the tags and the person (start: nominal for a 13 mm-equivalent lens (clip metadata: iPhone 15 Pro Max 13mm))",
+          "camB": "estimated from the tags and the person (start: nominal for a 13 mm-equivalent lens (clip metadata: iPhone 17 Pro 13mm))"
+        },
+        "focal_px": {
+          "camA": 1732.6,
+          "camB": 1642.7
+        },
+        "reproj_err_px": {
+          "tags": {
+            "0": 0.73,
+            "1": 0.73,
+            "2": 0.3,
+            "3": 0.53
+          },
+          "body_median": 2.1
+        },
+        "tag_sides_m": {
+          "0": 0.1837,
+          "1": 0.1795,
+          "2": 0.1814,
+          "3": 0.1807
+        },
+        "baseline_m": 3.997,
+        "angle_deg": 83.4,
+        "camera_moved": {
+          "camA": {
+            "moved": false,
+            "shift_px": null
+          },
+          "camB": {
+            "moved": false,
+            "shift_px": null
+          }
+        },
+        "seconds": 2.7
+      },
+      "triangulation": {
+        "frames": 3655,
+        "frames_with_points": 3442,
+        "points_ok_pct": 99.3,
+        "points_ok_of_all_pct": 89.8,
+        "median_reproj_px": 4.12,
+        "reproj_gate_px": 43.2,
+        "bone_lengths_m": {
+          "shoulder_width": 0.355,
+          "hip_width": 0.208,
+          "left_upper_arm": 0.292,
+          "right_upper_arm": 0.289,
+          "left_forearm": 0.248,
+          "right_forearm": 0.256,
+          "left_thigh": 0.421,
+          "right_thigh": 0.42,
+          "left_shin": 0.444,
+          "right_shin": 0.449,
+          "left_torso": 0.563,
+          "right_torso": 0.519
+        },
+        "bones_outside_adult_range": [],
+        "body_scale_vs_typical_adult": 1.0,
+        "person_frames": {
+          "both": 3425,
+          "only_camA": 10,
+          "only_camB": 94,
+          "neither": 126
+        },
+        "completion": {
+          "one_view_joints": 14748,
+          "whole_person_frames": 35,
+          "filled_points": 684,
+          "whole_person_limits_s": {
+            "between_two_view": 2.0,
+            "edge": 0.5
+          },
+          "links_typical": []
+        },
+        "coverage_3d_pct": {
+          "person_frames": 3529,
+          "joints": {
+            "nose": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.0
+            },
+            "left_eye_inner": {
+              "total": 97.4,
+              "two_view": 96.0,
+              "one_view": 1.3,
+              "filled": 0.1
+            },
+            "left_eye": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.1
+            },
+            "left_eye_outer": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.1
+            },
+            "right_eye_inner": {
+              "total": 97.4,
+              "two_view": 96.0,
+              "one_view": 1.4,
+              "filled": 0.1
+            },
+            "right_eye": {
+              "total": 97.4,
+              "two_view": 96.0,
+              "one_view": 1.3,
+              "filled": 0.1
+            },
+            "right_eye_outer": {
+              "total": 97.4,
+              "two_view": 96.0,
+              "one_view": 1.3,
+              "filled": 0.1
+            },
+            "left_ear": {
+              "total": 97.4,
+              "two_view": 96.3,
+              "one_view": 1.2,
+              "filled": 0.0
+            },
+            "right_ear": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.0
+            },
+            "mouth_left": {
+              "total": 97.4,
+              "two_view": 96.3,
+              "one_view": 1.1,
+              "filled": 0.0
+            },
+            "mouth_right": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.0
+            },
+            "left_shoulder": {
+              "total": 97.5,
+              "two_view": 96.5,
+              "one_view": 1.0,
+              "filled": 0.0
+            },
+            "right_shoulder": {
+              "total": 97.5,
+              "two_view": 96.2,
+              "one_view": 1.1,
+              "filled": 0.2
+            },
+            "left_elbow": {
+              "total": 85.3,
+              "two_view": 53.8,
+              "one_view": 31.1,
+              "filled": 0.4
+            },
+            "right_elbow": {
+              "total": 86.9,
+              "two_view": 41.6,
+              "one_view": 44.7,
+              "filled": 0.6
+            },
+            "left_wrist": {
+              "total": 80.1,
+              "two_view": 57.7,
+              "one_view": 21.7,
+              "filled": 0.7
+            },
+            "right_wrist": {
+              "total": 84.8,
+              "two_view": 43.5,
+              "one_view": 40.1,
+              "filled": 1.2
+            },
+            "left_pinky": {
+              "total": 81.1,
+              "two_view": 58.5,
+              "one_view": 21.4,
+              "filled": 1.2
+            },
+            "right_pinky": {
+              "total": 84.8,
+              "two_view": 43.7,
+              "one_view": 39.8,
+              "filled": 1.4
+            },
+            "left_index": {
+              "total": 81.8,
+              "two_view": 58.8,
+              "one_view": 21.3,
+              "filled": 1.7
+            },
+            "right_index": {
+              "total": 84.8,
+              "two_view": 43.7,
+              "one_view": 39.7,
+              "filled": 1.4
+            },
+            "left_thumb": {
+              "total": 80.4,
+              "two_view": 57.6,
+              "one_view": 21.8,
+              "filled": 1.0
+            },
+            "right_thumb": {
+              "total": 83.3,
+              "two_view": 43.0,
+              "one_view": 38.0,
+              "filled": 2.2
+            },
+            "left_hip": {
+              "total": 97.5,
+              "two_view": 96.5,
+              "one_view": 1.0,
+              "filled": 0.0
+            },
+            "right_hip": {
+              "total": 97.5,
+              "two_view": 96.3,
+              "one_view": 1.0,
+              "filled": 0.2
+            },
+            "left_knee": {
+              "total": 97.1,
+              "two_view": 82.1,
+              "one_view": 14.7,
+              "filled": 0.3
+            },
+            "right_knee": {
+              "total": 97.0,
+              "two_view": 58.4,
+              "one_view": 37.7,
+              "filled": 0.9
+            },
+            "left_ankle": {
+              "total": 96.7,
+              "two_view": 91.8,
+              "one_view": 4.6,
+              "filled": 0.3
+            },
+            "right_ankle": {
+              "total": 96.8,
+              "two_view": 82.6,
+              "one_view": 13.1,
+              "filled": 1.1
+            },
+            "left_heel": {
+              "total": 96.7,
+              "two_view": 88.9,
+              "one_view": 7.3,
+              "filled": 0.4
+            },
+            "right_heel": {
+              "total": 96.4,
+              "two_view": 81.6,
+              "one_view": 13.5,
+              "filled": 1.3
+            },
+            "left_foot_index": {
+              "total": 96.7,
+              "two_view": 93.0,
+              "one_view": 2.6,
+              "filled": 1.1
+            },
+            "right_foot_index": {
+              "total": 96.5,
+              "two_view": 85.1,
+              "one_view": 10.1,
+              "filled": 1.3
+            }
+          },
+          "groups": {
+            "head": {
+              "total": 97.4,
+              "two_view": 96.1,
+              "one_view": 1.3,
+              "filled": 0.0
+            },
+            "torso": {
+              "total": 97.5,
+              "two_view": 96.4,
+              "one_view": 1.0,
+              "filled": 0.1
+            },
+            "left_arm": {
+              "total": 81.7,
+              "two_view": 57.3,
+              "one_view": 23.4,
+              "filled": 1.0
+            },
+            "right_arm": {
+              "total": 84.9,
+              "two_view": 43.1,
+              "one_view": 40.5,
+              "filled": 1.4
+            },
+            "left_leg": {
+              "total": 96.8,
+              "two_view": 89.0,
+              "one_view": 7.3,
+              "filled": 0.5
+            },
+            "right_leg": {
+              "total": 96.7,
+              "two_view": 76.9,
+              "one_view": 18.6,
+              "filled": 1.2
+            }
+          }
+        },
+        "bone_jitter": {
+          "shoulder_width": {
+            "median_m": 0.355,
+            "cv": 0.118
+          },
+          "hip_width": {
+            "median_m": 0.208,
+            "cv": 0.099
+          },
+          "left_upper_arm": {
+            "median_m": 0.292,
+            "cv": 0.095
+          },
+          "right_upper_arm": {
+            "median_m": 0.29,
+            "cv": 0.052
+          },
+          "left_forearm": {
+            "median_m": 0.249,
+            "cv": 0.14
+          },
+          "right_forearm": {
+            "median_m": 0.256,
+            "cv": 0.081
+          },
+          "left_thigh": {
+            "median_m": 0.421,
+            "cv": 0.063
+          },
+          "right_thigh": {
+            "median_m": 0.421,
+            "cv": 0.062
+          },
+          "left_shin": {
+            "median_m": 0.443,
+            "cv": 0.119
+          },
+          "right_shin": {
+            "median_m": 0.45,
+            "cv": 0.144
+          },
+          "left_torso": {
+            "median_m": 0.563,
+            "cv": 0.144
+          },
+          "right_torso": {
+            "median_m": 0.518,
+            "cv": 0.123
+          }
+        },
+        "camB_time_offset_note": "camB landmarks are interpolated to camA frame times (gaps over 1.5 frames skipped); residual timing uncertainty about +-1 frame",
+        "seconds": 1.1
+      }
+    },
+    "warnings": [
+      "tag 1 moved during the take (camA saw it in 4 places): tags on the mattress move when someone sits or lies on it"
+    ],
+    "mediapipe": "1.2.3",
+    "opencv": "5.1.0",
+    "time_alignment": {
+      "camA": {
+        "clip_start_unix_s": 1796078350.6667,
+        "source": "phone_start (the phone's recording start, take.json)",
+        "timecode": "17:39:10:00",
+        "timecode_minus_phone_start_s": -0.667,
+        "frames": 3655,
+        "fps": 23.996389052262998
+      },
+      "camB": {
+        "clip_start_unix_s": 1796078350.6667,
+        "source": "phone_start (the phone's recording start, take.json)",
+        "timecode": "17:39:10:00",
+        "timecode_minus_phone_start_s": -0.667,
+        "frames": 3655,
+        "fps": 24.001313341359307
+      },
+      "camB_minus_camA_start_s": 0.0,
+      "note": "t_ns = clip start (unix, phone clock) + frame time - take anchor (Mac clock). The phones' and the Mac's clocks agree to roughly a frame; expect about +-1 frame (42 ms at 24 fps) between cameras and against the mat"
+    },
+    "finished_at": "2026-11-30T18:55:15-05:00",
+    "seconds": 142.6,
+    "stage_results": {
+      "pose2d_camA": {
+        "status": "done",
+        "detail": "person in 94.0% of 3655 frames",
+        "error": null
+      },
+      "pose2d_camB": {
+        "status": "done",
+        "detail": "person in 96.4% of 3655 frames",
+        "error": null
+      },
+      "calibration": {
+        "status": "done",
+        "detail": "tags 0, 1, 2, 3 seen by both; cameras 4.00 m apart; body fit 2.1 px",
+        "error": null
+      },
+      "triangulation": {
+        "status": "done",
+        "detail": "3D points in 3442 of 3655 frames, median reprojection 4.12 px",
+        "error": null
+      }
+    },
+    "reason": "catch_up"
+  },
+  "exported": {
+    "tool": "export_takes.py",
+    "note": "pseudonymized; no video, heart rate, heights or weights"
+  }
+}

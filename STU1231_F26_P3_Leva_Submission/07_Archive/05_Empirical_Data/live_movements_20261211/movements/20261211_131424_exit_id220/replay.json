@@ -1,0 +1,204 @@
+{
+ "movement": {
+  "id": 220,
+  "type": "exit",
+  "title": "Left the bed",
+  "detail": "stood up: 0.0 s lean \u00b7 6\u00b0 forward \u00b7 pushed with both hands",
+  "alert": true,
+  "time_local": "2026-12-11 13:14:24.850",
+  "t_unix": 1797012864.85
+ },
+ "event": {
+  "type": "exit",
+  "t": 1797012864.85,
+  "away_s": 29.31,
+  "id": 220
+ },
+ "merged": [
+  {
+   "id": 221,
+   "type": "sit_up",
+   "title": "Sat up",
+   "detail": "69 s \u00b7 pushed with both hands",
+   "time_local": "2026-12-11 13:14:22.950",
+   "event": {
+    "type": "sit_up",
+    "t": 1797012862.95,
+    "end": 1797012931.85,
+    "duration_s": 68.9,
+    "to_edge_s": null,
+    "peak_trunk_deg_s": 92.35,
+    "from": "back",
+    "to": "standing",
+    "rolled_first": false,
+    "hands": "both",
+    "forearms": "none",
+    "id": 221
+   }
+  },
+  {
+   "id": 219,
+   "type": "stand_up",
+   "title": "Stood up",
+   "detail": "0.0 s lean \u00b7 6\u00b0 forward \u00b7 pushed with both hands",
+   "time_local": "2026-12-11 13:14:24.850",
+   "event": {
+    "type": "stand_up",
+    "t": 1797012864.85,
+    "onset": 1797012864.85,
+    "end": 1797012865.04,
+    "before": "reclined",
+    "lean_phase_s": 0.0,
+    "rise_phase_s": 0.19,
+    "duration_s": 0.19,
+    "seat_off_skeleton_minus_mat_s": 0.0,
+    "peak_lean_deg": 5.68,
+    "peak_hip_speed_m_s": 1.23,
+    "hands": "both",
+    "forearms": "none",
+    "id": 219
+   }
+  },
+  {
+   "id": 220,
+   "type": "exit",
+   "title": "Left the bed",
+   "detail": "",
+   "time_local": "2026-12-11 13:14:24.850",
+   "event": {
+    "type": "exit",
+    "t": 1797012864.85,
+    "away_s": 29.31,
+    "id": 220
+   }
+  }
+ ],
+ "clip": {
+  "t0_unix": 1797012859.85,
+  "t1_unix": 1797012899.95,
+  "first_frame_unix": 1797012859.866,
+  "last_frame_unix": 1797012867.847,
+  "end_unix": 1797012867.85,
+  "n_frames": 120,
+  "frames_with_skeleton": 82,
+  "rows": 18,
+  "cols": 64,
+  "saturation_mv": 3165,
+  "complete": true
+ },
+ "joints": [
+  "nose",
+  "left_shoulder",
+  "right_shoulder",
+  "left_elbow",
+  "right_elbow",
+  "left_wrist",
+  "right_wrist",
+  "left_hip",
+  "right_hip",
+  "left_knee",
+  "right_knee",
+  "left_ankle",
+  "right_ankle",
+  "left_heel",
+  "right_heel",
+  "left_foot_index",
+  "right_foot_index"
+ ],
+ "mat_frame": {
+  "description": "Mat frame: origin at the centre of the mat top surface; x along the mat (column 1 -> 64); z the mat normal (up, away from the bed); y = z cross x. Metres.",
+  "origin_in_tag_frame_m": [
+   0.33115,
+   -0.28118,
+   -0.15895
+  ],
+  "R_tag_to_mat": [
+   [
+    0.994674,
+    -0.09528,
+    -0.039312
+   ],
+   [
+    0.078289,
+    0.450322,
+    0.889427
+   ],
+   [
+    -0.067042,
+    -0.887768,
+    0.455383
+   ]
+  ],
+  "mat_corners_in_mat_frame_m": {
+   "r1c1": [
+    -0.8,
+    0.225,
+    -0.0
+   ],
+   "r1c64": [
+    0.8,
+    0.225,
+    0.0
+   ],
+   "r18c64": [
+    0.8,
+    -0.225,
+    -0.0
+   ],
+   "r18c1": [
+    -0.8,
+    -0.225,
+    0.0
+   ]
+  },
+  "p_mat = R_tag_to_mat @ (p_tag - origin_in_tag_frame_m)": true
+ },
+ "scene_tag_frame": {
+  "cameras": [],
+  "tags": [],
+  "viewFrom": [
+   1.206,
+   -0.933,
+   2.591
+  ],
+  "mat": {
+   "corners": [
+    [
+     -0.447,
+     -0.1036,
+     0.0726
+    ],
+    [
+     1.1445,
+     -0.2561,
+     0.0097
+    ],
+    [
+     1.1093,
+     -0.4587,
+     -0.3905
+    ],
+    [
+     -0.4822,
+     -0.3063,
+     -0.3276
+    ]
+   ],
+   "rows": 18,
+   "cols": 64,
+   "source": "fit",
+   "up": [
+    -0.067,
+    -0.88777,
+    0.45538
+   ]
+  },
+  "up": [
+   -0.067,
+   -0.88777,
+   0.45538
+  ]
+ },
+ "model": "20261202-055044_all_takes_voxel_20261202",
+ "source": "recorder /api/live_infer/event?id=221 (event_221.json) + recorder /api/live_infer/event?id=219 (event_219.json) + recorder /api/live_infer/event?id=220 (event_220.json)"
+}

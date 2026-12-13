@@ -1,0 +1,15 @@
+t_ns,event,source,label
+0,start,dashboard,T0024_20261130_173910
+73347833,camera_slate,camB,WRITE_PROPERTY_STATUS_OK scene=T0024 12 ms
+75726458,camera_slate,camA,WRITE_PROPERTY_STATUS_OK scene=T0024 14 ms
+320354667,camera_start,camB,START_RECORDING_STATUS_OKAY 244 ms
+340639625,camera_start,camA,START_RECORDING_STATUS_OKAY 265 ms
+340775500,camera_recording,camA,"recording, writing to storage; phone start 17:39:10.66"
+341533833,camera_recording,camB,"recording, writing to storage; phone start 17:39:10.66"
+152546738083,camera_stop,camA,STOP_RECORDING_STATUS_OKAY 11 ms
+152549252625,camera_stop,camB,STOP_RECORDING_STATUS_OKAY 13 ms
+152737708458,camera_recording,camB,"idle, clip 152.21 s"
+152765029625,camera_recording,camB,"idle, clip 152.21 s"
+152774202583,camera_recording,camA,"idle, clip 152.25 s"
+152774327875,camera_recording,camA,"idle, clip 152.25 s"
+153542477167,stop,dashboard,

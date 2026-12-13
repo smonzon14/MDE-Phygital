@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "settings": {
+    "offline_model": "heavy",
+    "detection_conf": 0.7,
+    "presence_conf": 0.7,
+    "tracking_conf": 0.5,
+    "visibility_min": 0.5,
+    "reproj_gate_pct": 2.0,
+    "single_view": true,
+    "max_gap_s": 0.5,
+    "smoothing": "low",
+    "smooth_min_cutoff": 1.5,
+    "smooth_beta": 0.5,
+    "contrast_boost": false,
+    "contrast_strength": 2.0,
+    "live_fps": 12,
+    "live_model": "full"
+  }
+}
